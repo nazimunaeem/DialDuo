@@ -25,20 +25,21 @@ class SipTransportManager {
         try {
             when (tp) {
                 Transport.UDP -> {
+                    hadUdp = true
                     if (udpTransportId != -1) return
                     val sipTpCfg = TransportConfig().apply { port = 0 }
                     udpTransportId = ep.transportCreate(pjsip_transport_type_e.PJSIP_TRANSPORT_UDP, sipTpCfg)
-                    hadUdp = true
                     log("Created UDP transport id=$udpTransportId", false)
                 }
                 Transport.TCP -> {
+                    hadTcp = true
                     if (tcpTransportId != -1) return
                     val tcpTpCfg = TransportConfig().apply { port = 0 }
                     tcpTransportId = ep.transportCreate(pjsip_transport_type_e.PJSIP_TRANSPORT_TCP, tcpTpCfg)
-                    hadTcp = true
                     log("Created TCP transport id=$tcpTransportId", false)
                 }
                 Transport.TLS -> {
+                    hadTls = true
                     if (tlsTransportId != -1) return
                     val tlsTpCfg = TransportConfig().apply {
                         // Disable strict TLS verification by default for better compatibility
@@ -47,7 +48,6 @@ class SipTransportManager {
                         tlsConfig.verifyClient = false
                     }
                     tlsTransportId = ep.transportCreate(pjsip_transport_type_e.PJSIP_TRANSPORT_TLS, tlsTpCfg)
-                    hadTls = true
                     log("Created TLS transport id=$tlsTransportId", false)
                 }
             }

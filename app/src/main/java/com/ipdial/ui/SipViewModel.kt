@@ -1080,7 +1080,7 @@ class SipViewModel(app: Application) : AndroidViewModel(app) {
         }
         viewModelScope.launch(Dispatchers.IO) {
             repo.updateRegStatus(account.id, RegStatus.REGISTERING, "Registering...")
-            SipEngine.reregisterAccount(account)
+            SipEngine.reregisterAccount(account, forceRecreate = true)
         }
     }
 

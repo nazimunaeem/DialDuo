@@ -206,6 +206,7 @@ class MainActivity : ComponentActivity() {
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED) {
             vm.syncContacts()
         }
+        com.ipdial.service.SipService.checkRegistration(this)
         val session = currentLiveSession()
         if (isCallScreenVisible(session)) {
             applyLockScreenFlags()

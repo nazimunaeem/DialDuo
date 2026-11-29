@@ -14,13 +14,30 @@ class SipWakeLockManager(private val context: Context) {
     private var incomingWakeLock: PowerManager.WakeLock? = null
     private var incomingScreenWakeLock: PowerManager.WakeLock? = null
 
+    private var regWakeLock: PowerManager.WakeLock? = null
+
     fun acquireWakeLock() {
-        if (cpuWakeLock == null) {
+        if (cpuWakeLock?.isHeld != true) {
             val pm = context.getSystemService(Context.POWER_SERVICE) as PowerManager
             cpuWakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "IPDial:cpu_call").apply {
                 setReferenceCounted(false)
                 acquire(60 * 60 * 1000L)
             }
+        }
+    }
+
+    fun acquireRegistrationWakeLock(timeoutMs: Long = 20_000L) {
+        try {
+            val pm = context.getSystemService(Context.POWER_SERVICE) as PowerManager
+            val wl = regWakeLock ?: pm.newWakeLock(
+                PowerManager.PARTIAL_WAKE_LOCK,
+                "IPDial:sip_reg"
+            ).apply {
+                setReferenceCounted(false)
+            }.also { regWakeLock = it }
+            wl.acquire(timeoutMs)
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to acquire registration wake lock", e)
         }
     }
 
@@ -74,15 +91,21 @@ class SipWakeLockManager(private val context: Context) {
         proximityWakeLock = null
     }
 
-    fun releaseWakeLock() {
+    fun releaseCallWakeLocks() {
         wakeLock?.let { if (it.isHeld) it.release() }
         wakeLock = null
-        cpuWakeLock?.let { if (it.isHeld) it.release() }
-        cpuWakeLock = null
         incomingWakeLock?.let { if (it.isHeld) it.release() }
         incomingWakeLock = null
         incomingScreenWakeLock?.let { if (it.isHeld) it.release() }
         incomingScreenWakeLock = null
         releaseProximityWakeLock()
+    }
+
+    fun releaseWakeLock() {
+        releaseCallWakeLocks()
+        cpuWakeLock?.let { if (it.isHeld) it.release() }
+        cpuWakeLock = null
+        regWakeLock?.let { if (it.isHeld) it.release() }
+        regWakeLock = null
     }
 }

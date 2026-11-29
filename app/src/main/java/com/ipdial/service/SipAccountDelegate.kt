@@ -40,26 +40,41 @@ class SipAccountDelegate(
                     return
                 }
 
-                val statusCode = try {
-                    ai.regStatus?.swigValue() ?: 0
-                } catch (e: Throwable) {
+                val statusCode = extractStatusCodeSafely(
+                    primary = { ai.regStatus?.swigValue() },
+                    fallback = { prm.code?.swigValue() }
+                )
+                val regLastErr = try {
+                    ai.regLastErr
+                } catch (_: Throwable) {
                     0
                 }
-                val reasonText = try {
-                    ai.regStatusText ?: ""
+                val aiReason = try {
+                    ai.regStatusText?.trim().orEmpty()
                 } catch (_: Throwable) {
                     ""
                 }
-                log("onRegState: Account $accountId code=$statusCode reason=$reasonText active=${ai.regIsActive}", false)
+                val prmReason = try {
+                    prm.reason?.trim().orEmpty()
+                } catch (_: Throwable) {
+                    ""
+                }
+                val reasonText = when {
+                    aiReason.isNotBlank() -> aiReason
+                    prmReason.isNotBlank() -> prmReason
+                    regLastErr != 0 -> "Transport/network error ($regLastErr)"
+                    else -> ""
+                }
+                log("onRegState: Account $accountId code=$statusCode err=$regLastErr reason=$reasonText active=${ai.regIsActive}", false)
 
-                val status = classifyRegStatus(statusCode, ai.regIsActive)
+                val status = classifyRegStatus(statusCode, ai.regIsActive, regLastErr, reasonText)
                 when {
                     statusCode == 401 || statusCode == 403 ->
                         log("REG_AUTH_FAILED: Account $accountId auth failed (code=$statusCode, reason=$reasonText).", true)
                     statusCode == 423 ->
                         log("REG_TRANSIENT: Account $accountId code=423 ($reasonText) - stack will retry", false)
-                    statusCode >= 300 ->
-                        log("REG_ERROR: Account $accountId code=$statusCode ($reasonText)", true)
+                    status == RegStatus.ERROR ->
+                        log("REG_ERROR: Account $accountId code=$statusCode err=$regLastErr ($reasonText)", true)
                 }
                 log("REG_UPDATE: Account $accountId -> $status (code=$statusCode, reason=$reasonText)", false)
                 _registrationEvents.tryEmit(RegistrationEvent(accountId, status, statusCode, reasonText))
@@ -69,16 +84,36 @@ class SipAccountDelegate(
         }
     }
 
-    companion object {
-        internal fun classifyRegStatus(statusCode: Int, isActive: Boolean): RegStatus = when {
-            statusCode == 401 || statusCode == 403 -> RegStatus.ERROR
-            statusCode == 423 -> RegStatus.REGISTERING
-            statusCode >= 300 -> RegStatus.ERROR
-            isActive && (statusCode == 0 || statusCode in 200..299) -> RegStatus.REGISTERED
-            !isActive && statusCode in 200..299 -> RegStatus.UNREGISTERED
-            statusCode == 0 || statusCode in 100..199 -> RegStatus.REGISTERING
-            else -> RegStatus.UNREGISTERED
+    private fun extractStatusCodeSafely(
+        primary: () -> Int?,
+        fallback: () -> Int?
+    ): Int {
+        val fromPrimary = try {
+            SipRegistrationPolicy.extractSipStatusCode(primary(), null)
+        } catch (e: Throwable) {
+            SipRegistrationPolicy.extractSipStatusCode(null, e.message)
         }
+        if (fromPrimary > 0) return fromPrimary
+
+        return try {
+            SipRegistrationPolicy.extractSipStatusCode(fallback(), null)
+        } catch (e: Throwable) {
+            SipRegistrationPolicy.extractSipStatusCode(null, e.message)
+        }
+    }
+
+    companion object {
+        internal fun classifyRegStatus(
+            statusCode: Int,
+            isActive: Boolean,
+            regLastErr: Int = 0,
+            reason: String = ""
+        ): RegStatus = SipRegistrationPolicy.classifyRegistrationOutcome(
+            statusCode = statusCode,
+            isActive = isActive,
+            regLastErr = regLastErr,
+            reason = reason
+        )
     }
 
     override fun onIncomingCall(prm: OnIncomingCallParam) {

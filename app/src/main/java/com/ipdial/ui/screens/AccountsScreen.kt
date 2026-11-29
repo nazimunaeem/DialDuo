@@ -310,6 +310,7 @@ fun AccountEditSheet(
     var regStatusError by remember { mutableStateOf(false) }
     var savedAccountId by remember { mutableStateOf<String?>(null) }
     var lastObservedStatus by remember { mutableStateOf<RegStatus?>(null) }
+    var sawRegisteringTransition by remember { mutableStateOf(false) }
 
     val keyboard = LocalSoftwareKeyboardController.current
 
@@ -328,16 +329,19 @@ fun AccountEditSheet(
                 onDismiss()
             }
             RegStatus.REGISTERING -> {
+                sawRegisteringTransition = true
                 regStatusText = "Registering..."
                 regStatusError = false
             }
             RegStatus.ERROR -> {
-                isSaving = false
-                regStatusText = live.regStatusText.ifBlank {
-                    "Registration failed — check username/password"
+                if (sawRegisteringTransition || lastObservedStatus != RegStatus.ERROR) {
+                    isSaving = false
+                    regStatusText = live.regStatusText.ifBlank {
+                        "Registration failed — check username/password"
+                    }
+                    regStatusError = true
+                    savedAccountId = null
                 }
-                regStatusError = true
-                savedAccountId = null
             }
             else -> {}
         }
@@ -582,6 +586,7 @@ fun AccountEditSheet(
                             isSaving = true
                             regStatusText = "Registering..."
                             regStatusError = false
+                            sawRegisteringTransition = false
                             lastObservedStatus = existing?.regStatus
                             savedAccountId = regAccount.id
                         }

@@ -289,13 +289,10 @@ object SipEngine {
 
     private fun reAddAccountIfNeeded(account: SipAccount) {
         if (!account.isEnabled) return
-        val had = accountMap.containsKey(account.id)
-        if (had) {
-            try {
-                removeAccount(account.id)
-            } catch (_: Throwable) {}
+        if (accountMap.containsKey(account.id)) {
+            removeAccountOnPjsipThread(account.id)
         }
-        addAccount(account)
+        addAccountOnPjsipThread(account)
     }
 
     private fun resultOrNull(server: String?): String? = server?.trim()?.ifBlank { null }
@@ -546,17 +543,20 @@ object SipEngine {
 
     fun addAccount(account: SipAccount): Boolean {
         logEx("addAccount requested: id=${account.id} user=${account.username}")
+        ensurePjsipThread()
         return runOnPjsipThreadAndWait {
             addAccountOnPjsipThread(account)
         } ?: false
     }
 
-    fun reregisterAccount(account: SipAccount) {
-        logEx("reregisterAccount requested: id=${account.id} user=${account.username}")
+    fun reregisterAccount(account: SipAccount, forceRecreate: Boolean = false) {
+        logEx("reregisterAccount requested: id=${account.id} user=${account.username} forceRecreate=$forceRecreate")
+        ensurePjsipThread()
         runOnPjsipThread {
             registerCurrentThreadEx()
+            _registrationEvents.tryEmit(RegistrationEvent(account.id, RegStatus.REGISTERING, 0, "Registering..."))
             val existing = accountMap[account.id]
-            if (existing != null) {
+            if (!forceRecreate && existing != null) {
                 try {
                     existing.setRegistration(true)
                     return@runOnPjsipThread
@@ -570,6 +570,10 @@ object SipEngine {
                     log("reregisterAccount setRegistration failed for ${account.id}, re-adding: ${e.message}", true)
                 }
             }
+            if (forceRecreate && existing != null) {
+                log("reregisterAccount forceRecreate: rebuilding account ${account.id}", false)
+                removeAccountOnPjsipThread(account.id)
+            }
             addAccountOnPjsipThread(account)
         }
     }
@@ -577,25 +581,23 @@ object SipEngine {
     private fun addAccountOnPjsipThread(account: SipAccount): Boolean {
         registerCurrentThreadEx()
         logEx("addAccount: id=${account.id} user=${account.username} passLen=${account.password.length}")
+        if (endpoint == null) {
+            appContext?.let { ctx ->
+                logEx("addAccount: endpoint was null, running lazy PJSIP init", false)
+                doInitLocked(ctx, ++initCallCount)
+            }
+        }
         val ep = endpoint ?: run {
             logEx("addAccount failed: endpoint is null. PJSIP might not be initialized.", true)
+            _registrationEvents.tryEmit(
+                RegistrationEvent(account.id, RegStatus.ERROR, 0, "SIP engine unavailable")
+            )
             return false
         }
         try {
             val existingConfig = accountConfigs[account.id]
             if (existingConfig != null) {
-                val hasChanged = existingConfig.username != account.username ||
-                        existingConfig.authUsername != account.authUsername ||
-                        existingConfig.password != account.password ||
-                        existingConfig.domain != account.domain ||
-                        existingConfig.proxy != account.proxy ||
-                        existingConfig.port != account.port ||
-                        existingConfig.transport != account.transport ||
-                        existingConfig.codec != account.codec ||
-                        existingConfig.enabledCodecs != account.enabledCodecs ||
-                        existingConfig.ecEnabled != account.ecEnabled ||
-                        existingConfig.nsEnabled != account.nsEnabled ||
-                        existingConfig.agcEnabled != account.agcEnabled
+                val hasChanged = SipRegistrationPolicy.hasAccountRegistrationConfigChanged(existingConfig, account)
 
                 if (!hasChanged) {
                     log("Account ${account.id} configuration unchanged, triggering re-registration")
@@ -612,13 +614,12 @@ object SipEngine {
                                     e.message?.contains("Object is busy", ignoreCase = true) == true
                             if (isBusy) {
                                 log("Account ${account.id} already has a registration in flight, skipping re-registration")
-                                return false
+                                return true
                             }
                             log("Re-registration failed for ${account.id}, force re-adding: ${e.message}", true)
                             // Account exists in our map but PJSIP internal state is lost
-                            // Force remove and re-add
-                            try { deleteAccountNative(existingPjAcc) } catch (_: Throwable) {}
-                            accountMap.remove(account.id)
+                            // Force remove and re-add synchronously on the PJSIP thread
+                            removeAccountOnPjsipThread(account.id)
                             // Fall through to full addAccount below
                         }
                     } else {
@@ -632,7 +633,9 @@ object SipEngine {
                 }
             }
 
-            accountMap[account.id]?.let { removeAccount(account.id) }
+            if (accountMap.containsKey(account.id) || accountConfigs.containsKey(account.id)) {
+                removeAccountOnPjsipThread(account.id)
+            }
 
             val cleanUsername = account.username.trim()
             var cleanDomain = account.domain.trim().removePrefix("sip:").removePrefix("sips:")
@@ -661,10 +664,11 @@ object SipEngine {
                     "sip:$cleanDomain$transportSuffix"
                 }
 
-                regConfig.timeoutSec = 180
+                regConfig.timeoutSec = 120
                 regConfig.retryIntervalSec = 30
-                regConfig.firstRetryIntervalSec = 15
-                regConfig.delayBeforeRefreshSec = 90
+                regConfig.firstRetryIntervalSec = 10
+                regConfig.randomRetryIntervalSec = 5
+                regConfig.delayBeforeRefreshSec = 15
 
                 val authUser = account.authUsername?.trim()?.ifBlank { cleanUsername } ?: cleanUsername
                 val cred = AuthCredInfo("digest", "*", authUser, 0, account.password)
@@ -721,7 +725,10 @@ object SipEngine {
                         iceEnabled = false
                         turnEnabled = false
                     }
-                    sipStunUse = pjsua_stun_use.PJSUA_STUN_USE_DEFAULT
+                    // Rely on registrar Via received/rport (contactRewriteUse=1) instead of
+                    // STUN-cached public IPs for SIP signaling, which go stale across network
+                    // switches or stall on networks that block UDP STUN ports.
+                    sipStunUse = pjsua_stun_use.PJSUA_STUN_USE_DISABLED
                     contactRewriteUse = 1
                     sipOutboundUse = 0
                     udpKaIntervalSec = 15
@@ -768,14 +775,18 @@ object SipEngine {
     fun removeAccount(accountId: String) {
         runOnPjsipThread {
             registerCurrentThreadEx()
-            try {
-                deleteAccountNative(accountMap[accountId])
-                accountMap.remove(accountId)
-                accountConfigs.remove(accountId)
-                log("Account removed: $accountId")
-            } catch (e: Throwable) {
-                log("removeAccount failed: ${e.message}", true)
-            }
+            removeAccountOnPjsipThread(accountId)
+        }
+    }
+
+    private fun removeAccountOnPjsipThread(accountId: String) {
+        try {
+            val existing = accountMap.remove(accountId)
+            accountConfigs.remove(accountId)
+            deleteAccountNative(existing)
+            log("Account removed: $accountId")
+        } catch (e: Throwable) {
+            log("removeAccount failed: ${e.message}", true)
         }
     }
 
@@ -815,43 +826,52 @@ object SipEngine {
     }
 
     fun reconnectOnNetworkChange(network: Network?, context: Context) {
-        runOnPjsipThread {
+        runOnPjsipThreadAndWait {
             registerCurrentThreadEx()
             reconnectOnNetworkChangeOnThread(network, context)
         }
     }
 
     private fun reconnectOnNetworkChangeOnThread(network: Network?, context: Context) {
+        if (endpoint == null) {
+            doInitLocked(context, ++initCallCount)
+        }
         val ep = endpoint ?: return
 
         log("reconnectOnNetworkChange: network=$network")
 
         val savedConfigs = accountConfigs.values.toList()
         accountMap.keys.toList().forEach { accId ->
-            try {
-                deleteAccountNative(accountMap[accId])
-            } catch (e: Throwable) {
-                log("Error deleting account $accId prior to network switch: ${e.message}", true)
-            }
+            removeAccountOnPjsipThread(accId)
         }
         accountMap.clear()
 
         val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
-        val boundToNetwork = try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+        val boundToNetwork = if (network != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            try {
                 cm.bindProcessToNetwork(network)
                 log("Bound process to network: $network")
                 true
-            } else false
-        } catch (e: Throwable) {
-            log("bindProcessToNetwork failed: ${e.message}", true)
+            } catch (e: Throwable) {
+                log("bindProcessToNetwork failed: ${e.message}", true)
+                false
+            }
+        } else {
             false
         }
 
-        transportManager.closeTransports(ep, ::log)
-
         try {
+            transportManager.closeTransports(ep, ::log)
             transportManager.recreateTransports(ep, ::log)
+
+            savedConfigs.forEach { config ->
+                accountConfigs[config.id] = config
+                try {
+                    addAccountOnPjsipThread(config)
+                } catch (e: Throwable) {
+                    log("Failed to re-add account ${config.id} after network change: ${e.message}", true)
+                }
+            }
         } finally {
             if (boundToNetwork) {
                 try {
@@ -860,15 +880,6 @@ object SipEngine {
                     }
                 } catch (_: Throwable) {}
                 log("Released process network binding")
-            }
-        }
-
-        savedConfigs.forEach { config ->
-            accountConfigs[config.id] = config
-            try {
-                addAccountOnPjsipThread(config)
-            } catch (e: Throwable) {
-                log("Failed to re-add account ${config.id} after network change: ${e.message}", true)
             }
         }
     }

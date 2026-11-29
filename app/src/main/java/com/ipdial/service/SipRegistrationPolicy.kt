@@ -1,0 +1,118 @@
+package com.ipdial.service
+
+import com.ipdial.data.model.RegStatus
+import com.ipdial.data.model.SipAccount
+
+/**
+ * Pure, testable decision logic for SIP account registration status classification,
+ * config diffing, retry backoff, and network-transition detection.
+ */
+object SipRegistrationPolicy {
+
+    const val REGISTERING_STUCK_TIMEOUT_MS = 45_000L
+    const val NETWORK_CHANGE_DEBOUNCE_MS = 600L
+
+    private val enumValueRegex = Regex("""value\s+(-?\d+)""", RegexOption.IGNORE_CASE)
+
+    /**
+     * Safely resolves a SIP status code from PJSIP's SWIG enum or exception message.
+     * SWIG's `swigToEnum` throws `IllegalArgumentException("No enum ... with value XXX")`
+     * when a server returns a non-standard SIP code (e.g. 488/502/599), which previously
+     * collapsed the status code to 0 (`REGISTERING`).
+     */
+    fun extractSipStatusCode(rawEnumValue: Int?, exceptionMessage: String? = null): Int {
+        if (rawEnumValue != null && rawEnumValue > 0) return rawEnumValue
+        if (!exceptionMessage.isNullOrBlank()) {
+            val match = enumValueRegex.find(exceptionMessage)
+            val parsed = match?.groupValues?.getOrNull(1)?.toIntOrNull()
+            if (parsed != null && parsed > 0) return parsed
+        }
+        return rawEnumValue ?: 0
+    }
+
+    fun isPermanentAuthFailure(statusCode: Int): Boolean =
+        statusCode == 401 || statusCode == 403
+
+    fun isTransientTransportFailure(statusCode: Int, regLastErr: Int = 0): Boolean =
+        statusCode == 0 ||
+            statusCode == 408 ||
+            statusCode == 502 ||
+            statusCode == 503 ||
+            statusCode == 504 ||
+            regLastErr != 0
+
+    fun classifyRegistrationOutcome(
+        statusCode: Int,
+        isActive: Boolean,
+        regLastErr: Int = 0,
+        reason: String = ""
+    ): RegStatus = when {
+        isPermanentAuthFailure(statusCode) -> RegStatus.ERROR
+        statusCode == 423 -> RegStatus.REGISTERING
+        statusCode >= 300 -> RegStatus.ERROR
+        isActive && (statusCode == 0 || statusCode in 200..299) -> RegStatus.REGISTERED
+        !isActive && statusCode in 200..299 -> RegStatus.UNREGISTERED
+        !isActive && statusCode == 0 && (regLastErr != 0 || looksLikeFailureReason(reason)) -> RegStatus.ERROR
+        statusCode == 0 || statusCode in 100..199 -> RegStatus.REGISTERING
+        else -> RegStatus.UNREGISTERED
+    }
+
+    private fun looksLikeFailureReason(reason: String): Boolean {
+        if (reason.isBlank()) return false
+        val lower = reason.lowercase()
+        return lower.contains("timeout") ||
+            lower.contains("timed out") ||
+            lower.contains("fail") ||
+            lower.contains("error") ||
+            lower.contains("reset") ||
+            lower.contains("refused") ||
+            lower.contains("unreachable") ||
+            lower.contains("resolve") ||
+            lower.contains("dns") ||
+            lower.contains("tls")
+    }
+
+    fun computeRetryDelayMs(attempt: Int): Long = when {
+        attempt <= 1 -> 5_000L
+        attempt == 2 -> 10_000L
+        attempt == 3 -> 20_000L
+        else -> 30_000L
+    }
+
+    fun isRegisteringStuck(
+        startedAtMs: Long?,
+        nowMs: Long,
+        timeoutMs: Long = REGISTERING_STUCK_TIMEOUT_MS
+    ): Boolean {
+        if (startedAtMs == null || startedAtMs <= 0L) return false
+        return (nowMs - startedAtMs) >= timeoutMs
+    }
+
+    fun hasAccountRegistrationConfigChanged(prev: SipAccount?, next: SipAccount): Boolean {
+        if (prev == null) return true
+        return prev.username != next.username ||
+            (prev.authUsername ?: "") != (next.authUsername ?: "") ||
+            prev.password != next.password ||
+            prev.domain != next.domain ||
+            prev.proxy != next.proxy ||
+            prev.port != next.port ||
+            prev.transport != next.transport ||
+            prev.codec != next.codec ||
+            prev.enabledCodecs != next.enabledCodecs ||
+            prev.ecEnabled != next.ecEnabled ||
+            prev.nsEnabled != next.nsEnabled ||
+            prev.agcEnabled != next.agcEnabled
+    }
+
+    fun shouldReconnectOnNetworkTransition(
+        prevNetworkKey: String?,
+        nextNetworkKey: String?,
+        isOnline: Boolean,
+        hasUnregisteredOrMissingAccount: Boolean
+    ): Boolean {
+        if (!isOnline || nextNetworkKey.isNullOrBlank()) return false
+        if (prevNetworkKey == null) return hasUnregisteredOrMissingAccount
+        if (prevNetworkKey != nextNetworkKey) return true
+        return hasUnregisteredOrMissingAccount
+    }
+}
