@@ -190,10 +190,35 @@ class MainActivity : ComponentActivity() {
         ScheduledCallAlertState.activeAlert.value != null ||
             action == CallSchedulerManager.ACTION_SCHEDULED_CALL_ALERT
 
+    private var leftAppToBackground = false
+    private var lastNewIntentAction: String? = null
+    private val reopenTick = mutableStateOf(0)
+
+    private fun isDeepLinkOrCallAction(action: String?): Boolean =
+        action == Intent.ACTION_DIAL ||
+            action == Intent.ACTION_VIEW ||
+            action == Intent.ACTION_CALL ||
+            action == Intent.ACTION_PROCESS_TEXT ||
+            action == CallSchedulerManager.ACTION_SCHEDULED_CALL_ALERT ||
+            com.ipdial.service.IncomingCallPresentationHelper.isCallLaunchAction(action) ||
+            action == "com.ipdial.TEST_CALL" ||
+            action == "com.ipdial.TEST_HANGUP"
+
     override fun onStart() {
         super.onStart()
         if (isCallScreenVisible(currentLiveSession()) || isScheduledAlertPresentationActive()) {
             applyLockScreenFlags()
+        }
+        val newAction = lastNewIntentAction
+        lastNewIntentAction = null
+        if (leftAppToBackground) {
+            leftAppToBackground = false
+            if (!isDeepLinkOrCallAction(newAction) &&
+                !isCallScreenVisible(currentLiveSession()) &&
+                !isScheduledAlertPresentationActive(newAction)
+            ) {
+                reopenTick.value += 1
+            }
         }
     }
 
@@ -238,6 +263,14 @@ class MainActivity : ComponentActivity() {
             com.ipdial.service.SipForegroundPolicy.shouldShowExternalOngoingNotification(session)
         ) {
             com.ipdial.service.showCallNotificationStatic(this, session.remoteDisplayName, session.callId)
+        }
+    }
+
+    override fun onStop() {
+        super.onStop()
+        if (!isChangingConfigurations) {
+            leftAppToBackground = true
+            lastNewIntentAction = null
         }
     }
 
@@ -340,7 +373,7 @@ class MainActivity : ComponentActivity() {
                 themeMode = themeMode,
                 fontMultiplier = fontMultiplier
             ) {
-                IPDialApp()
+                IPDialApp(reopenTrigger = reopenTick.value)
 
                 if (showBatteryDialog.value) {
                     AlertDialog(
@@ -378,6 +411,14 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        lastNewIntentAction = intent.action
+        if (intent.action == Intent.ACTION_MAIN &&
+            !isCallScreenVisible(currentLiveSession()) &&
+            !isScheduledAlertPresentationActive(intent.action)
+        ) {
+            leftAppToBackground = false
+            reopenTick.value += 1
+        }
         if (com.ipdial.service.IncomingCallPresentationHelper.isCallLaunchAction(intent.action) ||
             isCallScreenVisible(currentLiveSession()) ||
             isScheduledAlertPresentationActive(intent.action)
@@ -559,7 +600,7 @@ sealed class NavDest(val route: String, val label: String, val icon: ImageVector
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun IPDialApp() {
+fun IPDialApp(reopenTrigger: Int = 0) {
     val vm: SipViewModel = viewModel()
     val callSession by vm.callSession.collectAsState()
     val showFullIncomingScreen by vm.showFullIncomingScreen.collectAsState()
@@ -646,6 +687,26 @@ fun IPDialApp() {
             navController.navigate(NavDest.Keypad.route) {
                 popUpTo(NavDest.Home.route) { inclusive = true }
                 launchSingleTop = true
+            }
+        }
+    }
+
+    // When reopened from background or launcher, return to the Home/History tab (or Keypad if configured).
+    LaunchedEffect(reopenTrigger) {
+        if (reopenTrigger > 0) {
+            showMenuBottomSheet = false
+            val targetRoute = if (openDialpadAtLaunch) NavDest.Keypad.route else NavDest.Home.route
+            val targetPage = if (openDialpadAtLaunch) 1 else 0
+            if (currentRoute != targetRoute) {
+                navController.navigate(targetRoute) {
+                    popUpTo(navController.graph.findStartDestination().id) {
+                        inclusive = true
+                    }
+                    launchSingleTop = true
+                }
+            }
+            if (pagerState.currentPage != targetPage) {
+                pagerState.scrollToPage(targetPage)
             }
         }
     }
