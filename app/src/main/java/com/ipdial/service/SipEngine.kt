@@ -846,8 +846,9 @@ object SipEngine {
         }
         accountMap.clear()
 
-        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
-        val boundToNetwork = if (network != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+        val currentDefault = try { cm?.activeNetwork } catch (_: Throwable) { null }
+        val boundToNetwork = if (cm != null && network != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && currentDefault != network) {
             try {
                 cm.bindProcessToNetwork(network)
                 log("Bound process to network: $network")
@@ -865,7 +866,6 @@ object SipEngine {
             transportManager.recreateTransports(ep, ::log)
 
             savedConfigs.forEach { config ->
-                accountConfigs[config.id] = config
                 try {
                     addAccountOnPjsipThread(config)
                 } catch (e: Throwable) {
@@ -876,7 +876,7 @@ object SipEngine {
             if (boundToNetwork) {
                 try {
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                        cm.bindProcessToNetwork(null)
+                        cm?.bindProcessToNetwork(null)
                     }
                 } catch (_: Throwable) {}
                 log("Released process network binding")

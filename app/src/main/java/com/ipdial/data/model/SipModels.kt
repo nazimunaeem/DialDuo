@@ -144,7 +144,8 @@ data class RegistrationEvent(
     val accountId: String,
     val status: RegStatus,
     val statusCode: Int,
-    val reason: String = ""
+    val reason: String = "",
+    val regLastErr: Int = 0
 )
 
 enum class CallTransport { SIP, SIM }

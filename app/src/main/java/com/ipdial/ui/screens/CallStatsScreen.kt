@@ -95,7 +95,7 @@ fun CallStatsScreen(
     targetNumber: String = "",
     customTitle: String = "",
     onBack: () -> Unit,
-    onOpenContactDetails: (String) -> Unit = {}
+    onOpenContactDetails: (contactId: String, number: String, displayName: String) -> Unit = { _, _, _ -> }
 ) {
     val accounts by vm.accounts.collectAsState()
     val allCallLog by vm.callLog.collectAsState()
@@ -405,7 +405,12 @@ fun CallStatsScreen(
                                         contact.name.equals(stat.displayName, ignoreCase = true)
                                 }
                                 if (matched != null) {
-                                    onOpenContactDetails(matched.id)
+                                    onOpenContactDetails(matched.id, "", "")
+                                } else {
+                                    val dialable = resolveCallbackTarget(stat.rawNumber)
+                                    if (!dialable.isNullOrBlank()) {
+                                        onOpenContactDetails("", dialable, stat.displayName)
+                                    }
                                 }
                             }
                         )

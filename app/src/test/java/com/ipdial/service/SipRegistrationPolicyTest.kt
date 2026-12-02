@@ -116,4 +116,90 @@ class SipRegistrationPolicyTest {
             )
         )
     }
+
+    @Test
+    fun evaluateNetworkTransition_rebuildsTransportsAfterWifiLostGapToSimData() {
+        val wifiSig = "100|t=wifi|a=192.168.1.10|d=192.168.1.1"
+        val simSig = "200|t=cell|a=10.22.33.44|d=10.0.0.1"
+        val action = SipRegistrationPolicy.evaluateNetworkTransition(
+            lastTransportSignature = wifiSig,
+            lastFullKey = null, // wiped when onLost(wifi) went temporarily offline
+            nextTransportSignature = simSig,
+            nextFullKey = "$simSig|v=true",
+            isOnline = true,
+            hasUnregisteredOrMissingAccount = true,
+            hasPendingTransportDirty = true
+        )
+        assertTrue(action.shouldRecover)
+        assertTrue(action.shouldRebuildTransports)
+    }
+
+    @Test
+    fun evaluateNetworkTransition_rebuildsTransportsOnDirectWifiToSimHandover() {
+        val wifiSig = "100|t=wifi|a=192.168.1.10|d=192.168.1.1"
+        val simSig = "200|t=cell|a=192.0.0.4,fe80::1|d=2001:4860:4860::8888"
+        val action = SipRegistrationPolicy.evaluateNetworkTransition(
+            lastTransportSignature = wifiSig,
+            lastFullKey = "$wifiSig|v=true",
+            nextTransportSignature = simSig,
+            nextFullKey = "$simSig|v=false",
+            isOnline = true,
+            hasUnregisteredOrMissingAccount = false,
+            hasPendingTransportDirty = false
+        )
+        assertTrue(action.shouldRecover)
+        assertTrue(action.shouldRebuildTransports)
+    }
+
+    @Test
+    fun evaluateNetworkTransition_respectsValidationFlipOnlyWhenUnregistered() {
+        val simSig = "200|t=cell|a=10.22.33.44|d=10.0.0.1"
+        val steadyAction = SipRegistrationPolicy.evaluateNetworkTransition(
+            lastTransportSignature = simSig,
+            lastFullKey = "$simSig|v=false",
+            nextTransportSignature = simSig,
+            nextFullKey = "$simSig|v=true",
+            isOnline = true,
+            hasUnregisteredOrMissingAccount = false,
+            hasPendingTransportDirty = false
+        )
+        assertFalse(steadyAction.shouldRecover)
+        assertFalse(steadyAction.shouldRebuildTransports)
+
+        val failedWhileUnvalidated = SipRegistrationPolicy.evaluateNetworkTransition(
+            lastTransportSignature = simSig,
+            lastFullKey = "$simSig|v=false",
+            nextTransportSignature = simSig,
+            nextFullKey = "$simSig|v=true",
+            isOnline = true,
+            hasUnregisteredOrMissingAccount = true,
+            hasPendingTransportDirty = false
+        )
+        assertTrue(failedWhileUnvalidated.shouldRecover)
+        assertTrue(failedWhileUnvalidated.shouldRebuildTransports)
+    }
+
+    @Test
+    fun evaluateNetworkTransition_rebuildsAfterOfflineDirtyEvenOnSameSignature() {
+        val simSig = "200|t=cell|a=10.22.33.44|d=10.0.0.1"
+        val action = SipRegistrationPolicy.evaluateNetworkTransition(
+            lastTransportSignature = simSig,
+            lastFullKey = null,
+            nextTransportSignature = simSig,
+            nextFullKey = "$simSig|v=true",
+            isOnline = true,
+            hasUnregisteredOrMissingAccount = false,
+            hasPendingTransportDirty = true
+        )
+        assertTrue(action.shouldRecover)
+        assertTrue(action.shouldRebuildTransports)
+    }
+
+    @Test
+    fun isTransientTransportFailure_flagsNativeErrEvenWhenSipCodeZero() {
+        assertTrue(SipRegistrationPolicy.isTransientTransportFailure(statusCode = 0, regLastErr = 120101))
+        assertTrue(SipRegistrationPolicy.isTransientTransportFailure(statusCode = 503, regLastErr = 0))
+        assertTrue(SipRegistrationPolicy.isTransientTransportFailure(statusCode = 408, regLastErr = 0))
+        assertFalse(SipRegistrationPolicy.isTransientTransportFailure(statusCode = 403, regLastErr = 0))
+    }
 }

@@ -48,6 +48,7 @@ private val LightColors = lightColorScheme(
     surfaceVariant     = Color(0xFFDCE8DC),
     onSurfaceVariant   = GrayText,
     outline            = OutlineGreen,
+    outlineVariant     = Color(0xFFC5D5C5),
     error              = EndRed,
     onError            = Color.White,
 )
@@ -63,6 +64,8 @@ val DarkColors = darkColorScheme(
     onSurface          = Color(0xFFE0E0E0),
     surfaceVariant     = Color(0xFF10241A),
     onSurfaceVariant   = Color(0xFFB0C9B0),
+    outline            = Color(0xFF3E4B40),
+    outlineVariant     = Color(0xFF2E3830),
     error              = Color(0xFFCF6679),
     onError            = Color(0xFF680022),
 )
@@ -80,6 +83,7 @@ private val QuartzColors = lightColorScheme(
     surfaceVariant     = Color(0xFFE5E5EA),
     onSurfaceVariant   = Color(0xFF3C3C43),
     outline            = Color(0x33000000),
+    outlineVariant     = Color(0x24000000),
 )
 
 // Obsidian: Apple-style Dark Glass.
@@ -95,6 +99,7 @@ private val ObsidianColors = darkColorScheme(
     surfaceVariant     = Color(0xFF2C2C2E),
     onSurfaceVariant   = Color(0xFFEBEBF5),
     outline            = Color(0x33FFFFFF),
+    outlineVariant     = Color(0x28FFFFFF),
 )
 
 data class ThemeSchemePreview(

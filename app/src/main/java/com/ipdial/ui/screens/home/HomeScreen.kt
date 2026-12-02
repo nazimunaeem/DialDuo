@@ -27,6 +27,7 @@ import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -84,7 +85,7 @@ fun HomeScreen(
     onOpenDrawer: () -> Unit,
     onNavigateToAccounts: () -> Unit = {},
     onEditBeforeCall: (String) -> Unit = {},
-    onOpenContactDetails: (String) -> Unit = {},
+    onOpenContactDetails: (contactId: String, number: String, displayName: String) -> Unit = { _, _, _ -> },
     onOpenStats: ((contactId: String, number: String, title: String) -> Unit)? = null
 ) {
     val accounts  by vm.accounts.collectAsState()
@@ -596,7 +597,7 @@ private fun HomeLogList(
                         modifier = Modifier.padding(start = 16.dp, top = 16.dp, bottom = 4.dp)
                     )
                 }
-                itemsIndexed(entries, key = { idx, group -> "${label}_${group.mainEntry.id}_$idx" }) { _, group ->
+                itemsIndexed(entries, key = { idx, group -> "${label}_${group.mainEntry.id}_$idx" }) { idx, group ->
                     val entry = group.mainEntry
                     val cleanNumber = cleanUri(entry.remoteUri).filter { it.isDigit() }
                     val contact = remember(cleanNumber, contactLookupMap) {
@@ -619,6 +620,13 @@ private fun HomeLogList(
                         onEdit = { onEditBeforeCall(numberToCopy) },
                         onDelete = { vm.deleteCallLog(entry) }
                     )
+                    if (idx < entries.lastIndex) {
+                        HorizontalDivider(
+                            modifier = Modifier.padding(horizontal = 16.dp),
+                            thickness = 0.8.dp,
+                            color = historyDividerColor()
+                        )
+                    }
                 }
             }
         }

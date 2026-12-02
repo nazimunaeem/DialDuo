@@ -1108,7 +1108,10 @@ class SipViewModel(app: Application) : AndroidViewModel(app) {
         }
         viewModelScope.launch(Dispatchers.IO) {
             repo.updateRegStatus(account.id, RegStatus.REGISTERING, "Registering...")
-            SipEngine.reregisterAccount(account, forceRecreate = true)
+            val dispatched = com.ipdial.service.SipService.retryAccount(getApplication(), account.id)
+            if (!dispatched) {
+                SipEngine.reregisterAccount(account, forceRecreate = true)
+            }
         }
     }
 

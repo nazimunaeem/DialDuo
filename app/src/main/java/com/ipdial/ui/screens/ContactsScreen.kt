@@ -319,7 +319,9 @@ fun ContactsScreen(
                                 vm = vm,
                                 onOpenInDialpad = onOpenInDialpad,
                                 onContactDeleted = { selectedContactId = null },
-                                onOpenStats = onOpenContactStats,
+                                onOpenStats = onOpenContactStats?.let { openStats ->
+                                    { _, _, _ -> openStats(resolvedSelectedContact) }
+                                },
                                 showHeaderActions = true,
                                 modifier = Modifier.fillMaxSize()
                             )

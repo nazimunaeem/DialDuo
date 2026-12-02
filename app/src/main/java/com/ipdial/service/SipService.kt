@@ -79,6 +79,25 @@ class SipService : Service() {
             }
         }
 
+        fun retryAccount(context: Context, accountId: String): Boolean {
+            if (androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.RECORD_AUDIO) !=
+                android.content.pm.PackageManager.PERMISSION_GRANTED
+            ) {
+                return false
+            }
+            val intent = Intent(context, SipService::class.java).apply {
+                action = ACTION_RETRY_ACCOUNT
+                putExtra("accountId", accountId)
+            }
+            return try {
+                context.startService(intent)
+                true
+            } catch (e: Exception) {
+                Log.d("SipService", "retryAccount startService skipped: ${e.message}")
+                false
+            }
+        }
+
         fun silenceRinger(context: Context) {
             val intent = Intent(context, SipService::class.java).apply {
                 action = ACTION_SILENCE_RINGER
@@ -103,6 +122,10 @@ class SipService : Service() {
     private val registeringSinceMs = java.util.concurrent.ConcurrentHashMap<String, Long>()
     private var isConnected = false
     @Volatile private var lastNetworkKey: String? = null
+    @Volatile private var lastTransportSignature: String? = null
+    @Volatile private var transportDirty: Boolean = false
+    @Volatile private var pendingNetworkKey: String? = null
+    @Volatile private var firstPendingTriggerAtMs: Long = 0L
     private var networkChangeJob: kotlinx.coroutines.Job? = null
     private var defaultNetworkCallback: ConnectivityManager.NetworkCallback? = null
 
@@ -119,21 +142,28 @@ class SipService : Service() {
     private var vibratedForCallId = -1
     private val authFailedAccounts = java.util.Collections.synchronizedSet(mutableSetOf<String>())
 
+    private data class NetworkSnapshot(
+        val transportSignature: String,
+        val fullKey: String
+    )
+
     private fun isPermanentAuthFailure(statusCode: Int) =
         SipRegistrationPolicy.isPermanentAuthFailure(statusCode)
 
-    private fun isNetworkAvailable(cm: ConnectivityManager): Boolean {
+    private fun isNetworkAvailable(cm: ConnectivityManager?): Boolean {
+        if (cm == null) return false
         val active = cm.activeNetwork ?: return false
         val caps = cm.getNetworkCapabilities(active) ?: return false
         return caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET)
     }
 
-    private fun buildNetworkKey(
-        cm: ConnectivityManager,
-        network: Network? = cm.activeNetwork,
+    private fun buildNetworkSnapshot(
+        cm: ConnectivityManager?,
+        network: Network? = cm?.activeNetwork,
         capsOverride: android.net.NetworkCapabilities? = null,
         linkOverride: android.net.LinkProperties? = null
-    ): String? {
+    ): NetworkSnapshot? {
+        if (cm == null) return null
         val target = network ?: return null
         val caps = capsOverride ?: cm.getNetworkCapabilities(target) ?: return null
         if (!caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET)) return null
@@ -150,7 +180,24 @@ class SipService : Service() {
             ?.sorted()
             ?.joinToString(",")
             .orEmpty()
-        return "${target.networkHandle}|v=$validated|t=$transports|a=$addrs"
+        val routes = link?.routes
+            ?.mapNotNull { route ->
+                val iface = route.`interface`.orEmpty()
+                val dest = route.destination?.toString().orEmpty()
+                if (iface.isEmpty() && dest.isEmpty()) null else "$iface:$dest"
+            }
+            ?.sorted()
+            ?.joinToString(",")
+            .orEmpty()
+        val dns = link?.dnsServers
+            ?.mapNotNull { it.hostAddress }
+            ?.sorted()
+            ?.joinToString(",")
+            .orEmpty()
+        val iface = link?.interfaceName.orEmpty()
+        val transportSignature = "${target.networkHandle}|t=$transports|i=$iface|a=$addrs|r=$routes|d=$dns"
+        val fullKey = "$transportSignature|v=$validated"
+        return NetworkSnapshot(transportSignature = transportSignature, fullKey = fullKey)
     }
 
     private fun triggerCallConnectVibration() {
@@ -288,11 +335,14 @@ class SipService : Service() {
     }
 
     private fun registerDefaultNetworkCallback() {
-        val connectivityManager = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        val connectivityManager = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
         val initialNet = connectivityManager.activeNetwork
         val initiallyConnected = isNetworkAvailable(connectivityManager)
         isConnected = initiallyConnected
-        lastNetworkKey = if (initiallyConnected) buildNetworkKey(connectivityManager, initialNet) else null
+        val initialSnap = if (initiallyConnected) buildNetworkSnapshot(connectivityManager, initialNet) else null
+        lastNetworkKey = initialSnap?.fullKey
+        lastTransportSignature = initialSnap?.transportSignature
+        transportDirty = false
         if (!initiallyConnected) {
             scope.launch(Dispatchers.IO) {
                 repo.accounts.first().filter { it.isEnabled }.forEach {
@@ -326,8 +376,14 @@ class SipService : Service() {
                 val stillConnected = isNetworkAvailable(connectivityManager)
                 if (!stillConnected) {
                     networkChangeJob?.cancel()
+                    pendingNetworkKey = null
+                    firstPendingTriggerAtMs = 0L
                     isConnected = false
+                    // Keep lastTransportSignature intact and mark transports dirty so when
+                    // cellular SIM data connects after an offline gap, PJSIP sockets/transports
+                    // are guaranteed to be closed and recreated on the new network.
                     lastNetworkKey = null
+                    transportDirty = true
                     retryJobs.values.forEach { it.cancel() }
                     retryJobs.clear()
                     registeringSinceMs.clear()
@@ -357,39 +413,79 @@ class SipService : Service() {
         capsOverride: android.net.NetworkCapabilities? = null,
         linkOverride: android.net.LinkProperties? = null
     ) {
-        networkChangeJob?.cancel()
+        val targetForInstant = cm.activeNetwork ?: network
+        val instantSnap = buildNetworkSnapshot(
+            cm,
+            targetForInstant,
+            capsOverride = if (targetForInstant == network) capsOverride else null,
+            linkOverride = if (targetForInstant == network) linkOverride else null
+        )
+        val nowMs = System.currentTimeMillis()
+        if (networkChangeJob?.isActive == true) {
+            // Do not cancel & restart the debounce timer on noisy LTE/5G signal or bandwidth updates
+            // whose network snapshot key is unchanged, nor starve beyond 1500ms if updates keep arriving.
+            if (instantSnap?.fullKey == pendingNetworkKey ||
+                (firstPendingTriggerAtMs > 0L && nowMs - firstPendingTriggerAtMs >= 1_500L)
+            ) {
+                return
+            }
+            networkChangeJob?.cancel()
+        } else {
+            firstPendingTriggerAtMs = nowMs
+        }
+        pendingNetworkKey = instantSnap?.fullKey
         networkChangeJob = scope.launch(Dispatchers.IO) {
             delay(SipRegistrationPolicy.NETWORK_CHANGE_DEBOUNCE_MS)
+            firstPendingTriggerAtMs = 0L
+            pendingNetworkKey = null
             val activeNet = cm.activeNetwork ?: network
             val online = isNetworkAvailable(cm)
             isConnected = online
             if (!online || activeNet == null) return@launch
 
-            val nextKey = buildNetworkKey(cm, activeNet, capsOverride, linkOverride)
-            val prevKey = lastNetworkKey
-            val networkChanged = prevKey != null && nextKey != null && prevKey != nextKey
+            // Read fresh capabilities and link properties after the debounce so 464XLAT
+            // IPv4 addresses or updated cellular DNS servers are captured accurately.
+            val nextSnap = buildNetworkSnapshot(cm, activeNet)
 
             registrationMutex.withLock {
                 val freshAccounts = repo.accounts.first()
                 val enabledAccounts = freshAccounts.filter { it.isEnabled }
                 if (enabledAccounts.isEmpty()) {
-                    lastNetworkKey = nextKey
+                    lastNetworkKey = nextSnap?.fullKey
+                    if (nextSnap != null) {
+                        lastTransportSignature = nextSnap.transportSignature
+                        transportDirty = false
+                    }
                     return@withLock
                 }
 
                 val hasUnregisteredOrMissing = enabledAccounts.any {
                     it.regStatus != RegStatus.REGISTERED || !SipEngine.accountConfigs.containsKey(it.id)
                 }
-                val shouldReconnect = SipRegistrationPolicy.shouldReconnectOnNetworkTransition(
-                    prevNetworkKey = prevKey,
-                    nextNetworkKey = nextKey,
+                val prevKey = lastNetworkKey
+                val decision = SipRegistrationPolicy.evaluateNetworkTransition(
+                    lastTransportSignature = lastTransportSignature,
+                    lastFullKey = prevKey,
+                    nextTransportSignature = nextSnap?.transportSignature,
+                    nextFullKey = nextSnap?.fullKey,
                     isOnline = online,
-                    hasUnregisteredOrMissingAccount = hasUnregisteredOrMissing
+                    hasUnregisteredOrMissingAccount = hasUnregisteredOrMissing,
+                    hasPendingTransportDirty = transportDirty
                 )
-                lastNetworkKey = nextKey
-                if (!shouldReconnect) return@withLock
+                lastNetworkKey = nextSnap?.fullKey
 
-                if (networkChanged || prevKey == null) {
+                val hasActiveCall = SipEngine.callSession.value != null &&
+                    SipEngine.callSession.value?.state != CallState.DISCONNECTED
+
+                if (!decision.shouldRecover) {
+                    if (nextSnap != null && !hasActiveCall) {
+                        lastTransportSignature = nextSnap.transportSignature
+                        transportDirty = false
+                    }
+                    return@withLock
+                }
+
+                if (decision.shouldRebuildTransports || prevKey == null) {
                     // Reset auth-failed & backoff counters when actually switching networks
                     // or coming back online so accounts get a fresh start.
                     authFailedAccounts.clear()
@@ -400,27 +496,31 @@ class SipService : Service() {
 
                 Log.d(
                     "SipService",
-                    "Network recovery triggered (prevKey=$prevKey, nextKey=$nextKey, networkChanged=$networkChanged, missingOrUnreg=$hasUnregisteredOrMissing)"
+                    "Network recovery triggered (prevSig=$lastTransportSignature, nextSig=${nextSnap?.transportSignature}, rebuild=${decision.shouldRebuildTransports}, dirty=$transportDirty, missingOrUnreg=$hasUnregisteredOrMissing)"
                 )
                 wakeLockManager.acquireRegistrationWakeLock()
 
                 val now = System.currentTimeMillis()
-                val hasActiveCall = SipEngine.callSession.value != null &&
-                    SipEngine.callSession.value?.state != CallState.DISCONNECTED
-
                 if (hasActiveCall) {
                     Log.d("SipService", "Active call during network change — re-registering registration only, preserving call media")
+                    if (decision.shouldRebuildTransports) {
+                        transportDirty = true
+                    }
                     enabledAccounts.forEach { account ->
                         registeringSinceMs[account.id] = now
                         repo.updateRegStatus(account.id, RegStatus.REGISTERING, "Registering...")
                     }
                     SipEngine.handleIpChange()
-                } else if (networkChanged && SipEngine.accountConfigs.isNotEmpty()) {
+                } else if (decision.shouldRebuildTransports) {
                     enabledAccounts.forEach { account ->
                         registeringSinceMs[account.id] = now
                         repo.updateRegStatus(account.id, RegStatus.REGISTERING, "Registering...")
                     }
                     SipEngine.reconnectOnNetworkChange(activeNet, applicationContext)
+                    if (nextSnap != null) {
+                        lastTransportSignature = nextSnap.transportSignature
+                        transportDirty = false
+                    }
                     enabledAccounts.forEach { account ->
                         activeConfigs[account.id] = account
                         if (!SipEngine.accountConfigs.containsKey(account.id)) {
@@ -428,6 +528,10 @@ class SipService : Service() {
                         }
                     }
                 } else {
+                    if (nextSnap != null) {
+                        lastTransportSignature = nextSnap.transportSignature
+                        transportDirty = false
+                    }
                     enabledAccounts.forEach { account ->
                         if (account.regStatus != RegStatus.REGISTERED || !SipEngine.accountConfigs.containsKey(account.id)) {
                             registeringSinceMs[account.id] = now
@@ -535,6 +639,14 @@ class SipService : Service() {
                     checkAndHealRegistrationsNow("resume check")
                 }
             }
+            ACTION_RETRY_ACCOUNT -> {
+                val targetAccountId = intent.getStringExtra("accountId")
+                if (!targetAccountId.isNullOrBlank()) {
+                    scope.launch(Dispatchers.IO) {
+                        retrySingleAccountNow(targetAccountId)
+                    }
+                }
+            }
             ACTION_STOP -> stopSelf()
             ACTION_TEST_CALL -> {
                 val number = intent.getStringExtra("number") ?: "123"
@@ -573,7 +685,7 @@ class SipService : Service() {
     private fun registerAccountsFromDataStore() {
         scope.launch {
             repo.accounts.collect { accounts ->
-                val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+                val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
                 val hasNet = isNetworkAvailable(cm)
                 isConnected = hasNet
                 registrationMutex.withLock {
@@ -648,8 +760,8 @@ class SipService : Service() {
 
         scope.launch {
             SipEngine.registrationEvents.collect { event ->
-                val (accountId, status, statusCode, reason) = event
-                val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+                val (accountId, status, statusCode, reason, regLastErr) = event
+                val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
                 val hasNet = isNetworkAvailable(cm)
                 isConnected = hasNet
 
@@ -708,7 +820,7 @@ class SipService : Service() {
                             val retryDelayMs = SipRegistrationPolicy.computeRetryDelayMs(attempt)
                             Log.w(
                                 "SipService",
-                                "Account $accountId $effectiveStatus (code=$statusCode, reason=$reason). Scheduling retry #$attempt in ${retryDelayMs}ms."
+                                "Account $accountId $effectiveStatus (code=$statusCode, err=$regLastErr, reason=$reason). Scheduling retry #$attempt in ${retryDelayMs}ms."
                             )
                             retryJobs[accountId] = scope.launch retry@{
                                 delay(retryDelayMs)
@@ -728,21 +840,26 @@ class SipService : Service() {
                                         val otherHealthyRegistered = freshAccounts.any {
                                             it.id != accountId && it.isEnabled && it.regStatus == RegStatus.REGISTERED
                                         }
+                                        val isTransportFailure = SipRegistrationPolicy.isTransientTransportFailure(statusCode, regLastErr)
                                         wakeLockManager.acquireRegistrationWakeLock()
                                         registeringSinceMs[accountId] = System.currentTimeMillis()
                                         repo.updateRegStatus(accountId, RegStatus.REGISTERING, "Registering...")
-                                        if (!hasActiveCall && !otherHealthyRegistered && attempt >= 2 &&
-                                            SipRegistrationPolicy.isTransientTransportFailure(statusCode)
-                                        ) {
-                                            Log.i("SipService", "Rebuilding PJSIP transports after repeated network error ($statusCode) for $accountId")
-                                            SipEngine.reconnectOnNetworkChange(cm.activeNetwork, applicationContext)
+                                        if (!hasActiveCall && !otherHealthyRegistered && (isTransportFailure || transportDirty)) {
+                                            val snap = buildNetworkSnapshot(cm, cm?.activeNetwork)
+                                            Log.i("SipService", "Rebuilding PJSIP transports on retry #$attempt (code=$statusCode, err=$regLastErr) for $accountId")
+                                            SipEngine.reconnectOnNetworkChange(cm?.activeNetwork, applicationContext)
+                                            if (snap != null) {
+                                                lastTransportSignature = snap.transportSignature
+                                                lastNetworkKey = snap.fullKey
+                                                transportDirty = false
+                                            }
                                             if (!SipEngine.accountConfigs.containsKey(accountId)) {
                                                 SipEngine.addAccount(freshAcc)
                                             }
                                         } else {
                                             val forceRebuild = attempt >= 2 ||
                                                 !SipEngine.accountConfigs.containsKey(accountId) ||
-                                                SipRegistrationPolicy.isTransientTransportFailure(statusCode)
+                                                isTransportFailure
                                             Log.i("SipService", "Retrying account $accountId (attempt=$attempt, forceRebuild=$forceRebuild)")
                                             SipEngine.reregisterAccount(freshAcc, forceRecreate = forceRebuild)
                                         }
@@ -767,8 +884,50 @@ class SipService : Service() {
         }
     }
 
+    private suspend fun retrySingleAccountNow(accountId: String) {
+        val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+        val hasNet = isNetworkAvailable(cm)
+        isConnected = hasNet
+        if (!hasNet) {
+            repo.updateRegStatus(accountId, RegStatus.ERROR, "Offline (no internet)")
+            return
+        }
+        registrationMutex.withLock {
+            authFailedAccounts.remove(accountId)
+            retryAttempts.remove(accountId)
+            retryJobs.remove(accountId)?.cancel()
+
+            val accounts = repo.accounts.first()
+            val targetAcc = accounts.firstOrNull { it.id == accountId && it.isEnabled } ?: return@withLock
+            val hasActiveCall = SipEngine.callSession.value != null &&
+                SipEngine.callSession.value?.state != CallState.DISCONNECTED
+            val otherHealthyRegistered = accounts.any {
+                it.id != accountId && it.isEnabled && it.regStatus == RegStatus.REGISTERED
+            }
+
+            wakeLockManager.acquireRegistrationWakeLock()
+            registeringSinceMs[accountId] = System.currentTimeMillis()
+            repo.updateRegStatus(accountId, RegStatus.REGISTERING, "Registering...")
+
+            if (!hasActiveCall && !otherHealthyRegistered) {
+                val snap = buildNetworkSnapshot(cm, cm?.activeNetwork)
+                SipEngine.reconnectOnNetworkChange(cm?.activeNetwork, applicationContext)
+                if (snap != null) {
+                    lastTransportSignature = snap.transportSignature
+                    lastNetworkKey = snap.fullKey
+                    transportDirty = false
+                }
+                if (!SipEngine.accountConfigs.containsKey(accountId)) {
+                    SipEngine.addAccount(targetAcc)
+                }
+            } else {
+                SipEngine.reregisterAccount(targetAcc, forceRecreate = true)
+            }
+        }
+    }
+
     private suspend fun checkAndHealRegistrationsNow(source: String) {
-        val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
         val hasNet = isNetworkAvailable(cm)
         isConnected = hasNet
         val accounts = repo.accounts.first()
@@ -784,7 +943,43 @@ class SipService : Service() {
         }
 
         val now = System.currentTimeMillis()
+        val snap = buildNetworkSnapshot(cm, cm?.activeNetwork)
         registrationMutex.withLock {
+            val hasActiveCall = SipEngine.callSession.value != null &&
+                SipEngine.callSession.value?.state != CallState.DISCONNECTED
+            val interfaceChanged = lastTransportSignature != null &&
+                snap != null &&
+                lastTransportSignature != snap.transportSignature
+
+            if (!hasActiveCall && (transportDirty || interfaceChanged)) {
+                val recoverable = enabledAccounts.filter { it.id !in authFailedAccounts }
+                if (recoverable.isNotEmpty()) {
+                    Log.i(
+                        "SipService",
+                        "$source: Network transport stale (dirty=$transportDirty, interfaceChanged=$interfaceChanged), rebuilding transports"
+                    )
+                    wakeLockManager.acquireRegistrationWakeLock()
+                    recoverable.forEach { acc ->
+                        retryJobs.remove(acc.id)?.cancel()
+                        registeringSinceMs[acc.id] = now
+                        repo.updateRegStatus(acc.id, RegStatus.REGISTERING, "Registering...")
+                    }
+                    SipEngine.reconnectOnNetworkChange(cm?.activeNetwork, applicationContext)
+                    if (snap != null) {
+                        lastTransportSignature = snap.transportSignature
+                        lastNetworkKey = snap.fullKey
+                        transportDirty = false
+                    }
+                    recoverable.forEach { acc ->
+                        activeConfigs[acc.id] = acc
+                        if (!SipEngine.accountConfigs.containsKey(acc.id)) {
+                            SipEngine.addAccount(acc)
+                        }
+                    }
+                    return@withLock
+                }
+            }
+
             for (account in enabledAccounts) {
                 if (account.id in authFailedAccounts) continue
 
@@ -801,6 +996,10 @@ class SipService : Service() {
                     continue
                 }
 
+                val otherHealthyRegistered = enabledAccounts.any {
+                    it.id != account.id && it.regStatus == RegStatus.REGISTERED
+                }
+
                 Log.d(
                     "SipService",
                     "$source: Recovering account ${account.id} (status=${account.regStatus}, stuck=$isStuckRegistering, inEngine=${SipEngine.accountConfigs.containsKey(account.id)})"
@@ -808,10 +1007,22 @@ class SipService : Service() {
                 wakeLockManager.acquireRegistrationWakeLock()
                 registeringSinceMs[account.id] = now
                 repo.updateRegStatus(account.id, RegStatus.REGISTERING, "Registering...")
-                SipEngine.reregisterAccount(
-                    account,
-                    forceRecreate = isStuckRegistering || !SipEngine.accountConfigs.containsKey(account.id)
-                )
+                if (!hasActiveCall && !otherHealthyRegistered && (account.regStatus == RegStatus.ERROR || isStuckRegistering)) {
+                    SipEngine.reconnectOnNetworkChange(cm?.activeNetwork, applicationContext)
+                    if (snap != null) {
+                        lastTransportSignature = snap.transportSignature
+                        lastNetworkKey = snap.fullKey
+                        transportDirty = false
+                    }
+                    if (!SipEngine.accountConfigs.containsKey(account.id)) {
+                        SipEngine.addAccount(account)
+                    }
+                } else {
+                    SipEngine.reregisterAccount(
+                        account,
+                        forceRecreate = isStuckRegistering || !SipEngine.accountConfigs.containsKey(account.id)
+                    )
+                }
             }
         }
     }

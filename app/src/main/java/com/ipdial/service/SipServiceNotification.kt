@@ -32,6 +32,7 @@ const val ACTION_TEST_CALL = "com.ipdial.TEST_CALL"
 const val ACTION_SET_AUDIO_DEVICE = "com.ipdial.SET_AUDIO_DEVICE"
 const val ACTION_SILENCE_RINGER = "com.ipdial.SILENCE_RINGER"
 const val ACTION_CHECK_REGISTRATION = "com.ipdial.CHECK_REGISTRATION"
+const val ACTION_RETRY_ACCOUNT = "com.ipdial.RETRY_ACCOUNT"
 
 @Volatile var activeCallStartTime: Long = 0L
 

@@ -104,6 +104,59 @@ object SipRegistrationPolicy {
             prev.agcEnabled != next.agcEnabled
     }
 
+    data class NetworkTransitionAction(
+        val shouldRecover: Boolean,
+        val shouldRebuildTransports: Boolean
+    )
+
+    /**
+     * Evaluates whether a default-network callback snapshot requires registration recovery
+     * and whether PJSIP transports/sockets must be closed and recreated.
+     *
+     * Key Android handover case (Wi-Fi -> SIM cellular data):
+     * `onLost(wifi)` frequently runs slightly before cellular becomes default, creating a brief
+     * offline gap (`lastFullKey == null`). Preserving `lastTransportSignature` plus setting
+     * `hasPendingTransportDirty = true` ensures that when SIM data arrives, we still recognize
+     * the interface change and rebuild dead Wi-Fi sockets before re-registering.
+     */
+    fun evaluateNetworkTransition(
+        lastTransportSignature: String?,
+        lastFullKey: String?,
+        nextTransportSignature: String?,
+        nextFullKey: String?,
+        isOnline: Boolean,
+        hasUnregisteredOrMissingAccount: Boolean,
+        hasPendingTransportDirty: Boolean
+    ): NetworkTransitionAction {
+        if (!isOnline || nextTransportSignature.isNullOrBlank() || nextFullKey.isNullOrBlank()) {
+            return NetworkTransitionAction(shouldRecover = false, shouldRebuildTransports = false)
+        }
+        val interfaceChanged = lastTransportSignature != null && lastTransportSignature != nextTransportSignature
+        if (interfaceChanged || hasPendingTransportDirty) {
+            return NetworkTransitionAction(shouldRecover = true, shouldRebuildTransports = true)
+        }
+        if (lastFullKey == null) {
+            return NetworkTransitionAction(
+                shouldRecover = hasUnregisteredOrMissingAccount,
+                shouldRebuildTransports = false
+            )
+        }
+        if (lastFullKey != nextFullKey) {
+            // e.g. NET_CAPABILITY_VALIDATED flipped false -> true on the exact same interface/IPs/DNS.
+            // If accounts already registered cleanly, do not tear down working sockets;
+            // if any account failed/stalled while unvalidated, rebuild transports and retry.
+            return if (hasUnregisteredOrMissingAccount) {
+                NetworkTransitionAction(shouldRecover = true, shouldRebuildTransports = true)
+            } else {
+                NetworkTransitionAction(shouldRecover = false, shouldRebuildTransports = false)
+            }
+        }
+        return NetworkTransitionAction(
+            shouldRecover = hasUnregisteredOrMissingAccount,
+            shouldRebuildTransports = false
+        )
+    }
+
     fun shouldReconnectOnNetworkTransition(
         prevNetworkKey: String?,
         nextNetworkKey: String?,

@@ -90,6 +90,15 @@ data class LogGroup(
 )
 
 @Composable
+fun historyDividerColor(): Color {
+    return when (LocalGlassMode.current) {
+        GlassMode.Quartz -> MaterialTheme.colorScheme.outlineVariant
+        GlassMode.Obsidian -> MaterialTheme.colorScheme.outlineVariant
+        GlassMode.None -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
+    }
+}
+
+@Composable
 fun callDirectionColor(entry: CallLogEntry): Color {
     val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
     return when {
@@ -381,7 +390,7 @@ fun CallHistoryDetailDialog(
     allEntries: List<CallLogEntry>,
     contact: Contact?,
     onCall: () -> Unit,
-    onOpenContactDetails: (String) -> Unit = {},
+    onOpenContactDetails: (contactId: String, number: String, displayName: String) -> Unit = { _, _, _ -> },
     onOpenStats: (String, String?, List<CallLogEntry>) -> Unit = { _, _, _ -> },
     onDismiss: () -> Unit
 ) {
@@ -390,8 +399,12 @@ fun CallHistoryDetailDialog(
     val locale = if (!configLocales.isEmpty) configLocales[0] else Locale.getDefault()
     val isGlass = LocalGlassMode.current != GlassMode.None
     val cleanNumber = cleanUri(selectedEntry.remoteUri)
+    val dialableNumber = remember(selectedEntry.remoteUri) {
+        resolveCallbackTarget(selectedEntry.remoteUri).orEmpty()
+    }
     val displayName = contact?.name?.takeIf { it.isNotBlank() }
         ?: cleanDisplayName(selectedEntry.remoteDisplayName, selectedEntry.remoteUri).ifBlank { cleanNumber }
+    val canOpenDetails = contact != null || dialableNumber.isNotBlank()
 
     val matchingHistory = remember(allEntries, selectedEntry, contact) {
         filterHistoryForTarget(allEntries, selectedEntry.remoteUri, contact)
@@ -444,10 +457,14 @@ fun CallHistoryDetailDialog(
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(14.dp))
                         .then(
-                            if (contact != null) {
+                            if (canOpenDetails) {
                                 Modifier.clickable {
                                     onDismiss()
-                                    onOpenContactDetails(contact.id)
+                                    onOpenContactDetails(
+                                        contact?.id.orEmpty(),
+                                        dialableNumber.ifBlank { cleanNumber },
+                                        if (contact == null) displayName else ""
+                                    )
                                 }
                             } else {
                                 Modifier
@@ -484,10 +501,10 @@ fun CallHistoryDetailDialog(
                             )
                         }
                     }
-                    if (contact != null) {
+                    if (canOpenDetails) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                            contentDescription = "Open contact details",
+                            contentDescription = if (contact != null) "Open contact details" else "Open call details",
                             tint = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
@@ -543,9 +560,9 @@ fun CallHistoryDetailDialog(
                         )
                     } else {
                         LazyColumn(
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
-                            itemsIndexed(visibleHistory, key = { idx, item -> "${item.id}_$idx" }) { _, entry ->
+                            itemsIndexed(visibleHistory, key = { idx, item -> "${item.id}_$idx" }) { idx, entry ->
                                 val entryYear = Calendar.getInstance().apply {
                                     timeInMillis = entry.timestampMs
                                 }.get(Calendar.YEAR)
@@ -617,13 +634,19 @@ fun CallHistoryDetailDialog(
                                         }
                                     }
                                 }
+                                if (idx < visibleHistory.lastIndex) {
+                                    HorizontalDivider(
+                                        thickness = 0.8.dp,
+                                        color = historyDividerColor()
+                                    )
+                                }
                             }
                         }
                     }
                 }
 
                 Spacer(Modifier.height(8.dp))
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+                HorizontalDivider(color = historyDividerColor())
                 Spacer(Modifier.height(4.dp))
 
                 // Single-Line Action Bar: Close, [Add to contact], Stats icon, Message icon, Call icon

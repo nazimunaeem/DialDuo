@@ -77,7 +77,7 @@ class SipAccountDelegate(
                         log("REG_ERROR: Account $accountId code=$statusCode err=$regLastErr ($reasonText)", true)
                 }
                 log("REG_UPDATE: Account $accountId -> $status (code=$statusCode, reason=$reasonText)", false)
-                _registrationEvents.tryEmit(RegistrationEvent(accountId, status, statusCode, reasonText))
+                _registrationEvents.tryEmit(RegistrationEvent(accountId, status, statusCode, reasonText, regLastErr))
             } catch (e: Throwable) {
                 log("onRegState failed for account $accountId: ${e.message}", true)
             }

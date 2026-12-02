@@ -42,6 +42,9 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.PersonAdd
+import androidx.compose.material.icons.filled.PersonAddAlt1
+import androidx.compose.material.icons.filled.PersonOutline
 import androidx.compose.material.icons.filled.Sms
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.StarBorder
@@ -101,9 +104,12 @@ import com.ipdial.ui.components.CallStatsDialog
 import com.ipdial.ui.components.ContactAvatar
 import com.ipdial.ui.components.NumberPickerDialog
 import com.ipdial.ui.components.filterHistoryForTarget
+import com.ipdial.ui.components.matchesContactNumbers
+import com.ipdial.ui.components.phoneNumbersMatch
 import com.ipdial.ui.screens.call.formatHistoryDurationSuffix
 import com.ipdial.ui.screens.home.CompactLineBadge
 import com.ipdial.ui.screens.home.callDirectionColor
+import com.ipdial.ui.screens.home.historyDividerColor
 import com.ipdial.ui.theme.GlassMode
 import com.ipdial.ui.theme.LocalGlassMode
 import com.ipdial.ui.theme.glass
@@ -121,15 +127,29 @@ private enum class HeroActionType {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ContactDetailsScreen(
-    contactId: String,
+    contactId: String = "",
+    unknownNumber: String = "",
+    unknownDisplayName: String = "",
     vm: SipViewModel,
     onBack: () -> Unit,
     onOpenInDialpad: (String) -> Unit,
-    onOpenStats: ((Contact) -> Unit)? = null
+    onOpenStats: ((contactId: String, number: String, title: String) -> Unit)? = null
 ) {
     val context = LocalContext.current
     val contacts by vm.contacts.collectAsState()
-    val contact = remember(contacts, contactId) { contacts.find { it.id == contactId } }
+    val cleanedUnknownNumber = remember(unknownNumber) {
+        resolveCallbackTarget(unknownNumber) ?: cleanUri(unknownNumber).trim()
+    }
+    val contact = remember(contacts, contactId, cleanedUnknownNumber) {
+        when {
+            contactId.isNotBlank() -> contacts.find { it.id == contactId }
+            cleanedUnknownNumber.isNotBlank() -> contacts.firstOrNull {
+                matchesContactNumbers(cleanedUnknownNumber, it.numbers)
+            }
+            else -> null
+        }
+    }
+    val hasUnknownTarget = contact == null && cleanedUnknownNumber.isNotBlank()
     var requestDeleteTrigger by remember { mutableIntStateOf(0) }
 
     Scaffold(
@@ -137,7 +157,7 @@ fun ContactDetailsScreen(
             TopAppBar(
                 title = {
                     Text(
-                        text = "Contact Details",
+                        text = if (contact != null) "Contact Details" else "Call Details",
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -192,6 +212,25 @@ fun ContactDetailsScreen(
                                 tint = MaterialTheme.colorScheme.error
                             )
                         }
+                    } else if (hasUnknownTarget) {
+                        IconButton(
+                            onClick = {
+                                launchSystemAddContact(
+                                    context = context,
+                                    rawNumber = cleanedUnknownNumber,
+                                    suggestedName = resolveSuggestedContactName(unknownDisplayName, cleanedUnknownNumber)
+                                )
+                            },
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("contact_details_add_contact_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.PersonAdd,
+                                contentDescription = "Add to contact",
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                        }
                     }
                 }
             )
@@ -203,7 +242,7 @@ fun ContactDetailsScreen(
                 .padding(padding)
                 .background(MaterialTheme.colorScheme.background)
         ) {
-            if (contact == null) {
+            if (contact == null && !hasUnknownTarget) {
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
@@ -231,6 +270,8 @@ fun ContactDetailsScreen(
             } else {
                 ContactDetailsContent(
                     contact = contact,
+                    unknownNumber = cleanedUnknownNumber,
+                    unknownDisplayName = unknownDisplayName,
                     vm = vm,
                     onOpenInDialpad = onOpenInDialpad,
                     onContactDeleted = onBack,
@@ -248,11 +289,13 @@ fun ContactDetailsScreen(
 
 @Composable
 fun ContactDetailsContent(
-    contact: Contact,
+    contact: Contact?,
+    unknownNumber: String = "",
+    unknownDisplayName: String = "",
     vm: SipViewModel,
     onOpenInDialpad: (String) -> Unit,
     onContactDeleted: () -> Unit,
-    onOpenStats: ((Contact) -> Unit)? = null,
+    onOpenStats: ((contactId: String, number: String, title: String) -> Unit)? = null,
     showHeaderActions: Boolean = false,
     externalDeleteTrigger: Int = 0,
     modifier: Modifier = Modifier
@@ -264,18 +307,35 @@ fun ContactDetailsContent(
     @Suppress("DEPRECATION")
     val clipboardManager = LocalClipboardManager.current
 
+    val cleanUnknown = remember(unknownNumber) {
+        resolveCallbackTarget(unknownNumber) ?: cleanUri(unknownNumber).trim()
+    }
+    val isUnsaved = contact == null && cleanUnknown.isNotBlank()
+    val suggestedContactName = remember(unknownDisplayName, cleanUnknown) {
+        resolveSuggestedContactName(unknownDisplayName, cleanUnknown)
+    }
+    val heroTitle = contact?.name?.takeIf { it.isNotBlank() }
+        ?: suggestedContactName
+        ?: cleanUnknown
+    val heroSubtitle = if (contact == null && suggestedContactName != null && cleanUnknown.isNotBlank()) {
+        cleanUnknown
+    } else {
+        null
+    }
+    val stateKey = contact?.id ?: cleanUnknown
+
     var refreshTrigger by remember { mutableIntStateOf(0) }
-    var detailInfo by remember(contact.id) { mutableStateOf<ContactDetailInfo?>(null) }
+    var detailInfo by remember(stateKey) { mutableStateOf<ContactDetailInfo?>(null) }
     var showDeleteDialog by remember { mutableStateOf(false) }
     var pendingHeroAction by remember { mutableStateOf<HeroActionType?>(null) }
-    var showAllHistory by remember(contact.id) { mutableStateOf(false) }
+    var showAllHistory by remember(stateKey) { mutableStateOf(false) }
     var showContactStats by remember { mutableStateOf(false) }
     val callLog by vm.callLog.collectAsState()
     val configLocales = LocalConfiguration.current.locales
     val locale = if (!configLocales.isEmpty) configLocales[0] else Locale.getDefault()
 
     LaunchedEffect(externalDeleteTrigger) {
-        if (externalDeleteTrigger > 0) {
+        if (externalDeleteTrigger > 0 && contact != null) {
             showDeleteDialog = true
         }
     }
@@ -291,17 +351,30 @@ fun ContactDetailsContent(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    LaunchedEffect(contact.id, contact.name, contact.numbers, contact.photoUri, refreshTrigger) {
-        detailInfo = vm.loadContactDetails(contact)
+    LaunchedEffect(contact?.id, contact?.name, contact?.numbers, contact?.photoUri, refreshTrigger) {
+        detailInfo = if (contact != null) {
+            vm.loadContactDetails(contact)
+        } else {
+            null
+        }
     }
 
-    val phones: List<ContactPhoneNumber> = detailInfo?.phones
-        ?: contact.numbers.map { ContactPhoneNumber(number = it, label = "Phone") }
+    val phones: List<ContactPhoneNumber> = if (contact != null) {
+        detailInfo?.phones ?: contact.numbers.map { ContactPhoneNumber(number = it, label = "Phone") }
+    } else if (cleanUnknown.isNotBlank()) {
+        listOf(ContactPhoneNumber(number = cleanUnknown, label = "Unsaved number"))
+    } else {
+        emptyList()
+    }
     val externalActions: List<ExternalAppAction> = detailInfo?.externalActions.orEmpty()
-    val contactCallHistory = remember(callLog, contact.id, phones) {
-        val mergedNumbers = (contact.numbers + phones.map { it.number }).distinct()
-        val matchingContact = contact.copy(numbers = mergedNumbers)
-        filterHistoryForTarget(callLog, mergedNumbers.firstOrNull().orEmpty(), matchingContact)
+    val contactCallHistory = remember(callLog, contact?.id, phones, cleanUnknown) {
+        if (contact != null) {
+            val mergedNumbers = (contact.numbers + phones.map { it.number }).distinct()
+            val matchingContact = contact.copy(numbers = mergedNumbers)
+            filterHistoryForTarget(callLog, mergedNumbers.firstOrNull().orEmpty(), matchingContact)
+        } else {
+            filterHistoryForTarget(callLog, cleanUnknown, null)
+        }
     }
 
     val runHeroAction: (HeroActionType, String) -> Unit = { actionType, number ->
@@ -335,7 +408,7 @@ fun ContactDetailsContent(
                 .padding(horizontal = 16.dp, vertical = 12.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            if (showHeaderActions) {
+            if (showHeaderActions && contact != null) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.End,
@@ -404,19 +477,28 @@ fun ContactDetailsContent(
                 ) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         ContactAvatar(
-                            name = contact.name,
-                            photoUri = contact.photoUri,
+                            name = heroTitle,
+                            photoUri = contact?.photoUri,
                             size = 96.dp
                         )
                         Spacer(Modifier.height(16.dp))
                         Text(
-                            text = contact.name,
+                            text = heroTitle,
                             style = MaterialTheme.typography.headlineSmall,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onSurface,
                             textAlign = TextAlign.Center
                         )
-                        if (contact.isFavorite) {
+                        if (!heroSubtitle.isNullOrBlank()) {
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                text = heroSubtitle,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center
+                            )
+                        }
+                        if (contact?.isFavorite == true) {
                             Spacer(Modifier.height(8.dp))
                             Surface(
                                 shape = RoundedCornerShape(16.dp),
@@ -438,6 +520,31 @@ fun ContactDetailsContent(
                                         style = MaterialTheme.typography.labelSmall,
                                         fontWeight = FontWeight.SemiBold,
                                         color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                            }
+                        } else if (isUnsaved) {
+                            Spacer(Modifier.height(8.dp))
+                            Surface(
+                                shape = RoundedCornerShape(16.dp),
+                                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.PersonOutline,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Text(
+                                        text = "Unsaved number",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer
                                     )
                                 }
                             }
@@ -466,6 +573,36 @@ fun ContactDetailsContent(
                                     label = "Dialpad",
                                     onClick = { triggerHeroAction(HeroActionType.DIALPAD) },
                                     modifier = Modifier.testTag("contact_hero_dialpad_button")
+                                )
+                            }
+                        }
+
+                        if (isUnsaved) {
+                            Spacer(Modifier.height(16.dp))
+                            Button(
+                                onClick = {
+                                    launchSystemAddContact(
+                                        context = context,
+                                        rawNumber = cleanUnknown,
+                                        suggestedName = suggestedContactName
+                                    )
+                                },
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .testTag("contact_hero_add_to_contact_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.PersonAdd,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    text = "Add to Contact",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold
                                 )
                             }
                         }
@@ -687,7 +824,11 @@ fun ContactDetailsContent(
                 IconButton(
                     onClick = {
                         if (onOpenStats != null) {
-                            onOpenStats(contact)
+                            onOpenStats(
+                                contact?.id.orEmpty(),
+                                phones.firstOrNull()?.number ?: cleanUnknown,
+                                "$heroTitle · Stats"
+                            )
                         } else {
                             showContactStats = true
                         }
@@ -698,7 +839,7 @@ fun ContactDetailsContent(
                 ) {
                     Icon(
                         imageVector = Icons.Default.BarChart,
-                        contentDescription = "Call statistics for ${contact.name}",
+                        contentDescription = "Call statistics for $heroTitle",
                         tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(20.dp)
                     )
@@ -715,7 +856,7 @@ fun ContactDetailsContent(
             ) {
                 if (contactCallHistory.isEmpty()) {
                     Text(
-                        text = "No call history for this contact",
+                        text = if (contact != null) "No call history for this contact" else "No call history for this number",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(20.dp)
@@ -808,7 +949,8 @@ fun ContactDetailsContent(
                             if (idx < visibleHistory.lastIndex || contactCallHistory.size > 5) {
                                 HorizontalDivider(
                                     modifier = Modifier.padding(horizontal = 16.dp),
-                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
+                                    thickness = 0.8.dp,
+                                    color = historyDividerColor()
                                 )
                             }
                         }
@@ -844,86 +986,189 @@ fun ContactDetailsContent(
 
             Spacer(Modifier.height(20.dp))
 
-            // Contact Settings Section
-            SectionHeader(title = "Contact Settings")
-            Card(
-                shape = RoundedCornerShape(20.dp),
-                colors = CardDefaults.cardColors(
-                    containerColor = if (isGlass) Color.Transparent else MaterialTheme.colorScheme.surfaceContainerLow
-                ),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .then(if (isGlass) Modifier.glass(RoundedCornerShape(20.dp)) else Modifier)
-            ) {
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 58.dp)
-                            .clickableWithRipple { launchSystemEditContact(context, contact.id) }
-                            .padding(horizontal = 16.dp, vertical = 12.dp)
-                            .testTag("contact_settings_edit_row"),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Edit,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(22.dp)
-                        )
-                        Spacer(Modifier.width(14.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "Edit Contact",
-                                style = MaterialTheme.typography.bodyLarge,
-                                fontWeight = FontWeight.Medium,
-                                color = MaterialTheme.colorScheme.onSurface
+            // Contact Settings / Contact Actions Section
+            if (contact != null) {
+                SectionHeader(title = "Contact Settings")
+                Card(
+                    shape = RoundedCornerShape(20.dp),
+                    colors = CardDefaults.cardColors(
+                        containerColor = if (isGlass) Color.Transparent else MaterialTheme.colorScheme.surfaceContainerLow
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .then(if (isGlass) Modifier.glass(RoundedCornerShape(20.dp)) else Modifier)
+                ) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 58.dp)
+                                .clickableWithRipple { launchSystemEditContact(context, contact.id) }
+                                .padding(horizontal = 16.dp, vertical = 12.dp)
+                                .testTag("contact_settings_edit_row"),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Edit,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(22.dp)
                             )
-                            Text(
-                                text = "Open in system Contacts editor",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            Spacer(Modifier.width(14.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Edit Contact",
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    fontWeight = FontWeight.Medium,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = "Open in system Contacts editor",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
 
-                    HorizontalDivider(
-                        modifier = Modifier.padding(horizontal = 16.dp),
-                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
-                    )
-
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 58.dp)
-                            .clickableWithRipple { showDeleteDialog = true }
-                            .padding(horizontal = 16.dp, vertical = 12.dp)
-                            .testTag("contact_settings_delete_row"),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.DeleteOutline,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.error,
-                            modifier = Modifier.size(22.dp)
+                        HorizontalDivider(
+                            modifier = Modifier.padding(horizontal = 16.dp),
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
                         )
-                        Spacer(Modifier.width(14.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "Delete Contact",
-                                style = MaterialTheme.typography.bodyLarge,
-                                fontWeight = FontWeight.Medium,
-                                color = MaterialTheme.colorScheme.error
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 58.dp)
+                                .clickableWithRipple { showDeleteDialog = true }
+                                .padding(horizontal = 16.dp, vertical = 12.dp)
+                                .testTag("contact_settings_delete_row"),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.DeleteOutline,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.size(22.dp)
                             )
-                            Text(
-                                text = "Remove permanently from device contacts",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            Spacer(Modifier.width(14.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Delete Contact",
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    fontWeight = FontWeight.Medium,
+                                    color = MaterialTheme.colorScheme.error
+                                )
+                                Text(
+                                    text = "Remove permanently from device contacts",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
+            } else if (isUnsaved) {
+                SectionHeader(title = "Contact Actions")
+                Card(
+                    shape = RoundedCornerShape(20.dp),
+                    colors = CardDefaults.cardColors(
+                        containerColor = if (isGlass) Color.Transparent else MaterialTheme.colorScheme.surfaceContainerLow
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .then(if (isGlass) Modifier.glass(RoundedCornerShape(20.dp)) else Modifier)
+                ) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 58.dp)
+                                .clickableWithRipple {
+                                    launchSystemAddContact(
+                                        context = context,
+                                        rawNumber = cleanUnknown,
+                                        suggestedName = suggestedContactName
+                                    )
+                                }
+                                .padding(horizontal = 16.dp, vertical = 12.dp)
+                                .testTag("contact_settings_add_new_row"),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.PersonAdd,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(22.dp)
+                            )
+                            Spacer(Modifier.width(14.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Add to Contact",
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    fontWeight = FontWeight.Medium,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = "Create a new contact with this number",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+
+                        HorizontalDivider(
+                            modifier = Modifier.padding(horizontal = 16.dp),
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
+                        )
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 58.dp)
+                                .clickableWithRipple {
+                                    launchSystemInsertOrEditContact(
+                                        context = context,
+                                        rawNumber = cleanUnknown
+                                    )
+                                }
+                                .padding(horizontal = 16.dp, vertical = 12.dp)
+                                .testTag("contact_settings_add_existing_row"),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.PersonAddAlt1,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(22.dp)
+                            )
+                            Spacer(Modifier.width(14.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Add to Existing Contact",
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    fontWeight = FontWeight.Medium,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = "Save this number to a saved contact",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                     }
@@ -947,16 +1192,16 @@ fun ContactDetailsContent(
 
     if (showContactStats) {
         CallStatsDialog(
-            title = contact.name,
-            subtitle = phones.firstOrNull()?.number ?: "Contact statistics",
+            title = heroTitle,
+            subtitle = phones.firstOrNull()?.number ?: "Call statistics",
             entries = contactCallHistory,
-            contacts = listOf(contact),
+            contacts = listOfNotNull(contact),
             isUniversal = false,
             onDismiss = { showContactStats = false }
         )
     }
 
-    if (showDeleteDialog) {
+    if (showDeleteDialog && contact != null) {
         AlertDialog(
             onDismissRequest = { showDeleteDialog = false },
             title = { Text("Delete Contact") },
@@ -1101,5 +1346,71 @@ private fun launchExternalAppAction(context: Context, action: ExternalAppAction)
         context.startActivity(intent)
     } catch (_: Exception) {
         Toast.makeText(context, "Unable to open ${action.appLabel}", Toast.LENGTH_SHORT).show()
+    }
+}
+
+internal fun resolveSuggestedContactName(rawDisplayName: String, rawNumber: String): String? {
+    val cleanedName = rawDisplayName.replace("\"", "").trim()
+    if (cleanedName.isBlank()) return null
+    val cleanedNum = cleanUri(rawNumber).trim()
+    if (cleanedName.equals(cleanedNum, ignoreCase = true)) return null
+    if (cleanedNum.isNotBlank() && phoneNumbersMatch(cleanedName, cleanedNum)) return null
+    if (resolveCallbackTarget(cleanedName) == null) return null
+    return cleanedName
+}
+
+private fun formatSaveablePhoneNumber(rawNumber: String): String {
+    val cleaned = cleanUri(rawNumber).trim()
+    if (cleaned.isBlank()) return ""
+    return if (cleaned.any { it.isLetter() || it == '@' }) {
+        cleaned
+    } else {
+        cleaned.filter { it.isDigit() || it == '+' || it == '*' || it == '#' }
+    }
+}
+
+private fun launchSystemAddContact(
+    context: Context,
+    rawNumber: String,
+    suggestedName: String? = null
+) {
+    val dialable = formatSaveablePhoneNumber(rawNumber)
+    if (dialable.isBlank()) {
+        Toast.makeText(context, "No valid number to save", Toast.LENGTH_SHORT).show()
+        return
+    }
+    val intent = Intent(Intent.ACTION_INSERT).apply {
+        type = ContactsContract.Contacts.CONTENT_TYPE
+        putExtra(ContactsContract.Intents.Insert.PHONE, dialable)
+        if (!suggestedName.isNullOrBlank()) {
+            putExtra(ContactsContract.Intents.Insert.NAME, suggestedName)
+        }
+        putExtra("finishActivityOnSaveCompleted", true)
+    }
+    try {
+        context.startActivity(intent)
+    } catch (_: Exception) {
+        Toast.makeText(context, "Could not open contacts app", Toast.LENGTH_SHORT).show()
+    }
+}
+
+private fun launchSystemInsertOrEditContact(
+    context: Context,
+    rawNumber: String
+) {
+    val dialable = formatSaveablePhoneNumber(rawNumber)
+    if (dialable.isBlank()) {
+        Toast.makeText(context, "No valid number to save", Toast.LENGTH_SHORT).show()
+        return
+    }
+    val intent = Intent(Intent.ACTION_INSERT_OR_EDIT).apply {
+        type = ContactsContract.Contacts.CONTENT_ITEM_TYPE
+        putExtra(ContactsContract.Intents.Insert.PHONE, dialable)
+        putExtra("finishActivityOnSaveCompleted", true)
+    }
+    try {
+        context.startActivity(intent)
+    } catch (_: Exception) {
+        Toast.makeText(context, "Could not open contacts app", Toast.LENGTH_SHORT).show()
     }
 }

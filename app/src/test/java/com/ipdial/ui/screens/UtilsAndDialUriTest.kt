@@ -106,4 +106,13 @@ class UtilsAndDialUriTest {
         val account = SipAccount(domain = "sip.example.com", transport = Transport.UDP)
         assertEquals("", SipEngine.formatDialUri("---", account))
     }
+
+    @Test
+    fun resolveSuggestedContactName_returnsDistinctCallerIdAndIgnoresSameNumberOrSentinel() {
+        assertEquals("Acme Support", resolveSuggestedContactName("\"Acme Support\"", "+8801711223344"))
+        org.junit.Assert.assertNull(resolveSuggestedContactName("01711223344", "+8801711223344"))
+        org.junit.Assert.assertNull(resolveSuggestedContactName("+8801711223344", "+8801711223344"))
+        org.junit.Assert.assertNull(resolveSuggestedContactName("Unknown", "01711223344"))
+        org.junit.Assert.assertNull(resolveSuggestedContactName("", "01711223344"))
+    }
 }

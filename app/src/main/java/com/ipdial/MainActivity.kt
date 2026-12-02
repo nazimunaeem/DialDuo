@@ -540,8 +540,17 @@ sealed class NavDest(val route: String, val label: String, val icon: ImageVector
         fun route(contactId: String = "", number: String = "", title: String = ""): String =
             "call_stats?contactId=${android.net.Uri.encode(contactId)}&number=${android.net.Uri.encode(number)}&title=${android.net.Uri.encode(title)}"
     }
-    object ContactDetails : NavDest("contact_details/{contactId}", "Contact Details", Icons.Default.Person) {
-        fun route(contactId: String): String = "contact_details/${android.net.Uri.encode(contactId)}"
+    object ContactDetails : NavDest(
+        "contact_details?contactId={contactId}&number={number}&displayName={displayName}",
+        "Contact Details",
+        Icons.Default.Person
+    ) {
+        fun route(
+            contactId: String = "",
+            number: String = "",
+            displayName: String = ""
+        ): String =
+            "contact_details?contactId=${android.net.Uri.encode(contactId)}&number=${android.net.Uri.encode(number)}&displayName=${android.net.Uri.encode(displayName)}"
     }
 }
 
@@ -845,8 +854,14 @@ fun MainPagerScreen(
                             }
                         }
                     },
-                    onOpenContactDetails = { contactId ->
-                        navController.navigate(NavDest.ContactDetails.route(contactId))
+                    onOpenContactDetails = { contactId, number, displayName ->
+                        navController.navigate(
+                            NavDest.ContactDetails.route(
+                                contactId = contactId,
+                                number = number,
+                                displayName = displayName
+                            )
+                        )
                     },
                     onOpenStats = { contactId, number, title ->
                         navController.navigate(NavDest.CallStats.route(contactId, number, title))
@@ -1025,24 +1040,42 @@ fun AppNavHost(
                 targetNumber = number,
                 customTitle = title,
                 onBack = { navController.popBackStack() },
-                onOpenContactDetails = { id ->
-                    navController.navigate(NavDest.ContactDetails.route(id))
+                onOpenContactDetails = { contactId, number, displayName ->
+                    navController.navigate(
+                        NavDest.ContactDetails.route(
+                            contactId = contactId,
+                            number = number,
+                            displayName = displayName
+                        )
+                    )
                 }
             )
         }
         composable(
             route = NavDest.ContactDetails.route,
-            arguments = listOf(navArgument("contactId") { type = NavType.StringType })
+            arguments = listOf(
+                navArgument("contactId") { type = NavType.StringType; defaultValue = "" },
+                navArgument("number") { type = NavType.StringType; defaultValue = "" },
+                navArgument("displayName") { type = NavType.StringType; defaultValue = "" }
+            )
         ) { backStackEntry ->
             val contactId = android.net.Uri.decode(
                 backStackEntry.arguments?.getString("contactId").orEmpty()
             )
+            val number = android.net.Uri.decode(
+                backStackEntry.arguments?.getString("number").orEmpty()
+            )
+            val displayName = android.net.Uri.decode(
+                backStackEntry.arguments?.getString("displayName").orEmpty()
+            )
             ContactDetailsScreen(
                 contactId = contactId,
+                unknownNumber = number,
+                unknownDisplayName = displayName,
                 vm = vm,
                 onBack = { navController.popBackStack() },
-                onOpenInDialpad = { number ->
-                    vm.prefillDialer(number)
+                onOpenInDialpad = { dialNumber ->
+                    vm.prefillDialer(dialNumber)
                     navController.graph.let { graph ->
                         navController.navigate(NavDest.Keypad.route) {
                             popUpTo(graph.findStartDestination().id)
@@ -1050,12 +1083,12 @@ fun AppNavHost(
                         }
                     }
                 },
-                onOpenStats = { contact ->
+                onOpenStats = { statsContactId, statsNumber, statsTitle ->
                     navController.navigate(
                         NavDest.CallStats.route(
-                            contactId = contact.id,
-                            number = contact.numbers.firstOrNull().orEmpty(),
-                            title = "${contact.name} · Stats"
+                            contactId = statsContactId,
+                            number = statsNumber,
+                            title = statsTitle
                         )
                     )
                 }
