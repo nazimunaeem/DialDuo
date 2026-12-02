@@ -991,12 +991,33 @@ class SipViewModel(app: Application) : AndroidViewModel(app) {
                 null
             }
             val resolvedName = matchedContact?.name ?: ""
+            val app = getApplication<Application>()
+
+            val placedViaTelecom = com.ipdial.service.TelecomHelper.placeOutgoingCall(
+                context = app,
+                number = finalUri,
+                accountId = account.id,
+                callerName = resolvedName
+            )
+            if (placedViaTelecom) {
+                var startedByTelecom = false
+                repeat(24) {
+                    if (SipEngine.callSession.value != null) {
+                        startedByTelecom = true
+                        return@repeat
+                    }
+                    delay(50)
+                }
+                if (startedByTelecom) {
+                    return@launch
+                }
+            }
 
             val started = SipEngine.makeCall(account.id, finalUri, resolvedName)
             if (!started) {
                 val msg = account.regStatusText.ifBlank { "Unable to place call — account not ready" }
                 withContext(Dispatchers.Main) {
-                    Toast.makeText(getApplication(), msg, Toast.LENGTH_SHORT).show()
+                    Toast.makeText(app, msg, Toast.LENGTH_SHORT).show()
                 }
             }
         }

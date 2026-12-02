@@ -11,6 +11,7 @@ import androidx.core.app.NotificationCompat
 import com.ipdial.MainActivity
 import com.ipdial.R
 import com.ipdial.data.model.CallDirection
+import com.ipdial.data.model.CallSession
 import com.ipdial.data.model.CallState
 
 const val NOTIF_CHANNEL_SIP = "sip_service_v1"
@@ -18,6 +19,7 @@ const val NOTIF_CHANNEL_SIP = "sip_service_v1"
 // channel receive the updated call-alert behavior (channel settings are immutable).
 const val NOTIF_CHANNEL_CALL = "incoming_call_v5"
 const val NOTIF_CHANNEL_CALL_SILENT = "incoming_call_silent_v1"
+const val NOTIF_CHANNEL_ONGOING_CALL = "ongoing_call_v1"
 const val NOTIF_CHANNEL_MISSED = "missed_calls_v1"
 const val NOTIF_ID_SERVICE = 1001
 const val NOTIF_ID_INCOMING = 1002
@@ -68,6 +70,16 @@ fun createNotificationChannels(context: Context) {
     )
 
     nm.createNotificationChannel(
+        NotificationChannel(NOTIF_CHANNEL_ONGOING_CALL, "Ongoing Calls", NotificationManager.IMPORTANCE_DEFAULT).apply {
+            description = "Ongoing voice calls"
+            lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+            setShowBadge(false)
+            setSound(null, null)
+            enableVibration(false)
+        }
+    )
+
+    nm.createNotificationChannel(
         NotificationChannel(NOTIF_CHANNEL_MISSED, "Missed Calls", NotificationManager.IMPORTANCE_HIGH).apply {
             description = "Missed VoIP call alerts"
             lockscreenVisibility = Notification.VISIBILITY_PUBLIC
@@ -90,6 +102,99 @@ fun buildServiceNotification(context: Context): Notification {
         .setSilent(true)
         .setOngoing(true)
         .build()
+    notif.flags = notif.flags or Notification.FLAG_NO_CLEAR
+    return notif
+}
+
+fun buildOngoingCallNotification(
+    context: Context,
+    session: CallSession,
+    callerNameOverride: String = ""
+): Notification {
+    val isSimCall = session.transport == com.ipdial.data.model.CallTransport.SIM
+    val targetCallId = session.callId
+    val baseDisplayName = callerNameOverride.ifBlank { session.remoteDisplayName }.ifBlank {
+        session.remoteUri.removePrefix("sip:").substringBefore("@")
+    }.ifBlank { "Unknown" }
+    val displayName = if (isSimCall && session.lineLabel.isNotBlank()) {
+        "$baseDisplayName (${session.lineLabel})"
+    } else {
+        baseDisplayName
+    }
+
+    val callerPerson = androidx.core.app.Person.Builder()
+        .setName(displayName)
+        .setImportant(true)
+        .build()
+
+    val showCallIntent = IncomingCallPresentationHelper.buildIncomingCallActivityIntent(
+        context = context,
+        isIncomingRinging = false,
+        callId = targetCallId
+    )
+    val contentRequestCode = (targetCallId and 0xFFFF) + 20000
+    val contentPi = PendingIntent.getActivity(
+        context,
+        contentRequestCode,
+        showCallIntent,
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+    )
+
+    val hangupPi = if (isSimCall) {
+        PendingIntent.getBroadcast(
+            context,
+            12,
+            Intent(context, com.ipdial.service.sim.SimCallActionReceiver::class.java).apply {
+                action = com.ipdial.service.sim.SimCallActionReceiver.ACTION_SIM_HANGUP
+            },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+    } else {
+        PendingIntent.getService(
+            context,
+            2,
+            Intent(context, SipService::class.java).apply {
+                action = ACTION_HANGUP
+                putExtra("callId", targetCallId)
+            },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+    }
+
+    val titleText = when {
+        session.isOnHold -> "On Hold"
+        session.state == CallState.CONFIRMED -> "Active Call"
+        session.state == CallState.CALLING -> "Calling..."
+        session.state == CallState.EARLY -> "Ringing..."
+        session.state == CallState.CONNECTING -> "Connecting..."
+        else -> "Active Call"
+    }
+
+    val builder = NotificationCompat.Builder(context, NOTIF_CHANNEL_ONGOING_CALL)
+        .setSmallIcon(R.drawable.ic_notif_call)
+        .setContentTitle(titleText)
+        .setContentText(displayName)
+        .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+        .setCategory(NotificationCompat.CATEGORY_CALL)
+        .setContentIntent(contentPi)
+        .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+        .setAutoCancel(false)
+        .setOnlyAlertOnce(true)
+        .setSilent(true)
+        .setOngoing(true)
+        .setStyle(NotificationCompat.CallStyle.forOngoingCall(callerPerson, hangupPi))
+
+    if (session.state == CallState.CONFIRMED) {
+        if (activeCallStartTime == 0L) {
+            activeCallStartTime = System.currentTimeMillis()
+        }
+        builder
+            .setUsesChronometer(true)
+            .setWhen(activeCallStartTime)
+            .setChronometerCountDown(false)
+    }
+
+    val notif = builder.build()
     notif.flags = notif.flags or Notification.FLAG_NO_CLEAR
     return notif
 }
@@ -139,13 +244,18 @@ fun showCallNotificationStatic(context: Context, callerName: String = "", callId
     val isSimCall = session.transport == com.ipdial.data.model.CallTransport.SIM
     val targetCallId = if (callId >= 0) callId else session.callId
     val isIncomingRinging = session.direction == CallDirection.INCOMING &&
-            (session.state == CallState.INCOMING || session.state == CallState.EARLY)
+        (session.state == CallState.INCOMING || session.state == CallState.EARLY)
 
-    val priority = if (isIncomingRinging) NotificationCompat.PRIORITY_MAX else NotificationCompat.PRIORITY_HIGH
+    val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+    if (!isIncomingRinging) {
+        val notif = buildOngoingCallNotification(context, session, callerName)
+        nm.notify(NOTIF_ID_INCOMING, notif)
+        return
+    }
 
     val baseDisplayName = callerName.ifBlank { session.remoteDisplayName }.ifBlank {
         session.remoteUri.removePrefix("sip:").substringBefore("@")
-    }
+    }.ifBlank { "Unknown" }
     val displayName = if (isSimCall && session.lineLabel.isNotBlank()) {
         "$baseDisplayName (${session.lineLabel})"
     } else {
@@ -159,121 +269,75 @@ fun showCallNotificationStatic(context: Context, callerName: String = "", callId
 
     val fullscreenIntent = IncomingCallPresentationHelper.buildIncomingCallActivityIntent(
         context = context,
-        isIncomingRinging = isIncomingRinging,
+        isIncomingRinging = true,
         callId = targetCallId
     )
-    val contentRequestCode = (targetCallId and 0xFFFF) + if (isIncomingRinging) 10000 else 20000
+    val contentRequestCode = (targetCallId and 0xFFFF) + 10000
     val contentPi = PendingIntent.getActivity(
         context, contentRequestCode, fullscreenIntent,
         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
     )
 
-    val hangupPi = if (isSimCall) {
+    val channelId = if (!isSimCall && SipEngine.isDndActive()) {
+        NOTIF_CHANNEL_CALL_SILENT
+    } else {
+        NOTIF_CHANNEL_CALL
+    }
+
+    val answerPi = if (isSimCall) {
         PendingIntent.getBroadcast(
-            context, 12,
+            context, 11,
             Intent(context, com.ipdial.service.sim.SimCallActionReceiver::class.java).apply {
-                action = com.ipdial.service.sim.SimCallActionReceiver.ACTION_SIM_HANGUP
+                action = com.ipdial.service.sim.SimCallActionReceiver.ACTION_SIM_ANSWER
             },
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
     } else {
         PendingIntent.getService(
-            context, 2,
+            context, 1,
             Intent(context, SipService::class.java).apply {
-                action = ACTION_HANGUP
+                action = ACTION_ANSWER
                 putExtra("callId", targetCallId)
             },
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
     }
 
-    val channelId = if (isIncomingRinging && !isSimCall && SipEngine.isDndActive()) {
-        NOTIF_CHANNEL_CALL_SILENT
+    val declinePi = if (isSimCall) {
+        PendingIntent.getBroadcast(
+            context, 13,
+            Intent(context, com.ipdial.service.sim.SimCallActionReceiver::class.java).apply {
+                action = com.ipdial.service.sim.SimCallActionReceiver.ACTION_SIM_DECLINE
+            },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
     } else {
-        NOTIF_CHANNEL_CALL
+        PendingIntent.getService(
+            context, 3,
+            Intent(context, SipService::class.java).apply {
+                action = ACTION_DECLINE
+                putExtra("callId", targetCallId)
+            },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
     }
 
-    val notifBuilder = NotificationCompat.Builder(context, channelId)
+    val notif = NotificationCompat.Builder(context, channelId)
         .setSmallIcon(R.drawable.ic_notif_call)
-        .setPriority(priority)
+        .setPriority(NotificationCompat.PRIORITY_MAX)
         .setCategory(NotificationCompat.CATEGORY_CALL)
         .setContentIntent(contentPi)
         .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
         .setAutoCancel(false)
         .setOnlyAlertOnce(true)
         .setOngoing(true)
+        .setContentTitle("Incoming Call")
+        .setContentText(displayName)
+        .setFullScreenIntent(contentPi, true)
+        .setStyle(NotificationCompat.CallStyle.forIncomingCall(callerPerson, declinePi, answerPi))
+        .build()
 
-    if (isIncomingRinging) {
-        val answerPi = if (isSimCall) {
-            PendingIntent.getBroadcast(
-                context, 11,
-                Intent(context, com.ipdial.service.sim.SimCallActionReceiver::class.java).apply {
-                    action = com.ipdial.service.sim.SimCallActionReceiver.ACTION_SIM_ANSWER
-                },
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-            )
-        } else {
-            PendingIntent.getService(
-                context, 1,
-                Intent(context, SipService::class.java).apply {
-                    action = ACTION_ANSWER
-                    putExtra("callId", targetCallId)
-                },
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-            )
-        }
-
-        val declinePi = if (isSimCall) {
-            PendingIntent.getBroadcast(
-                context, 12,
-                Intent(context, com.ipdial.service.sim.SimCallActionReceiver::class.java).apply {
-                    action = com.ipdial.service.sim.SimCallActionReceiver.ACTION_SIM_DECLINE
-                },
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-            )
-        } else {
-            PendingIntent.getService(
-                context, 2,
-                Intent(context, SipService::class.java).apply {
-                    action = ACTION_DECLINE
-                    putExtra("callId", targetCallId)
-                },
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-            )
-        }
-
-        notifBuilder
-            .setContentTitle("Incoming Call")
-            .setContentText(displayName)
-            .setFullScreenIntent(contentPi, true)
-            .setStyle(NotificationCompat.CallStyle.forIncomingCall(callerPerson, declinePi, answerPi))
-    } else {
-        val titleText = when (session.state) {
-            CallState.CONFIRMED -> "Active Call"
-            CallState.CALLING -> "Calling..."
-            CallState.EARLY -> "Ringing..."
-            CallState.CONNECTING -> "Connecting..."
-            else -> "Active Call"
-        }
-
-        notifBuilder
-            .setContentTitle(titleText)
-            .setContentText(displayName)
-            .setStyle(NotificationCompat.CallStyle.forOngoingCall(callerPerson, hangupPi))
-
-        if (session.state == CallState.CONFIRMED) {
-            if (activeCallStartTime == 0L) {
-                activeCallStartTime = System.currentTimeMillis()
-            }
-            notifBuilder
-                .setUsesChronometer(true)
-                .setWhen(activeCallStartTime)
-                .setChronometerCountDown(false)
-        }
-    }
-
-    val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-    nm.notify(NOTIF_ID_INCOMING, notifBuilder.build())
+    nm.notify(NOTIF_ID_INCOMING, notif)
 }
 
 fun showIncomingCallNotificationStatic(context: Context, callerName: String, callId: Int) {

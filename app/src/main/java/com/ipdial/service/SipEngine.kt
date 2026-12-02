@@ -884,12 +884,12 @@ object SipEngine {
         }
     }
 
-    fun handleIpChange() {
+    fun handleIpChange(reconnectCallAudio: Boolean = true) {
         runOnPjsipThread {
             registerCurrentThreadEx()
-            val ep = endpoint ?: return@runOnPjsipThread
+            if (endpoint == null) return@runOnPjsipThread
             try {
-                log("handleIpChange: pjsip 2.5 has no IpChangeParam API; re-registering accounts")
+                log("handleIpChange: re-registering accounts (reconnectCallAudio=$reconnectCallAudio)")
                 accountMap.values.forEach { acc ->
                     try {
                         acc.setRegistration(true)
@@ -898,21 +898,17 @@ object SipEngine {
                     }
                 }
 
-                // Re-establish media for any in-progress call so a network switch
-                // (Wi-Fi → cellular) doesn't leave audio one-way or silent.
-                callMap.keys.toList().forEach { callId ->
-                    try {
-                        // ORDER MATTERS: forceAudioDevicesForCall()/forceEcForCallAudio()
-                        // restart the sound device (pjsua_set_snd_dev / pjsua_set_ec),
-                        // which tears down any previously-established startTransmit
-                        // bridges. So the device/EC must be forced FIRST, and the
-                        // bridges re-established AFTER with fresh media objects.
-                        forceAudioDevicesForCall()
-                        forceEcForCallAudio()
-                        reconnectAudioPathForCall(callId)
-                        log("handleIpChange: reconnected audio for active callId=$callId", false)
-                    } catch (e: Throwable) {
-                        log("handleIpChange: failed to reconnect audio for callId=$callId: ${e.message}", true)
+                // Re-bridge existing media ports only when an actual IP/interface switch happened
+                // without restarting the OS capture device (restarting AudioRecord while
+                // backgrounded or screen-locked risks Android mic-capture blocks).
+                if (reconnectCallAudio) {
+                    callMap.keys.toList().forEach { callId ->
+                        try {
+                            reconnectAudioPathForCall(callId)
+                            log("handleIpChange: re-bridged audio for active callId=$callId", false)
+                        } catch (e: Throwable) {
+                            log("handleIpChange: failed to re-bridge audio for callId=$callId: ${e.message}", true)
+                        }
                     }
                 }
             } catch (e: Throwable) {

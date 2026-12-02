@@ -233,7 +233,10 @@ class MainActivity : ComponentActivity() {
             AppState.currentActivityRef = null
         }
         val session = currentLiveSession()
-        if (isCallScreenVisible(session) && session != null) {
+        if (isCallScreenVisible(session) &&
+            session != null &&
+            com.ipdial.service.SipForegroundPolicy.shouldShowExternalOngoingNotification(session)
+        ) {
             com.ipdial.service.showCallNotificationStatic(this, session.remoteDisplayName, session.callId)
         }
     }
