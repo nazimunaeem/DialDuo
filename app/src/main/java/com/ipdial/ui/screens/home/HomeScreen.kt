@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -97,7 +98,8 @@ fun HomeScreen(
     var activeHistoryEntryForDetail by remember { mutableStateOf<CallLogEntry?>(null) }
     var activeStatsRequest by remember { mutableStateOf<StatsModalRequest?>(null) }
 
-    val locale = LocalConfiguration.current.locales[0]
+    val configLocales = LocalConfiguration.current.locales
+    val locale = if (!configLocales.isEmpty) configLocales[0] else Locale.getDefault()
     
     // O(1) map for contact lookup by phone numbers (multiple suffix lengths for cross-format matching)
     val contactLookupMap = remember(contactsState) {
@@ -594,7 +596,7 @@ private fun HomeLogList(
                         modifier = Modifier.padding(start = 16.dp, top = 16.dp, bottom = 4.dp)
                     )
                 }
-                items(entries, key = { it.mainEntry.id }) { group ->
+                itemsIndexed(entries, key = { idx, group -> "${label}_${group.mainEntry.id}_$idx" }) { _, group ->
                     val entry = group.mainEntry
                     val cleanNumber = cleanUri(entry.remoteUri).filter { it.isDigit() }
                     val contact = remember(cleanNumber, contactLookupMap) {

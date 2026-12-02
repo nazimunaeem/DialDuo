@@ -1068,13 +1068,25 @@ object SipEngine {
             }
             accountConfigs[accountId]?.let { configureCodecs(it) }
             val destUri = formatSipUri(destination, accountId)
+            val userPart = destUri.removePrefix("sip:").removePrefix("sips:").substringBefore('@').substringBefore(';')
+            if (destUri.isBlank() || userPart.isBlank()) {
+                log("makeCall aborted: invalid empty destination '$destination' -> '$destUri'", true)
+                return false
+            }
+            val resolvedAudioManager = if (::audioManager.isInitialized) {
+                audioManager
+            } else {
+                (appContext?.getSystemService(android.content.Context.AUDIO_SERVICE) as? AudioManager)?.also {
+                    audioManager = it
+                } ?: return false
+            }
             log("makeCall: destination=$destination -> destUri=$destUri")
             log("making call to $destUri")
             val call = SipCallDelegate(
                 acct = pjAcc,
                 callMap = callMap,
                 _callSession = _callSession,
-                audioManager = audioManager,
+                audioManager = resolvedAudioManager,
                 endpoint = { endpoint },
                 log = ::logEx
             )
@@ -1694,6 +1706,7 @@ object SipEngine {
         } else {
             rawNumber.filter { !it.isWhitespace() && it != '(' && it != ')' }
         }
+        if (number.isBlank()) return ""
 
         val domain = account?.domain?.trim()?.removePrefix("sip:")?.removePrefix("sips:") ?: ""
         return if (domain.isNotBlank()) {

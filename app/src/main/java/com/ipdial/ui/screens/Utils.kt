@@ -29,6 +29,13 @@ import androidx.compose.ui.text.input.TransformedText
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.AnnotatedString
 
+private val NON_DIALABLE_HISTORY_TOKENS = setOf(
+    "-1", "-2", "-3", "-4",
+    "unknown", "private", "private number", "restricted",
+    "anonymous", "anonymous caller", "unavailable", "withheld",
+    "blocked", "hidden", "no caller id", "nocallerid"
+)
+
 fun cleanUri(uri: String): String {
     val trimmed = uri.trim()
     val inBrackets = if (trimmed.contains("<") && trimmed.contains(">")) {
@@ -36,14 +43,33 @@ fun cleanUri(uri: String): String {
     } else {
         trimmed
     }
-    var s = inBrackets.trim()
+    var s = inBrackets.trim().removeSurrounding("\"").trim()
     when {
         s.startsWith("sip:", ignoreCase = true) -> s = s.substring(4)
         s.startsWith("sips:", ignoreCase = true) -> s = s.substring(5)
         s.startsWith("tel:", ignoreCase = true) -> s = s.substring(4)
         s.startsWith("ipdial:", ignoreCase = true) -> s = s.substring(7)
+        s.startsWith("voicemail:", ignoreCase = true) -> s = s.substring(10)
     }
     return s.substringBefore("@").substringBefore(";").trim()
+}
+
+/**
+ * Extracts a dialable callback number/SIP user from a call-history [remoteUri],
+ * returning null for blank, Android CallLog sentinel codes (-1..-4), or
+ * non-dialable placeholder labels ("Private", "Unknown", "Restricted", etc.).
+ */
+fun resolveCallbackTarget(remoteUri: String?): String? {
+    if (remoteUri.isNullOrBlank()) return null
+    val cleaned = cleanUri(remoteUri).trim()
+    if (cleaned.isBlank()) return null
+    val lower = cleaned.lowercase()
+    if (lower in NON_DIALABLE_HISTORY_TOKENS) return null
+    if (cleaned.startsWith("-") && cleaned.drop(1).all { it.isDigit() }) return null
+    val hasLetter = cleaned.any { it.isLetter() }
+    val hasDigit = cleaned.any { it.isDigit() }
+    if (!hasLetter && !hasDigit) return null
+    return cleaned
 }
 
 fun cleanDisplayName(name: String, uri: String): String {

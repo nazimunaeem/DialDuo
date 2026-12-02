@@ -22,7 +22,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -72,6 +72,7 @@ import com.ipdial.ui.components.ContactAvatar
 import com.ipdial.ui.components.filterHistoryForTarget
 import com.ipdial.ui.screens.cleanDisplayName
 import com.ipdial.ui.screens.cleanUri
+import com.ipdial.ui.screens.resolveCallbackTarget
 import com.ipdial.ui.screens.call.CompactHdBadge
 import com.ipdial.ui.screens.call.formatHistoryDurationSuffix
 import com.ipdial.ui.theme.GlassMode
@@ -385,7 +386,8 @@ fun CallHistoryDetailDialog(
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
-    val locale = LocalConfiguration.current.locales[0]
+    val configLocales = LocalConfiguration.current.locales
+    val locale = if (!configLocales.isEmpty) configLocales[0] else Locale.getDefault()
     val isGlass = LocalGlassMode.current != GlassMode.None
     val cleanNumber = cleanUri(selectedEntry.remoteUri)
     val displayName = contact?.name?.takeIf { it.isNotBlank() }
@@ -543,7 +545,7 @@ fun CallHistoryDetailDialog(
                         LazyColumn(
                             verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            items(visibleHistory, key = { it.id }) { entry ->
+                            itemsIndexed(visibleHistory, key = { idx, item -> "${item.id}_$idx" }) { _, entry ->
                                 val entryYear = Calendar.getInstance().apply {
                                     timeInMillis = entry.timestampMs
                                 }.get(Calendar.YEAR)
@@ -736,8 +738,8 @@ fun CallHistoryDetailDialog(
 }
 
 private fun launchSmsIntent(context: android.content.Context, rawNumber: String) {
-    val target = cleanUri(rawNumber).trim()
-    if (target.isBlank()) {
+    val target = resolveCallbackTarget(rawNumber)
+    if (target == null) {
         android.widget.Toast.makeText(context, "No valid number for messaging", android.widget.Toast.LENGTH_SHORT).show()
         return
     }

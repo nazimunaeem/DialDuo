@@ -87,9 +87,11 @@ object SimCallManager {
             createNotificationChannels(ctx)
         } catch (_: Throwable) {}
         if (ringtonePlayer == null) {
-            val am = ctx.getSystemService(Context.AUDIO_SERVICE) as AudioManager
-            val repo = AccountRepository(ctx)
-            ringtonePlayer = SipRingtonePlayer(ctx, am, repo)
+            val am = ctx.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+            if (am != null) {
+                val repo = AccountRepository(ctx)
+                ringtonePlayer = SipRingtonePlayer(ctx, am, repo)
+            }
         }
     }
 
@@ -538,12 +540,12 @@ object SimCallManager {
                 if (!vibrate || dnd) return@launch
 
                 val vibrator = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                    val vm = ctx.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as VibratorManager
-                    vm.defaultVibrator
+                    val vm = ctx.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager
+                    vm?.defaultVibrator
                 } else {
                     @Suppress("DEPRECATION")
-                    ctx.getSystemService(Context.VIBRATOR_SERVICE) as Vibrator
-                }
+                    ctx.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+                } ?: return@launch
                 if (!vibrator.hasVibrator()) return@launch
                 val effect = VibrationEffect.createOneShot(120L, VibrationEffect.DEFAULT_AMPLITUDE)
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {

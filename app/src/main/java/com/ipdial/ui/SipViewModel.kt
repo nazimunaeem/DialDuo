@@ -430,14 +430,22 @@ class SipViewModel(app: Application) : AndroidViewModel(app) {
     fun backspace() { dialBackspace() }
 
     fun updateBluetoothAvailability() {
-        val am = getApplication<Application>().getSystemService(Context.AUDIO_SERVICE) as AudioManager
-        val hasBt = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.M) {
-            am.getDevices(AudioManager.GET_DEVICES_OUTPUTS).any {
-                it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO
+        val am = getApplication<Application>().getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+        if (am == null) {
+            _sipHasBluetoothDevice.value = false
+            return
+        }
+        val hasBt = try {
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.M) {
+                am.getDevices(AudioManager.GET_DEVICES_OUTPUTS).any {
+                    it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO
+                }
+            } else {
+                @Suppress("DEPRECATION")
+                am.isBluetoothScoAvailableOffCall
             }
-        } else {
-            @Suppress("DEPRECATION")
-            am.isBluetoothScoAvailableOffCall
+        } catch (_: Throwable) {
+            false
         }
         _sipHasBluetoothDevice.value = hasBt
     }
@@ -792,10 +800,15 @@ class SipViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun isNetworkConnected(): Boolean {
-        val cm = getApplication<Application>().getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
-        val active = cm.activeNetwork ?: return false
-        val caps = cm.getNetworkCapabilities(active) ?: return false
-        return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+        return try {
+            val cm = getApplication<Application>().getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                ?: return false
+            val active = cm.activeNetwork ?: return false
+            val caps = cm.getNetworkCapabilities(active) ?: return false
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+        } catch (_: Throwable) {
+            false
+        }
     }
 
     fun makeCall(overrideNumber: String? = null) {
@@ -814,7 +827,13 @@ class SipViewModel(app: Application) : AndroidViewModel(app) {
         preferredLabel: String? = null,
         preferredName: String? = null
     ) {
-        val currentSims = SimPhoneAccountHelper.getAvailableSimLines(getApplication())
+        val trimmedInput = rawInput.trim()
+        if (trimmedInput.isBlank()) return
+        val currentSims = try {
+            SimPhoneAccountHelper.getAvailableSimLines(getApplication())
+        } catch (_: Throwable) {
+            emptyList()
+        }
         _simLines.value = currentSims
         val enabledAccounts = accounts.value.filter { it.isEnabled }
 
@@ -955,13 +974,22 @@ class SipViewModel(app: Application) : AndroidViewModel(app) {
         }
 
         val finalUri = SipEngine.formatDialUri(rawInput, account)
+        val userPart = finalUri.removePrefix("sip:").removePrefix("sips:").substringBefore('@').substringBefore(';')
+        if (finalUri.isBlank() || userPart.isBlank()) {
+            Toast.makeText(getApplication(), "Invalid destination", Toast.LENGTH_SHORT).show()
+            return
+        }
 
         viewModelScope.launch(Dispatchers.IO) {
             val numberToSave = cleanUri(rawInput).ifBlank { rawInput }
             repo.setLastDialedNumber(numberToSave)
 
-            val matchedContact = findContactByNumber(rawInput)
-                ?: contactsRepo.lookupDeviceContactByNumber(rawInput)
+            val matchedContact = try {
+                findContactByNumber(rawInput)
+                    ?: contactsRepo.lookupDeviceContactByNumber(rawInput)
+            } catch (_: Throwable) {
+                null
+            }
             val resolvedName = matchedContact?.name ?: ""
 
             val started = SipEngine.makeCall(account.id, finalUri, resolvedName)
@@ -1113,13 +1141,20 @@ class SipViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun callBack(entry: CallLogEntry) {
-        val number = cleanUri(entry.remoteUri)
-        if (number.isBlank()) return
+        val rawUri: String? = entry.remoteUri
+        val number = com.ipdial.ui.screens.resolveCallbackTarget(rawUri)
+        if (number == null) {
+            Toast.makeText(getApplication(), "No dialable number for this call", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val preferredLineId: String? = entry.accountId as String?
+        val preferredLabel: String? = entry.lineLabel as String?
+        val preferredName: String? = entry.remoteDisplayName as String?
         promptLineSelection(
             rawInput = number,
-            preferredLineId = entry.accountId.takeIf { it.isNotBlank() },
-            preferredLabel = entry.lineLabel.takeIf { it.isNotBlank() },
-            preferredName = entry.remoteDisplayName.takeIf { it.isNotBlank() }
+            preferredLineId = preferredLineId?.takeIf { it.isNotBlank() },
+            preferredLabel = preferredLabel?.takeIf { it.isNotBlank() },
+            preferredName = preferredName?.takeIf { it.isNotBlank() }
         )
     }
 
@@ -1438,29 +1473,21 @@ class SipViewModel(app: Application) : AndroidViewModel(app) {
     }
 }
 
-fun cleanUri(uri: String): String {
-    var s = uri
-    if (s.startsWith("sip:", ignoreCase = true)) s = s.substring(4)
-    val atIdx = s.indexOf('@')
-    if (atIdx != -1) s = s.substring(0, atIdx)
-    return s
-}
+fun cleanUri(uri: String): String = com.ipdial.ui.screens.cleanUri(uri)
 
-fun cleanDisplayName(name: String, uri: String): String {
-    val clean = name.trim().removeSurrounding("\"", "\"")
-    return if (clean.isNotBlank() && clean != uri && clean != "sip:$uri") clean else cleanUri(uri)
-}
+fun cleanDisplayName(name: String, uri: String): String = com.ipdial.ui.screens.cleanDisplayName(name, uri)
 
 internal fun mergeCallLogEntries(
     appEntries: List<CallLogEntry>,
     deviceEntries: List<CallLogEntry>
 ): List<CallLogEntry> {
-    if (deviceEntries.isEmpty()) return appEntries
-    val merged = appEntries.toMutableList()
+    val merged = appEntries.distinctBy { it.id }.toMutableList()
+    if (deviceEntries.isEmpty()) return merged
+    val seenIds = merged.mapTo(HashSet()) { it.id }
     for (deviceEntry in deviceEntries) {
         val deviceKey = digitsKey(deviceEntry.remoteUri)
         val matchIdx = if (deviceKey.isNotEmpty()) {
-            appEntries.indexOfFirst { appEntry ->
+            merged.indexOfFirst { appEntry ->
                 digitsKey(appEntry.remoteUri) == deviceKey &&
                     kotlin.math.abs(appEntry.timestampMs - deviceEntry.timestampMs) <= 30_000L
             }
@@ -1471,7 +1498,7 @@ internal fun mergeCallLogEntries(
             if (deviceEntry.isHdAudio && !merged[matchIdx].isHdAudio) {
                 merged[matchIdx] = merged[matchIdx].copy(isHdAudio = true)
             }
-        } else {
+        } else if (seenIds.add(deviceEntry.id)) {
             merged.add(deviceEntry)
         }
     }

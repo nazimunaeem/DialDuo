@@ -101,7 +101,8 @@ fun CallStatsScreen(
     val allCallLog by vm.callLog.collectAsState()
     val contacts by vm.contacts.collectAsState()
     val isGlass = LocalGlassMode.current != GlassMode.None
-    val locale = LocalConfiguration.current.locales[0]
+    val configLocales = LocalConfiguration.current.locales
+    val locale = if (!configLocales.isEmpty) configLocales[0] else Locale.getDefault()
 
     val targetContact = remember(contacts, contactId) {
         if (contactId.isNotBlank()) contacts.find { it.id == contactId } else null

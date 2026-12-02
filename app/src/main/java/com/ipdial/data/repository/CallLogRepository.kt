@@ -27,7 +27,24 @@ class CallLogRepository private constructor(context: Context) {
     suspend fun importAll(entries: List<CallLogEntry>) {
         // Imported backups are user-initiated, so keep everything they contain instead of
         // applying the rolling 200-entry cap used for live calls.
-        entries.forEach { dao.insert(CallLogEntity.fromCallLogEntry(it)) }
+        entries.forEach { raw ->
+            val sanitized = CallLogEntry(
+                id = (raw.id as String?)?.takeIf { it.isNotBlank() } ?: java.util.UUID.randomUUID().toString(),
+                accountId = (raw.accountId as String?).orEmpty(),
+                remoteUri = (raw.remoteUri as String?).orEmpty(),
+                remoteDisplayName = (raw.remoteDisplayName as String?).orEmpty(),
+                direction = (raw.direction as com.ipdial.data.model.CallDirection?) ?: com.ipdial.data.model.CallDirection.OUTGOING,
+                missed = raw.missed,
+                timestampMs = raw.timestampMs.coerceAtLeast(0L),
+                durationSeconds = raw.durationSeconds.coerceAtLeast(0L),
+                disconnectCode = raw.disconnectCode,
+                disconnectReason = raw.disconnectReason,
+                transport = (raw.transport as com.ipdial.data.model.CallTransport?) ?: com.ipdial.data.model.CallTransport.SIP,
+                lineLabel = (raw.lineLabel as String?).orEmpty(),
+                isHdAudio = raw.isHdAudio
+            )
+            dao.insert(CallLogEntity.fromCallLogEntry(sanitized))
+        }
     }
 
     suspend fun delete(entry: CallLogEntry) {

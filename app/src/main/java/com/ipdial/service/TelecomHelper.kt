@@ -23,12 +23,12 @@ object TelecomHelper {
     }
 
     fun registerPhoneAccount(context: Context) {
-        val telecomManager = context.getSystemService(Context.TELECOM_SERVICE) as TelecomManager
+        val telecomManager = context.getSystemService(Context.TELECOM_SERVICE) as? TelecomManager ?: return
         val handle = getPhoneAccountHandle(context)
         
         try {
             telecomManager.unregisterPhoneAccount(handle)
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
             android.util.Log.e("TelecomHelper", "Error unregistering phone account", e)
         }
         
@@ -49,30 +49,29 @@ object TelecomHelper {
             
         try {
             telecomManager.registerPhoneAccount(phoneAccountBuilder.build())
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
             android.util.Log.e("TelecomHelper", "Failed to register phone account (may not have permission on this user profile)", e)
         }
     }
 
     fun reportIncomingCall(context: Context, number: String, name: String, callId: Int = -1) {
-        val telecomManager = context.getSystemService(Context.TELECOM_SERVICE) as TelecomManager
+        val telecomManager = context.getSystemService(Context.TELECOM_SERVICE) as? TelecomManager ?: return
         val handle = getPhoneAccountHandle(context)
         
-        val cleanNumber = number.removePrefix("sip:")
-        val extras = Bundle().apply {
-            putParcelable(TelecomManager.EXTRA_INCOMING_CALL_ADDRESS, Uri.fromParts("ipdial", cleanNumber, null))
-            putBoolean("android.telecom.extra.SKIP_CALL_LOGGING", true)
-            val incomingExtras = Bundle().apply {
-                putString("com.ipdial.EXTRA_CALLER_NAME", name)
-                putInt("com.ipdial.EXTRA_CALL_ID", callId)
-                putBoolean("android.telecom.extra.SKIP_CALL_LOGGING", true)
-            }
-            putBundle(TelecomManager.EXTRA_INCOMING_CALL_EXTRAS, incomingExtras)
-        }
-        
+        val cleanNumber = number.removePrefix("sip:").ifBlank { "Unknown" }
         try {
+            val extras = Bundle().apply {
+                putParcelable(TelecomManager.EXTRA_INCOMING_CALL_ADDRESS, Uri.fromParts("ipdial", cleanNumber, null))
+                putBoolean("android.telecom.extra.SKIP_CALL_LOGGING", true)
+                val incomingExtras = Bundle().apply {
+                    putString("com.ipdial.EXTRA_CALLER_NAME", name)
+                    putInt("com.ipdial.EXTRA_CALL_ID", callId)
+                    putBoolean("android.telecom.extra.SKIP_CALL_LOGGING", true)
+                }
+                putBundle(TelecomManager.EXTRA_INCOMING_CALL_EXTRAS, incomingExtras)
+            }
             telecomManager.addNewIncomingCall(handle, extras)
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
             android.util.Log.e("TelecomHelper", "Error reporting incoming call", e)
         }
     }
@@ -85,33 +84,33 @@ object TelecomHelper {
             return false
         }
 
-        val telecomManager = context.getSystemService(Context.TELECOM_SERVICE) as TelecomManager
+        val telecomManager = context.getSystemService(Context.TELECOM_SERVICE) as? TelecomManager ?: return false
         val handle = getPhoneAccountHandle(context)
         
-        val cleanNumber = number.removePrefix("sip:")
-        val uri = Uri.fromParts("ipdial", cleanNumber, null)
-        
-        // Put accountId in both the root extras and the outgoing call extras bundle for compatibility
-        val extras = Bundle().apply {
-            putParcelable(TelecomManager.EXTRA_PHONE_ACCOUNT_HANDLE, handle)
-            putBoolean("android.telecom.extra.SKIP_CALL_LOGGING", true)
-            putString("com.ipdial.EXTRA_ACCOUNT_ID", accountId)
-            val subExtras = Bundle().apply {
-                putString("com.ipdial.EXTRA_ACCOUNT_ID", accountId)
-                putBoolean("android.telecom.extra.SKIP_CALL_LOGGING", true)
-            }
-            putBundle(TelecomManager.EXTRA_OUTGOING_CALL_EXTRAS, subExtras)
-        }
+        val cleanNumber = number.removePrefix("sip:").trim()
+        if (cleanNumber.isBlank()) return false
         
         return try {
             if (ContextCompat.checkSelfPermission(context, Manifest.permission.CALL_PHONE) == PackageManager.PERMISSION_GRANTED) {
+                val uri = Uri.fromParts("ipdial", cleanNumber, null)
+                // Put accountId in both the root extras and the outgoing call extras bundle for compatibility
+                val extras = Bundle().apply {
+                    putParcelable(TelecomManager.EXTRA_PHONE_ACCOUNT_HANDLE, handle)
+                    putBoolean("android.telecom.extra.SKIP_CALL_LOGGING", true)
+                    putString("com.ipdial.EXTRA_ACCOUNT_ID", accountId)
+                    val subExtras = Bundle().apply {
+                        putString("com.ipdial.EXTRA_ACCOUNT_ID", accountId)
+                        putBoolean("android.telecom.extra.SKIP_CALL_LOGGING", true)
+                    }
+                    putBundle(TelecomManager.EXTRA_OUTGOING_CALL_EXTRAS, subExtras)
+                }
                 telecomManager.placeCall(uri, extras)
                 true
             } else {
                 android.util.Log.e("TelecomHelper", "CALL_PHONE permission not granted")
                 false
             }
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
             android.util.Log.e("TelecomHelper", "Error placing call via Telecom", e)
             false
         }

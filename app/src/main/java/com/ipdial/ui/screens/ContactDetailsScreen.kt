@@ -110,6 +110,7 @@ import com.ipdial.ui.theme.glass
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
+import java.util.Locale
 
 private enum class HeroActionType {
     CALL,
@@ -270,7 +271,8 @@ fun ContactDetailsContent(
     var showAllHistory by remember(contact.id) { mutableStateOf(false) }
     var showContactStats by remember { mutableStateOf(false) }
     val callLog by vm.callLog.collectAsState()
-    val locale = LocalConfiguration.current.locales[0]
+    val configLocales = LocalConfiguration.current.locales
+    val locale = if (!configLocales.isEmpty) configLocales[0] else Locale.getDefault()
 
     LaunchedEffect(externalDeleteTrigger) {
         if (externalDeleteTrigger > 0) {

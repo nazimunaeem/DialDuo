@@ -65,7 +65,7 @@ object SimPhoneAccountHelper {
         }
 
         val simHandles = handles.filter { handle ->
-            if (handle.componentName.packageName == context.packageName) return@filter false
+            if (handle.componentName?.packageName == context.packageName) return@filter false
             val pa = try {
                 tm.getPhoneAccount(handle)
             } catch (_: Exception) {
@@ -206,18 +206,18 @@ object SimPhoneAccountHelper {
         }
 
         val tm = context.getSystemService(Context.TELECOM_SERVICE) as? TelecomManager ?: return false
-        val uri = Uri.fromParts("tel", cleanNumber, null)
-        val extras = Bundle().apply {
-            putParcelable(TelecomManager.EXTRA_PHONE_ACCOUNT_HANDLE, simLine.handle)
-        }
         return try {
+            val uri = Uri.fromParts("tel", cleanNumber, null)
+            val extras = Bundle().apply {
+                putParcelable(TelecomManager.EXTRA_PHONE_ACCOUNT_HANDLE, simLine.handle)
+            }
             tm.placeCall(uri, extras)
             Log.i(TAG, "Placed SIM call to $cleanNumber via ${simLine.label}")
             true
         } catch (e: SecurityException) {
             Log.e(TAG, "SecurityException placing SIM call: ${e.message}", e)
             false
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
             Log.e(TAG, "Failed to place SIM call: ${e.message}", e)
             false
         }

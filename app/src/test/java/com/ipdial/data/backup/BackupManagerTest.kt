@@ -206,4 +206,50 @@ class BackupManagerTest {
         )
         assertTrue(BackupOptions(includeSettings = false, includeSipAccounts = true, includeCallHistory = false, includeRecordings = false).hasAnySelected())
     }
+
+    @Test
+    fun parseCallHistoryJson_sanitizesMissingAndNullFields_andDeduplicatesIds() {
+        val malformedJson = """
+            [
+              null,
+              {
+                "id": "dup-1",
+                "accountId": null,
+                "remoteUri": "01711223344",
+                "remoteDisplayName": null,
+                "direction": null,
+                "transport": null,
+                "lineLabel": null,
+                "timestampMs": -5,
+                "durationSeconds": -12
+              },
+              {
+                "id": "dup-1",
+                "remoteUri": "1002",
+                "direction": "incoming",
+                "transport": "sim"
+              }
+            ]
+        """.trimIndent()
+
+        val parsed = BackupManager.parseCallHistoryJson(malformedJson)
+        assertEquals(2, parsed.size)
+
+        val first = parsed[0]
+        assertEquals("dup-1", first.id)
+        assertEquals("", first.accountId)
+        assertEquals("01711223344", first.remoteUri)
+        assertEquals("", first.remoteDisplayName)
+        assertEquals(CallDirection.OUTGOING, first.direction)
+        assertEquals(CallTransport.SIP, first.transport)
+        assertEquals("", first.lineLabel)
+        assertEquals(0L, first.timestampMs)
+        assertEquals(0L, first.durationSeconds)
+
+        val second = parsed[1]
+        assertTrue(second.id.isNotBlank() && second.id != first.id)
+        assertEquals("1002", second.remoteUri)
+        assertEquals(CallDirection.INCOMING, second.direction)
+        assertEquals(CallTransport.SIM, second.transport)
+    }
 }

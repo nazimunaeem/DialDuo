@@ -33,6 +33,7 @@ object SystemCallLogRepository {
         val projection = arrayOf(
             CallLog.Calls._ID,
             CallLog.Calls.NUMBER,
+            CallLog.Calls.NUMBER_PRESENTATION,
             CallLog.Calls.CACHED_NAME,
             CallLog.Calls.DATE,
             CallLog.Calls.DURATION,
@@ -57,27 +58,39 @@ object SystemCallLogRepository {
                 null,
                 "${CallLog.Calls.DATE} DESC"
             )?.use { cursor ->
-                val idIdx = cursor.getColumnIndexOrThrow(CallLog.Calls._ID)
-                val numberIdx = cursor.getColumnIndexOrThrow(CallLog.Calls.NUMBER)
-                val nameIdx = cursor.getColumnIndexOrThrow(CallLog.Calls.CACHED_NAME)
-                val dateIdx = cursor.getColumnIndexOrThrow(CallLog.Calls.DATE)
-                val durationIdx = cursor.getColumnIndexOrThrow(CallLog.Calls.DURATION)
-                val typeIdx = cursor.getColumnIndexOrThrow(CallLog.Calls.TYPE)
-                val accountIdx = cursor.getColumnIndexOrThrow(CallLog.Calls.PHONE_ACCOUNT_ID)
+                val idIdx = cursor.getColumnIndex(CallLog.Calls._ID)
+                val numberIdx = cursor.getColumnIndex(CallLog.Calls.NUMBER)
+                val presentationIdx = cursor.getColumnIndex(CallLog.Calls.NUMBER_PRESENTATION)
+                val nameIdx = cursor.getColumnIndex(CallLog.Calls.CACHED_NAME)
+                val dateIdx = cursor.getColumnIndex(CallLog.Calls.DATE)
+                val durationIdx = cursor.getColumnIndex(CallLog.Calls.DURATION)
+                val typeIdx = cursor.getColumnIndex(CallLog.Calls.TYPE)
+                val accountIdx = cursor.getColumnIndex(CallLog.Calls.PHONE_ACCOUNT_ID)
                 val featuresIdx = cursor.getColumnIndex(CallLog.Calls.FEATURES)
+
+                if (idIdx < 0 || dateIdx < 0 || typeIdx < 0) return result
 
                 while (cursor.moveToNext() && result.size < limit) {
                     val rowId = cursor.getLong(idIdx)
-                    val number = cursor.getString(numberIdx)
-                        ?.takeUnless { it.isBlank() || it == "-1" }
-                        .orEmpty()
-                    val cachedName = cursor.getString(nameIdx)
-                        ?.takeUnless { it.isBlank() || it == "-1" }
-                        .orEmpty()
+                    val presentation = if (presentationIdx >= 0) {
+                        cursor.getInt(presentationIdx)
+                    } else {
+                        CallLog.Calls.PRESENTATION_ALLOWED
+                    }
+                    val rawNumber = if (numberIdx >= 0) cursor.getString(numberIdx).orEmpty() else ""
+                    val isRestrictedPresentation = presentation != CallLog.Calls.PRESENTATION_ALLOWED &&
+                        presentation != 0
+                    val number = if (isRestrictedPresentation) {
+                        ""
+                    } else {
+                        sanitizeSystemCallLogNumber(rawNumber)
+                    }
+                    val rawCachedName = if (nameIdx >= 0) cursor.getString(nameIdx).orEmpty() else ""
+                    val cachedName = sanitizeSystemCallLogNumber(rawCachedName)
                     val date = cursor.getLong(dateIdx)
-                    val durationSec = cursor.getLong(durationIdx)
+                    val durationSec = if (durationIdx >= 0) cursor.getLong(durationIdx) else 0L
                     val type = cursor.getInt(typeIdx)
-                    val accountId = cursor.getString(accountIdx).orEmpty()
+                    val accountId = if (accountIdx >= 0) cursor.getString(accountIdx).orEmpty() else ""
                     val features = if (featuresIdx >= 0) cursor.getInt(featuresIdx) else 0
 
                     val isSip = accountId == SIP_PHONE_ACCOUNT_ID
@@ -106,10 +119,17 @@ object SystemCallLogRepository {
             }
         } catch (e: SecurityException) {
             Log.w(TAG, "No permission to read call log: ${e.message}")
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
             Log.e(TAG, "Failed to read system call log: ${e.message}")
         }
         return result
+    }
+
+    internal fun sanitizeSystemCallLogNumber(raw: String?): String {
+        val trimmed = raw?.trim().orEmpty()
+        if (trimmed.isBlank()) return ""
+        if (trimmed in setOf("-1", "-2", "-3", "-4")) return ""
+        return trimmed
     }
 
     fun delete(context: Context, entryId: String): Boolean {

@@ -485,9 +485,63 @@ object BackupManager {
             ?: emptyList()
     }
 
+    private data class RawCallLogEntry(
+        val id: String? = null,
+        val accountId: String? = null,
+        val remoteUri: String? = null,
+        val remoteDisplayName: String? = null,
+        val direction: String? = null,
+        val missed: Boolean? = null,
+        val timestampMs: Long? = null,
+        val durationSeconds: Long? = null,
+        val disconnectCode: Int? = null,
+        val disconnectReason: String? = null,
+        val transport: String? = null,
+        val lineLabel: String? = null,
+        val isHdAudio: Boolean? = null
+    )
+
     internal fun parseCallHistoryJson(text: String): List<CallLogEntry> {
-        val type = object : TypeToken<List<CallLogEntry>>() {}.type
-        return runCatching { gson.fromJson<List<CallLogEntry>>(text, type) }.getOrNull() ?: emptyList()
+        val type = object : TypeToken<List<RawCallLogEntry?>>() {}.type
+        val parsed = runCatching { gson.fromJson<List<RawCallLogEntry?>>(text, type) }.getOrNull()
+            ?: return emptyList()
+        val seenIds = HashSet<String>(parsed.size)
+        return parsed.mapNotNull { raw ->
+            if (raw == null) return@mapNotNull null
+            val candidateId = raw.id?.trim()?.takeIf { it.isNotEmpty() }
+            val uniqueId = if (candidateId != null && seenIds.add(candidateId)) {
+                candidateId
+            } else {
+                var generated = java.util.UUID.randomUUID().toString()
+                while (!seenIds.add(generated)) {
+                    generated = java.util.UUID.randomUUID().toString()
+                }
+                generated
+            }
+            val parsedDirection = when (raw.direction?.trim()?.uppercase()) {
+                "INCOMING" -> com.ipdial.data.model.CallDirection.INCOMING
+                else -> com.ipdial.data.model.CallDirection.OUTGOING
+            }
+            val parsedTransport = when (raw.transport?.trim()?.uppercase()) {
+                "SIM" -> com.ipdial.data.model.CallTransport.SIM
+                else -> com.ipdial.data.model.CallTransport.SIP
+            }
+            CallLogEntry(
+                id = uniqueId,
+                accountId = raw.accountId?.trim().orEmpty(),
+                remoteUri = raw.remoteUri?.trim().orEmpty(),
+                remoteDisplayName = raw.remoteDisplayName?.trim().orEmpty(),
+                direction = parsedDirection,
+                missed = raw.missed ?: false,
+                timestampMs = (raw.timestampMs ?: 0L).coerceAtLeast(0L),
+                durationSeconds = (raw.durationSeconds ?: 0L).coerceAtLeast(0L),
+                disconnectCode = raw.disconnectCode,
+                disconnectReason = raw.disconnectReason,
+                transport = parsedTransport,
+                lineLabel = raw.lineLabel?.trim().orEmpty(),
+                isHdAudio = raw.isHdAudio ?: false
+            )
+        }
     }
 
     private fun buildManifestJson(
