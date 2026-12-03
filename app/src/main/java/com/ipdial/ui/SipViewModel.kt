@@ -920,8 +920,12 @@ class SipViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
 
+        if (AppState.isMainActivityForeground) {
+            com.ipdial.service.CallPresentationTracker.prepareOutgoingCallFromMainApp()
+        }
         val placed = SimPhoneAccountHelper.placeSimCall(app, rawInput, simLine)
         if (!placed) {
+            com.ipdial.service.CallPresentationTracker.onCallEndedCleanup()
             Toast.makeText(app, "Unable to start SIM call on ${simLine.label}", Toast.LENGTH_SHORT).show()
             return
         }
@@ -980,6 +984,9 @@ class SipViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
 
+        if (AppState.isMainActivityForeground) {
+            com.ipdial.service.CallPresentationTracker.prepareOutgoingCallFromMainApp()
+        }
         viewModelScope.launch(Dispatchers.IO) {
             val numberToSave = cleanUri(rawInput).ifBlank { rawInput }
             repo.setLastDialedNumber(numberToSave)

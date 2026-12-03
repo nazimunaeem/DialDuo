@@ -589,16 +589,11 @@ class SipService : Service() {
                     audioRouter.routeAudioToEarpiece()
                 }
                 cancelIncomingNotification(this)
-                val fullIntent = IncomingCallPresentationHelper.buildIncomingCallActivityIntent(
+                IncomingCallPresentationHelper.launchCallActivity(
                     context = this,
-                    isIncomingRinging = false,
-                    callId = callId
+                    callId = callId,
+                    isIncomingRinging = false
                 )
-                try {
-                    startActivity(fullIntent)
-                } catch (e: Exception) {
-                    Log.e("SipService", "Failed to start MainActivity on answer", e)
-                }
             }
             ACTION_DECLINE -> {
                 val callId = intent.getIntExtra("callId", -1)
@@ -1130,6 +1125,7 @@ class SipService : Service() {
                     val speakerChanged = session.isSpeaker != lastSession?.isSpeaker
 
                     lastSession = session
+                    CallPresentationTracker.onCallStarted(session, com.ipdial.AppState.isMainActivityForeground)
                     if (CallAudioQualityHelper.isSessionHdAudio(session)) {
                         lastWasHdAudio = true
                     }
@@ -1206,9 +1202,11 @@ class SipService : Service() {
                             }
                             syncForegroundNotificationAndType(session)
                             autoStartRecordingIfEnabled(session)
+                            IncomingCallPresentationHelper.launchCallActivityIfPolicyAllows(this@SipService, session)
                         }
                         CallState.CALLING, CallState.CONNECTING -> {
                             applyActiveCallProgress(session, stateChanged, speakerChanged)
+                            IncomingCallPresentationHelper.launchCallActivityIfPolicyAllows(this@SipService, session)
                         }
                         else -> {
                             if (speakerChanged) {

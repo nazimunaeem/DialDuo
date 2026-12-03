@@ -71,19 +71,24 @@ import kotlinx.coroutines.withContext
 import android.util.Log
 
 @Composable
-fun CallScreen(vm: SipViewModel, session: CallSession) {
+fun CallScreen(
+    vm: SipViewModel,
+    session: CallSession,
+    initialShowDialpad: Boolean = false,
+    dialpadRequestTick: Int = 0
+) {
     val liveCallSession by vm.callSession.collectAsState()
     val isEndingCall by vm.isEndingCall.collectAsState()
-    // The navigation argument is only the initial snapshot. Once the engine
-    // clears its live session after a remote BYE, never render that stale copy.
-    val activeSession = liveCallSession ?: return
-    
-    // Bail out only when the call has fully ended (session null). We intentionally
-    // do NOT compare callIds — vm.callSession IS SipEngine.callSession, so a
-    // strict id check would blank-flash the screen during CALLING/INCOMING →
-    // CONFIRMED transitions.
+    val activeSession = liveCallSession ?: session
+
     if (activeSession.state == CallState.DISCONNECTED || activeSession.state == CallState.IDLE) {
-        Log.d("CallScreen", "Call ended, not rendering for callId=${activeSession.callId}")
+        Log.d("CallScreen", "Call ended banner shown briefly for callId=${activeSession.callId}")
+        val fallbackBg = if (MaterialTheme.colorScheme.background == Color.Transparent) {
+            MaterialTheme.colorScheme.surface
+        } else {
+            MaterialTheme.colorScheme.background
+        }
+        Box(modifier = Modifier.fillMaxSize().background(fallbackBg))
         return
     }
 
@@ -133,8 +138,20 @@ fun CallScreen(vm: SipViewModel, session: CallSession) {
     }
     val showFullScreenPhoto = fullScreenPhotoEnabled && fullScreenPhotoUri != null
 
-    var showDialpad by remember { mutableStateOf(false) }
-    var elapsedSeconds by remember(activeSession.callId) { mutableLongStateOf(0L) }
+    var showDialpad by remember(activeSession.callId) { mutableStateOf(initialShowDialpad) }
+    LaunchedEffect(dialpadRequestTick) {
+        if (dialpadRequestTick > 0) {
+            showDialpad = true
+        }
+    }
+
+    val computeElapsed: () -> Long = {
+        com.ipdial.service.CallPresentationPolicy.computeElapsedSeconds(
+            activeCallStartTimeMs = com.ipdial.service.activeCallStartTime,
+            nowMs = System.currentTimeMillis()
+        )
+    }
+    var elapsedSeconds by remember(activeSession.callId) { mutableLongStateOf(computeElapsed()) }
 
     val isActive = activeSession.state == CallState.CONFIRMED
     val hdBadgeLabel = com.ipdial.service.CallAudioQualityHelper.hdBadgeText(activeSession)
@@ -152,17 +169,23 @@ fun CallScreen(vm: SipViewModel, session: CallSession) {
     val textColor = if (showFullScreenPhoto) Color.White else MaterialTheme.colorScheme.onBackground
     val subtitleColor = if (showFullScreenPhoto) Color.White.copy(alpha = 0.82f) else MaterialTheme.colorScheme.onSurfaceVariant
 
-    // Call timer — ticks every second while the live session is CONFIRMED.
-    // Keyed on callId so elapsedSeconds resets to 0 for each new call.
+    // Call timer — synced to activeCallStartTime so reopening CallActivity or rotating keeps exact duration.
     LaunchedEffect(activeSession.callId) {
-        // Wait for the call to become active before ticking
         while (liveCallSession?.state != CallState.CONFIRMED) {
             delay(200)
             if (liveCallSession == null) return@LaunchedEffect
         }
+        var fallbackStartMs = com.ipdial.service.activeCallStartTime
+        if (fallbackStartMs <= 0L) {
+            fallbackStartMs = System.currentTimeMillis()
+        }
         while (liveCallSession?.state == CallState.CONFIRMED) {
-            delay(1000)
-            elapsedSeconds++
+            val anchor = com.ipdial.service.activeCallStartTime.takeIf { it > 0L } ?: fallbackStartMs
+            elapsedSeconds = com.ipdial.service.CallPresentationPolicy.computeElapsedSeconds(
+                activeCallStartTimeMs = anchor,
+                nowMs = System.currentTimeMillis()
+            )
+            delay(500)
         }
     }
 

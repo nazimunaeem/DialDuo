@@ -59,10 +59,8 @@
             android:launchMode="singleTop"
             android:windowSoftInputMode="adjustResize"
             tools:targetApi="o_mr1">
-            <!-- Deep link for incoming call and scheduled call alert -->
+            <!-- Deep link for scheduled call alert and return from call -->
             <intent-filter>
-                <action android:name="com.ipdial.ACTION_INCOMING_CALL" />
-                <action android:name="com.ipdial.ACTION_SHOW_CALL" />
                 <action android:name="com.ipdial.ACTION_SCHEDULED_CALL_ALERT" />
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
@@ -90,6 +88,23 @@
                 <action android:name="android.intent.action.PROCESS_TEXT" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="text/plain" />
+            </intent-filter>
+        </activity>
+
+        <activity
+            android:name=".CallActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:launchMode="singleTask"
+            android:taskAffinity="com.ipdial.call"
+            android:showWhenLocked="true"
+            android:turnScreenOn="true"
+            android:windowSoftInputMode="adjustResize"
+            tools:targetApi="o_mr1">
+            <intent-filter>
+                <action android:name="com.ipdial.ACTION_INCOMING_CALL" />
+                <action android:name="com.ipdial.ACTION_SHOW_CALL" />
+                <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
         </activity>
 

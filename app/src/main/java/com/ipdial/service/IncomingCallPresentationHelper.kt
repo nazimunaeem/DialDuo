@@ -9,21 +9,15 @@ import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
 import android.util.Log
-import com.ipdial.MainActivity
+import com.ipdial.AppState
+import com.ipdial.CallActivity
+import com.ipdial.data.model.CallDirection
+import com.ipdial.data.model.CallSession
+import com.ipdial.data.model.CallState
 
 /**
- * Coordinates standard Android calling-app behavior when an incoming call arrives
- * while the device is locked or the screen is off.
- *
- * Standard Android dialer behavior:
- * 1. Show the incoming call screen directly OVER the lock screen (showWhenLocked + turnScreenOn)
- *    without calling requestDismissKeyguard() so PIN/Pattern/Biometric prompts do not block
- *    the user from seeing or answering/declining the call.
- * 2. Post a high-priority CallStyle notification with a fullScreenIntent (and
- *    FLAG_ACTIVITY_NO_USER_ACTION) whenever the app is backgrounded OR the device is locked/off,
- *    and never suppress it solely because DND silences audio/vibration.
- * 3. Only attempt a direct startActivity() when the device is actually locked or screen-off;
- *    when unlocked in another app, rely on the heads-up notification banner.
+ * Coordinates standard Android calling-app behavior when an incoming or active call
+ * arrives while in the dialer, in another app, or while the device is locked/screen-off.
  */
 object IncomingCallPresentationHelper {
 
@@ -46,37 +40,33 @@ object IncomingCallPresentationHelper {
         isScreenInteractive: Boolean
     ): Boolean = isKeyguardLocked || !isScreenInteractive
 
-    fun isDeviceLockedOrScreenOff(context: Context): Boolean {
+    fun isKeyguardLocked(context: Context): Boolean {
         val km = context.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
-        val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
-        val isKeyguardLocked = try {
+        return try {
             km?.isKeyguardLocked == true
         } catch (_: Throwable) {
             false
         }
-        val isInteractive = try {
-            pm?.isInteractive ?: true
-        } catch (_: Throwable) {
-            true
-        }
-        return shouldDirectlyStartIncomingActivity(isKeyguardLocked, isInteractive)
     }
 
-    fun shouldPresentIncomingOverLockScreen(isAppForeground: Boolean, context: Context): Boolean {
-        val km = context.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+    fun isScreenInteractive(context: Context): Boolean {
         val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
-        val isKeyguardLocked = try {
-            km?.isKeyguardLocked == true
-        } catch (_: Throwable) {
-            false
-        }
-        val isInteractive = try {
+        return try {
             pm?.isInteractive ?: true
         } catch (_: Throwable) {
             true
         }
-        return shouldPresentIncomingOverLockScreen(isAppForeground, isKeyguardLocked, isInteractive)
     }
+
+    fun isDeviceLockedOrScreenOff(context: Context): Boolean =
+        shouldDirectlyStartIncomingActivity(isKeyguardLocked(context), isScreenInteractive(context))
+
+    fun shouldPresentIncomingOverLockScreen(isAppForeground: Boolean, context: Context): Boolean =
+        shouldPresentIncomingOverLockScreen(
+            isAppForeground = isAppForeground,
+            isKeyguardLocked = isKeyguardLocked(context),
+            isScreenInteractive = isScreenInteractive(context)
+        )
 
     fun canUseFullScreenIntent(context: Context): Boolean {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return true
@@ -99,16 +89,71 @@ object IncomingCallPresentationHelper {
     fun buildIncomingCallActivityIntent(
         context: Context,
         isIncomingRinging: Boolean,
-        callId: Int
+        callId: Int,
+        showDialpad: Boolean = false
     ): Intent {
-        return Intent(context, MainActivity::class.java).apply {
+        return Intent(context, CallActivity::class.java).apply {
             action = if (isIncomingRinging) ACTION_INCOMING_CALL else ACTION_SHOW_CALL
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or
                 Intent.FLAG_ACTIVITY_CLEAR_TOP or
                 Intent.FLAG_ACTIVITY_SINGLE_TOP or
                 Intent.FLAG_ACTIVITY_NO_USER_ACTION
             putExtra("callId", callId)
+            if (showDialpad) {
+                putExtra(CallPresentationPolicy.EXTRA_SHOW_DIALPAD, true)
+            }
         }
+    }
+
+    fun launchCallActivity(
+        context: Context,
+        callId: Int,
+        isIncomingRinging: Boolean = false,
+        showDialpad: Boolean = false
+    ): Boolean {
+        CallPresentationTracker.markLaunchRequested()
+        val intent = buildIncomingCallActivityIntent(
+            context = context,
+            isIncomingRinging = isIncomingRinging,
+            callId = callId,
+            showDialpad = showDialpad
+        )
+        return try {
+            context.startActivity(intent)
+            Log.d(TAG, "Started CallActivity (callId=$callId, incoming=$isIncomingRinging, dialpad=$showDialpad)")
+            true
+        } catch (e: Throwable) {
+            Log.w(TAG, "Failed to start CallActivity directly: ${e.message}")
+            false
+        }
+    }
+
+    fun launchCallActivityIfPolicyAllows(
+        context: Context,
+        session: CallSession,
+        showDialpad: Boolean = false
+    ): Boolean {
+        val allowed = CallPresentationPolicy.shouldAutoLaunchCallActivity(
+            session = session,
+            alreadyLaunchedForCall = CallPresentationTracker.hasLaunchedUiForCall(session),
+            isCallActivityForeground = AppState.isCallActivityForeground,
+            isMainActivityForeground = AppState.isMainActivityForeground,
+            isKeyguardLocked = isKeyguardLocked(context),
+            isScreenInteractive = isScreenInteractive(context)
+        )
+        if (!allowed) return false
+        val isIncomingRinging = session.direction == CallDirection.INCOMING &&
+            (session.state == CallState.INCOMING || session.state == CallState.EARLY)
+        val started = launchCallActivity(
+            context = context,
+            callId = session.callId,
+            isIncomingRinging = isIncomingRinging,
+            showDialpad = showDialpad
+        )
+        if (started) {
+            CallPresentationTracker.markUiLaunchedForCall(session)
+        }
+        return started
     }
 
     fun launchIncomingCallUiIfLocked(
@@ -117,14 +162,10 @@ object IncomingCallPresentationHelper {
         isIncomingRinging: Boolean = true
     ): Boolean {
         if (!isDeviceLockedOrScreenOff(context)) return false
-        val intent = buildIncomingCallActivityIntent(context, isIncomingRinging, callId)
-        return try {
-            context.startActivity(intent)
-            Log.d(TAG, "Started MainActivity directly for locked-screen callId=$callId")
-            true
-        } catch (e: Throwable) {
-            Log.w(TAG, "Direct startActivity blocked/failed (fullScreenIntent notification will handle): ${e.message}")
-            false
-        }
+        return launchCallActivity(
+            context = context,
+            callId = callId,
+            isIncomingRinging = isIncomingRinging
+        )
     }
 }

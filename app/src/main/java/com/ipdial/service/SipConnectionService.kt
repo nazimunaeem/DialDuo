@@ -319,8 +319,8 @@ class SipConnection(private val appContext: android.content.Context) : Connectio
         if (session.callId != callId || session.state == com.ipdial.data.model.CallState.DISCONNECTED) return
         if (IncomingCallPresentationHelper.shouldPresentIncomingOverLockScreen(com.ipdial.AppState.isForeground, appContext)) {
             showIncomingCallNotificationStatic(appContext, session.remoteDisplayName, callId)
-            IncomingCallPresentationHelper.launchIncomingCallUiIfLocked(appContext, callId)
         }
+        IncomingCallPresentationHelper.launchCallActivityIfPolicyAllows(appContext, session)
     }
 
     override fun onAnswer() {

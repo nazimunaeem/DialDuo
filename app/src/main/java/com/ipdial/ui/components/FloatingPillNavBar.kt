@@ -74,14 +74,11 @@ fun FloatingPillNavBar(
     modifier: Modifier = Modifier
 ) {
     val coroutineScope = rememberCoroutineScope()
-    val hasActiveCall = callSession != null && callSession.state != CallState.DISCONNECTED
     val isMainScreen = currentRoute == NavDest.Home.route ||
             currentRoute == NavDest.Keypad.route ||
             currentRoute == NavDest.Contacts.route
 
-    val shouldShow = !hasActiveCall && isMainScreen
-
-    if (!shouldShow) return
+    if (!isMainScreen) return
 
     val items = remember {
         listOf(

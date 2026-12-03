@@ -4,7 +4,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.util.Log
-import com.ipdial.MainActivity
+import com.ipdial.service.IncomingCallPresentationHelper
 import com.ipdial.service.cancelIncomingNotification
 
 class SimCallActionReceiver : BroadcastReceiver() {
@@ -22,18 +22,12 @@ class SimCallActionReceiver : BroadcastReceiver() {
         when (action) {
             ACTION_SIM_ANSWER -> {
                 SimCallManager.answerCall()
-                cancelIncomingNotification(context)
-                val showIntent = Intent(context, MainActivity::class.java).apply {
-                    this.action = "com.ipdial.ACTION_SHOW_CALL"
-                    flags = Intent.FLAG_ACTIVITY_NEW_TASK or
-                        Intent.FLAG_ACTIVITY_CLEAR_TOP or
-                        Intent.FLAG_ACTIVITY_SINGLE_TOP
-                }
-                try {
-                    context.startActivity(showIntent)
-                } catch (e: Exception) {
-                    Log.e(TAG, "Failed to launch MainActivity after SIM answer: ${e.message}")
-                }
+                val callId = SimCallManager.callSession.value?.callId ?: -1
+                IncomingCallPresentationHelper.launchCallActivity(
+                    context = context,
+                    callId = callId,
+                    isIncomingRinging = false
+                )
             }
             ACTION_SIM_DECLINE,
             ACTION_SIM_HANGUP -> {

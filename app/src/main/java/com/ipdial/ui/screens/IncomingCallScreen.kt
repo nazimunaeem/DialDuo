@@ -49,14 +49,18 @@ import kotlin.math.roundToInt
 
 @Composable
 fun IncomingCallScreen(vm: SipViewModel, session: CallSession) {
-    if (session.state == CallState.DISCONNECTED || session.state == CallState.IDLE) return
-    // Safety: also check the live ViewModel session — bail out if already gone.
-    // (vm.callSession IS SipEngine.callSession, so this covers engine staleness.)
     val liveSession by vm.callSession.collectAsState()
-    if (liveSession == null || liveSession?.state == CallState.DISCONNECTED) {
+    val currentSnapshot = liveSession ?: session
+    if (currentSnapshot.state == CallState.DISCONNECTED || currentSnapshot.state == CallState.IDLE || liveSession == null) {
+        val fallbackBg = if (MaterialTheme.colorScheme.background == Color.Transparent) {
+            MaterialTheme.colorScheme.surface
+        } else {
+            MaterialTheme.colorScheme.background
+        }
+        Box(modifier = Modifier.fillMaxSize().background(fallbackBg))
         return
     }
-    Log.d("IncomingCallScreen", "Rendering IncomingCallScreen for ${session.remoteUri}")
+    Log.d("IncomingCallScreen", "Rendering IncomingCallScreen for ${currentSnapshot.remoteUri}")
     val accounts by vm.accounts.collectAsState()
     val contacts by vm.contacts.collectAsState()
     

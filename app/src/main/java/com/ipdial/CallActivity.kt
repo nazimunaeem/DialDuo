@@ -1,0 +1,351 @@
+package com.ipdial
+
+import android.content.Intent
+import android.media.AudioManager
+import android.os.Build
+import android.os.Bundle
+import android.util.Log
+import android.view.KeyEvent
+import android.view.WindowManager
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.viewModels
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CallEnd
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.core.view.WindowCompat
+import androidx.lifecycle.lifecycleScope
+import com.ipdial.data.model.CallDirection
+import com.ipdial.data.model.CallSession
+import com.ipdial.data.model.CallState
+import com.ipdial.service.CallPresentationPolicy
+import com.ipdial.service.CallPresentationTracker
+import com.ipdial.service.IncomingCallPresentationHelper
+import com.ipdial.service.SipEngine
+import com.ipdial.service.SipService
+import com.ipdial.service.sim.SimCallManager
+import com.ipdial.ui.SipViewModel
+import com.ipdial.ui.screens.CallScreen
+import com.ipdial.ui.screens.IncomingCallScreen
+import com.ipdial.ui.theme.EndRed
+import com.ipdial.ui.theme.IPDialTheme
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
+/**
+ * Dedicated In-Call / Incoming-Call Activity running in its own excluded-from-recents task
+ * ([taskAffinity = "com.ipdial.call"]). Separating call UI from [MainActivity] preserves
+ * the caller's tab/screen without black flashes and ensures incoming calls when the app
+ * was not open return cleanly to the previous app or Launcher Home.
+ */
+class CallActivity : ComponentActivity() {
+
+    private val vm: SipViewModel by viewModels()
+    private val showDialpadSignal = mutableIntStateOf(0)
+    private var initialShowDialpad = false
+    private var finishingCall = false
+
+    private fun currentLiveSession(): CallSession? =
+        SipEngine.callSession.value
+            ?: SimCallManager.callSession.value
+            ?: vm.callSession.value
+
+    private fun isSessionLive(session: CallSession?): Boolean =
+        session != null && session.state != CallState.DISCONNECTED && session.state != CallState.IDLE
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        try {
+            enableEdgeToEdge()
+        } catch (e: Throwable) {
+            Log.e("CallActivity", "enableEdgeToEdge failed", e)
+            WindowCompat.setDecorFitsSystemWindows(window, true)
+        }
+        applyCallWindowFlags()
+        super.onCreate(savedInstanceState)
+
+        handleCallIntent(intent)
+        updateVolumeControlStream(currentLiveSession())
+
+        lifecycleScope.launch {
+            vm.callSession.collect { session ->
+                updateVolumeControlStream(session)
+            }
+        }
+
+        setContent {
+            val themeMode by vm.themeMode.collectAsState()
+            val fontMultiplier by vm.fontSizeMultiplier.collectAsState()
+            val liveSession by vm.callSession.collectAsState()
+
+            var lastSessionSnapshot by remember { mutableStateOf(liveSession) }
+            LaunchedEffect(liveSession) {
+                if (liveSession != null && liveSession?.state != CallState.DISCONNECTED && liveSession?.state != CallState.IDLE) {
+                    lastSessionSnapshot = liveSession
+                }
+            }
+
+            // Close CallActivity automatically when no live call remains.
+            LaunchedEffect(liveSession?.callId, liveSession?.state) {
+                val cur = liveSession
+                if (cur == null || cur.state == CallState.DISCONNECTED || cur.state == CallState.IDLE) {
+                    delay(if (cur?.state == CallState.DISCONNECTED) 160L else 60L)
+                    val recheck = currentLiveSession()
+                    if (!isSessionLive(recheck)) {
+                        closeCallUiAndRestoreOrigin()
+                    }
+                }
+            }
+
+            BackHandler {
+                if (!IncomingCallPresentationHelper.isDeviceLockedOrScreenOff(this)) {
+                    CallPresentationTracker.markUserLeftCallTaskMidCall()
+                    moveTaskToBack(true)
+                }
+            }
+
+            IPDialTheme(
+                themeMode = themeMode,
+                fontMultiplier = fontMultiplier
+            ) {
+                val active = liveSession
+                when {
+                    active != null && active.state != CallState.DISCONNECTED && active.state != CallState.IDLE -> {
+                        if (active.direction == CallDirection.INCOMING &&
+                            (active.state == CallState.INCOMING || active.state == CallState.EARLY)
+                        ) {
+                            IncomingCallScreen(vm = vm, session = active)
+                        } else {
+                            CallScreen(
+                                vm = vm,
+                                session = active,
+                                initialShowDialpad = initialShowDialpad,
+                                dialpadRequestTick = showDialpadSignal.intValue
+                            )
+                        }
+                    }
+                    else -> {
+                        val endedLabel = lastSessionSnapshot?.let {
+                            vm.cleanDisplayName(it.remoteDisplayName, it.remoteUri)
+                        }.orEmpty()
+                        CallEndedSurface(displayName = endedLabel)
+                    }
+                }
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        applyCallWindowFlags()
+        handleCallIntent(intent)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        AppState.isCallActivityForeground = true
+        AppState.currentActivityRef = java.lang.ref.WeakReference(this)
+        applyCallWindowFlags()
+        val live = currentLiveSession()
+        if (!isSessionLive(live)) {
+            closeCallUiAndRestoreOrigin()
+        }
+    }
+
+    override fun onPause() {
+        super.onPause()
+        AppState.isCallActivityForeground = false
+        if (AppState.currentActivityRef?.get() === this) {
+            AppState.currentActivityRef = null
+        }
+    }
+
+    override fun onStop() {
+        super.onStop()
+        if (!isChangingConfigurations && !isFinishing && isSessionLive(currentLiveSession())) {
+            if (!IncomingCallPresentationHelper.isDeviceLockedOrScreenOff(this)) {
+                CallPresentationTracker.markUserLeftCallTaskMidCall()
+            }
+        }
+    }
+
+    override fun onDestroy() {
+        AppState.isCallActivityForeground = false
+        window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        super.onDestroy()
+    }
+
+    override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
+        if (keyCode == KeyEvent.KEYCODE_VOLUME_UP ||
+            keyCode == KeyEvent.KEYCODE_VOLUME_DOWN ||
+            keyCode == KeyEvent.KEYCODE_VOLUME_MUTE
+        ) {
+            val session = currentLiveSession()
+            val isIncomingRinging = session != null &&
+                session.direction == CallDirection.INCOMING &&
+                (session.state == CallState.INCOMING || session.state == CallState.EARLY)
+            if (isIncomingRinging) {
+                SipService.silenceRinger(this)
+                SimCallManager.silenceRinger()
+            }
+        }
+        return super.onKeyDown(keyCode, event)
+    }
+
+    private fun handleCallIntent(intent: Intent?) {
+        if (intent?.getBooleanExtra(CallPresentationPolicy.EXTRA_SHOW_DIALPAD, false) == true) {
+            initialShowDialpad = true
+            showDialpadSignal.intValue += 1
+        }
+        currentLiveSession()?.let { CallPresentationTracker.markUiLaunchedForCall(it) }
+    }
+
+    private fun applyCallWindowFlags() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+            setShowWhenLocked(true)
+            setTurnScreenOn(true)
+        }
+        @Suppress("DEPRECATION")
+        window.addFlags(
+            WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
+                WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON or
+                WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+        )
+    }
+
+    private fun updateVolumeControlStream(session: CallSession?) {
+        volumeControlStream = if (isSessionLive(session)) {
+            val isIncomingRinging = session?.direction == CallDirection.INCOMING &&
+                (session.state == CallState.INCOMING || session.state == CallState.EARLY)
+            if (isIncomingRinging) AudioManager.STREAM_RING else AudioManager.STREAM_VOICE_CALL
+        } else {
+            AudioManager.STREAM_MUSIC
+        }
+    }
+
+    private fun closeCallUiAndRestoreOrigin() {
+        if (finishingCall || isFinishing) return
+        finishingCall = true
+
+        val startedFromApp = CallPresentationTracker.startedFromAppUi
+        val leftMidCall = CallPresentationTracker.userLeftCallTaskMidCall
+        if (startedFromApp) {
+            CallPresentationTracker.markReturningFromCallToMainUi()
+        }
+        val shouldBringMainFront = CallPresentationPolicy.shouldReturnToMainActivityOnCallEnd(
+            startedFromAppUi = startedFromApp,
+            userLeftCallTaskMidCall = leftMidCall
+        )
+        CallPresentationTracker.onCallEndedCleanup()
+
+        if (shouldBringMainFront) {
+            try {
+                startActivity(
+                    Intent(this, MainActivity::class.java).apply {
+                        action = CallPresentationPolicy.ACTION_RETURN_FROM_CALL
+                        flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+                            Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or
+                            Intent.FLAG_ACTIVITY_SINGLE_TOP
+                    }
+                )
+            } catch (e: Throwable) {
+                Log.w("CallActivity", "Unable to bring MainActivity to front on call end: ${e.message}")
+            }
+        }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            try {
+                overrideActivityTransition(OVERRIDE_TRANSITION_CLOSE, 0, 0)
+            } catch (_: Throwable) {}
+        }
+        finishAndRemoveTask()
+        @Suppress("DEPRECATION")
+        overridePendingTransition(0, 0)
+    }
+}
+
+@Composable
+private fun CallEndedSurface(displayName: String) {
+    val bgColor = if (MaterialTheme.colorScheme.background == Color.Transparent) {
+        MaterialTheme.colorScheme.surface
+    } else {
+        MaterialTheme.colorScheme.background
+    }
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(bgColor),
+        contentAlignment = Alignment.Center
+    ) {
+        Surface(
+            shape = MaterialTheme.shapes.extraLarge,
+            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f),
+            modifier = Modifier.padding(horizontal = 32.dp)
+        ) {
+            Column(
+                modifier = Modifier.padding(horizontal = 28.dp, vertical = 24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(56.dp)
+                        .clip(CircleShape)
+                        .background(EndRed),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.CallEnd,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(28.dp)
+                    )
+                }
+                Spacer(Modifier.height(14.dp))
+                if (displayName.isNotBlank()) {
+                    Text(
+                        text = displayName,
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Spacer(Modifier.height(4.dp))
+                }
+                Text(
+                    text = "Call ended",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    }
+}
