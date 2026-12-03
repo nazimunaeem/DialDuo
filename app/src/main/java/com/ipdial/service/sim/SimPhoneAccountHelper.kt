@@ -207,6 +207,7 @@ object SimPhoneAccountHelper {
 
         val tm = context.getSystemService(Context.TELECOM_SERVICE) as? TelecomManager ?: return false
         return try {
+            SimCallManager.recordPendingOutgoing(cleanNumber, simLine.handle)
             val uri = Uri.fromParts("tel", cleanNumber, null)
             val extras = Bundle().apply {
                 putParcelable(TelecomManager.EXTRA_PHONE_ACCOUNT_HANDLE, simLine.handle)

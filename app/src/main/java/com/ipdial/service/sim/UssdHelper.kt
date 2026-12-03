@@ -97,8 +97,13 @@ object UssdHelper {
             return
         }
 
-        // 2. Local device info codes (*#06#, *#07#) -> pre-installed system dialer, else placeCall
+        // 2. Local device info codes (*#06#, *#07#) -> try Telecom MMI / placeCall when default dialer, else system dialer
+        val isDefault = DefaultDialerHelper.isDefaultDialer(context)
         if (isLocalDeviceInfoCode(trimmed)) {
+            if (isDefault && tryHandleMmi(telecomManager, trimmed, simLine)) {
+                onResult(true, "")
+                return
+            }
             if (openInSystemDialer(context, telecomManager, trimmed)) {
                 onResult(true, "")
                 return
@@ -111,7 +116,7 @@ object UssdHelper {
         ) == PackageManager.PERMISSION_GRANTED
 
         if (!hasCallPermission) {
-            if (openInSystemDialer(context, telecomManager, trimmed)) {
+            if (!isDefault && openInSystemDialer(context, telecomManager, trimmed)) {
                 onResult(true, "")
             } else {
                 onResult(false, "Phone permission is required to send USSD codes")
@@ -119,29 +124,56 @@ object UssdHelper {
             return
         }
 
-        // 3. Dispatch USSD via Intent.ACTION_CALL with %23-encoded tel: URI and selected SIM handle
-        //    first (rather than TelecomManager.placeCall voice-call path, which can hang on some OEMs).
-        val isDefault = DefaultDialerHelper.isDefaultDialer(context)
-        val dispatched = trySystemActionCall(context, trimmed, simLine) ||
-            (isDefault && tryPlaceCallUssd(telecomManager, trimmed, simLine))
+        // 3. When DialDuo is the Default Phone App, keep USSD execution inside DialDuo/Telecom
+        //    instead of invoking resolveExternalActionPackages (which opens Google Phone Dialer).
+        if (isDefault) {
+            if (tryPlaceCallUssd(telecomManager, trimmed, simLine)) {
+                Log.i(TAG, "USSD dispatched via TelecomManager.placeCall (defaultDialer=true) on ${simLine.label}: $trimmed")
+                onResult(true, "")
+                return
+            }
+            if (telephonyManager != null) {
+                sendViaTelephonyManagerApi(context, telephonyManager, trimmed, simLine, onResult)
+                return
+            }
+            onResult(false, "Unable to send USSD code on ${simLine.label}")
+            return
+        }
 
+        // 4. Not default dialer: dispatch via ACTION_CALL or TelephonyManager.sendUssdRequest
+        val dispatched = trySystemActionCall(context, trimmed, simLine)
         if (dispatched) {
-            Log.i(TAG, "USSD dispatched via ACTION_CALL/system path (defaultDialer=$isDefault) on ${simLine.label}: $trimmed")
+            Log.i(TAG, "USSD dispatched via ACTION_CALL/system path (defaultDialer=false) on ${simLine.label}: $trimmed")
             onResult(true, "")
             return
         }
 
-        // 4. Fallback to TelephonyManager.sendUssdRequest if Telecom dispatch failed
+        // 5. Fallback to TelephonyManager.sendUssdRequest if Telecom dispatch failed
         if (telephonyManager != null) {
             sendViaTelephonyManagerApi(context, telephonyManager, trimmed, simLine, onResult)
             return
         }
 
-        // 5. Last resort: open in pre-installed system dialer
+        // 6. Last resort: open in pre-installed system dialer
         if (openInSystemDialer(context, telecomManager, trimmed)) {
             onResult(true, "")
         } else {
             onResult(false, "Telephony service is not available on this device")
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun tryHandleMmi(
+        telecomManager: TelecomManager?,
+        code: String,
+        simLine: SimLine
+    ): Boolean {
+        if (telecomManager == null) return false
+        return try {
+            telecomManager.handleMmi(code, simLine.handle)
+        } catch (e: Throwable) {
+            Log.w(TAG, "TelecomManager.handleMmi failed: ${e.message}")
+            false
         }
     }
 

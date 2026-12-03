@@ -173,7 +173,9 @@ class MainActivity : ComponentActivity() {
         if (results[Manifest.permission.READ_CONTACTS] == true) {
             vm.syncContacts()
         }
-        if (results[Manifest.permission.READ_PHONE_STATE] == true) {
+        if (results[Manifest.permission.READ_PHONE_STATE] == true ||
+            results[Manifest.permission.READ_PHONE_NUMBERS] == true
+        ) {
             vm.refreshSimAccounts()
         }
         if (results[Manifest.permission.READ_CALL_LOG] == true) {
@@ -181,6 +183,22 @@ class MainActivity : ComponentActivity() {
         }
         if (results[Manifest.permission.RECORD_AUDIO] == true) {
             startSipServiceIfPermitted()
+        }
+        maybePromptDefaultDialerOnce()
+    }
+
+    private var pendingDialAfterRoleGrant = false
+
+    private val defaultDialerLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) {
+        vm.refreshSimAccounts()
+        vm.refreshCallHistory()
+        if (pendingDialAfterRoleGrant) {
+            pendingDialAfterRoleGrant = false
+            if (com.ipdial.service.sim.DefaultDialerHelper.isDefaultDialer(this)) {
+                vm.completePendingDefaultDialerCall(bypassDefaultDialerPrompt = false)
+            }
         }
     }
 
@@ -198,11 +216,18 @@ class MainActivity : ComponentActivity() {
     private var leftAppToBackground = false
     private var lastNewIntentAction: String? = null
     private val reopenTick = mutableStateOf(0)
+    private val pendingTabNavRequest = mutableStateOf<Pair<String, Int>?>(null)
+
+    private fun requestTabNavigation(route: String) {
+        val nextTick = (pendingTabNavRequest.value?.second ?: 0) + 1
+        pendingTabNavRequest.value = route to nextTick
+    }
 
     private fun isDeepLinkOrCallAction(action: String?): Boolean =
         action == Intent.ACTION_DIAL ||
             action == Intent.ACTION_VIEW ||
             action == Intent.ACTION_CALL ||
+            action == Intent.ACTION_CALL_BUTTON ||
             action == Intent.ACTION_PROCESS_TEXT ||
             action == CallSchedulerManager.ACTION_SCHEDULED_CALL_ALERT ||
             action == com.ipdial.service.CallPresentationPolicy.ACTION_RETURN_FROM_CALL ||
@@ -363,7 +388,64 @@ class MainActivity : ComponentActivity() {
                 themeMode = themeMode,
                 fontMultiplier = fontMultiplier
             ) {
-                IPDialApp(reopenTrigger = reopenTick.value)
+                IPDialApp(
+                    reopenTrigger = reopenTick.value,
+                    tabNavRequest = pendingTabNavRequest.value,
+                    onTabNavHandled = { pendingTabNavRequest.value = null }
+                )
+
+                val pendingDefaultDialerCall by vm.pendingDefaultDialerCall.collectAsState()
+                if (pendingDefaultDialerCall != null) {
+                    val pending = pendingDefaultDialerCall!!
+                    AlertDialog(
+                        onDismissRequest = { vm.dismissPendingDefaultDialerCall() },
+                        title = { Text("Set DialDuo as Default Phone App") },
+                        text = {
+                            Column {
+                                Text(
+                                    "To handle SIM calls and USSD codes (${pending.rawInput}) inside DialDuo instead of opening Google Phone, set DialDuo as your Default Phone App."
+                                )
+                                Spacer(Modifier.height(10.dp))
+                                TextButton(
+                                    onClick = { vm.completePendingDefaultDialerCall(bypassDefaultDialerPrompt = true) },
+                                    modifier = Modifier.testTag("set_default_dialer_bypass_button"),
+                                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp)
+                                ) {
+                                    Text("Call anyway with system Phone")
+                                }
+                            }
+                        },
+                        confirmButton = {
+                            Button(
+                                onClick = {
+                                    val roleIntent = com.ipdial.service.sim.DefaultDialerHelper.createRequestDefaultDialerIntent(this@MainActivity)
+                                    if (roleIntent != null) {
+                                        pendingDialAfterRoleGrant = true
+                                        try {
+                                            defaultDialerLauncher.launch(roleIntent)
+                                        } catch (_: Exception) {
+                                            pendingDialAfterRoleGrant = false
+                                            vm.completePendingDefaultDialerCall(bypassDefaultDialerPrompt = true)
+                                        }
+                                    } else {
+                                        vm.completePendingDefaultDialerCall(bypassDefaultDialerPrompt = true)
+                                    }
+                                },
+                                modifier = Modifier.testTag("set_default_dialer_confirm_button")
+                            ) {
+                                Text("Set Default & Call")
+                            }
+                        },
+                        dismissButton = {
+                            TextButton(
+                                onClick = { vm.dismissPendingDefaultDialerCall() },
+                                modifier = Modifier.testTag("set_default_dialer_cancel_button")
+                            ) {
+                                Text("Cancel")
+                            }
+                        }
+                    )
+                }
 
                 if (showBatteryDialog.value) {
                     AlertDialog(
@@ -485,28 +567,66 @@ class MainActivity : ComponentActivity() {
                         )
                     )
                 }
-            } else if (i.action == Intent.ACTION_DIAL || i.action == Intent.ACTION_VIEW || i.action == Intent.ACTION_CALL) {
+            } else if (i.action == Intent.ACTION_DIAL) {
                 val data = i.data
-                if (data != null && data.scheme == "tel") {
+                if (data != null && (data.scheme == "tel" || data.scheme == "voicemail")) {
                     val number = data.schemeSpecificPart
                     if (!number.isNullOrBlank()) {
-                        if (i.action == Intent.ACTION_CALL) {
-                            vm.makeCall(number)
-                        } else {
-                            vm.setDialString(androidx.compose.ui.text.input.TextFieldValue(
-                                text = number,
-                                selection = androidx.compose.ui.text.TextRange(number.length)
-                            ))
-                        }
+                        vm.setDialString(androidx.compose.ui.text.input.TextFieldValue(
+                            text = number,
+                            selection = androidx.compose.ui.text.TextRange(number.length)
+                        ))
                     }
                 }
+                requestTabNavigation(NavDest.Keypad.route)
+            } else if (i.action == Intent.ACTION_CALL) {
+                val data = i.data
+                if (data != null && (data.scheme == "tel" || data.scheme == "voicemail")) {
+                    val number = data.schemeSpecificPart
+                    if (!number.isNullOrBlank()) {
+                        vm.makeCall(number)
+                    }
+                }
+                requestTabNavigation(NavDest.Keypad.route)
+            } else if (i.action == Intent.ACTION_VIEW) {
+                val data = i.data
+                if (data != null && (data.scheme == "tel" || data.scheme == "voicemail")) {
+                    val number = data.schemeSpecificPart
+                    if (!number.isNullOrBlank()) {
+                        vm.setDialString(androidx.compose.ui.text.input.TextFieldValue(
+                            text = number,
+                            selection = androidx.compose.ui.text.TextRange(number.length)
+                        ))
+                    }
+                    requestTabNavigation(NavDest.Keypad.route)
+                } else if (i.type == "vnd.android.cursor.dir/calls" || i.type == "vnd.android.cursor.item/calls") {
+                    vm.refreshCallHistory()
+                    requestTabNavigation(NavDest.Home.route)
+                }
+            } else if (i.action == Intent.ACTION_CALL_BUTTON) {
+                val activeSession = currentLiveSession()
+                if (isCallScreenVisible(activeSession) && activeSession != null) {
+                    com.ipdial.service.IncomingCallPresentationHelper.launchCallActivityIfPolicyAllows(
+                        context = this,
+                        session = activeSession
+                    )
+                } else {
+                    if (vm.dialString.value.text.isBlank()) {
+                        val lastNum = vm.lastDialedNumber.value
+                        if (!lastNum.isNullOrBlank()) {
+                            vm.prefillDialer(lastNum)
+                        }
+                    }
+                    requestTabNavigation(NavDest.Keypad.route)
+                }
             } else if (i.action == Intent.ACTION_PROCESS_TEXT) {
-                val text = i.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT)?.toString()
+                val text = i.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT)?.toString()?.trim()
                 if (!text.isNullOrBlank()) {
                     vm.setDialString(androidx.compose.ui.text.input.TextFieldValue(
                         text = text,
                         selection = androidx.compose.ui.text.TextRange(text.length)
                     ))
+                    requestTabNavigation(NavDest.Keypad.route)
                 }
             }
         }
@@ -516,8 +636,12 @@ class MainActivity : ComponentActivity() {
         val required = mutableListOf(
             Manifest.permission.RECORD_AUDIO,
             Manifest.permission.READ_PHONE_STATE,
+            Manifest.permission.READ_PHONE_NUMBERS,
             Manifest.permission.CALL_PHONE,
+            Manifest.permission.ANSWER_PHONE_CALLS,
             Manifest.permission.READ_CONTACTS,
+            Manifest.permission.READ_CALL_LOG,
+            Manifest.permission.WRITE_CALL_LOG,
         )
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             required.add(Manifest.permission.POST_NOTIFICATIONS)
@@ -528,12 +652,32 @@ class MainActivity : ComponentActivity() {
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED) {
             vm.syncContacts()
         }
-        if (missing.isNotEmpty()) permissionsLauncher.launch(missing.toTypedArray())
+        if (missing.isNotEmpty()) {
+            permissionsLauncher.launch(missing.toTypedArray())
+        } else {
+            maybePromptDefaultDialerOnce()
+        }
 
         lifecycleScope.launch {
             val shown = vm.repo.batteryNoticeShown.first()
             if (!shown) {
                 checkBatteryOptimizations()
+            }
+        }
+    }
+
+    private fun maybePromptDefaultDialerOnce() {
+        if (com.ipdial.service.sim.DefaultDialerHelper.isDefaultDialer(this)) return
+        lifecycleScope.launch {
+            val alreadyPrompted = vm.repo.defaultDialerPromptShown.first()
+            if (!alreadyPrompted && !com.ipdial.service.sim.DefaultDialerHelper.isDefaultDialer(this@MainActivity)) {
+                vm.repo.setDefaultDialerPromptShown(true)
+                val roleIntent = com.ipdial.service.sim.DefaultDialerHelper.createRequestDefaultDialerIntent(this@MainActivity)
+                if (roleIntent != null) {
+                    try {
+                        defaultDialerLauncher.launch(roleIntent)
+                    } catch (_: Exception) {}
+                }
             }
         }
     }
@@ -598,7 +742,11 @@ sealed class NavDest(val route: String, val label: String, val icon: ImageVector
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun IPDialApp(reopenTrigger: Int = 0) {
+fun IPDialApp(
+    reopenTrigger: Int = 0,
+    tabNavRequest: Pair<String, Int>? = null,
+    onTabNavHandled: () -> Unit = {}
+) {
     val vm: SipViewModel = viewModel()
     val callSession by vm.callSession.collectAsState()
     val showFullIncomingScreen by vm.showFullIncomingScreen.collectAsState()
@@ -679,8 +827,8 @@ fun IPDialApp(reopenTrigger: Int = 0) {
     // "Open dialpad at launch" — jump to the keypad the first time the setting resolves.
     val openDialpadAtLaunch by vm.openDialpadAtLaunch.collectAsState()
     var appliedLaunchTab by remember { mutableStateOf(false) }
-    LaunchedEffect(openDialpadAtLaunch, currentRoute) {
-        if (!appliedLaunchTab && openDialpadAtLaunch && currentRoute == NavDest.Home.route) {
+    LaunchedEffect(openDialpadAtLaunch, currentRoute, tabNavRequest) {
+        if (!appliedLaunchTab && tabNavRequest == null && openDialpadAtLaunch && currentRoute == NavDest.Home.route) {
             appliedLaunchTab = true
             navController.navigate(NavDest.Keypad.route) {
                 popUpTo(NavDest.Home.route) { inclusive = true }
@@ -689,9 +837,34 @@ fun IPDialApp(reopenTrigger: Int = 0) {
         }
     }
 
+    // Route system dialer/view intents (tel:, voicemail:, CALL_BUTTON, call log shortcut, PROCESS_TEXT).
+    LaunchedEffect(tabNavRequest) {
+        val req = tabNavRequest ?: return@LaunchedEffect
+        appliedLaunchTab = true
+        showMenuBottomSheet = false
+        val targetRoute = req.first
+        val targetPage = when (targetRoute) {
+            NavDest.Keypad.route -> 1
+            NavDest.Contacts.route -> 2
+            else -> 0
+        }
+        if (currentRoute != targetRoute) {
+            navController.navigate(targetRoute) {
+                popUpTo(navController.graph.findStartDestination().id) {
+                    inclusive = true
+                }
+                launchSingleTop = true
+            }
+        }
+        if (pagerState.currentPage != targetPage) {
+            pagerState.scrollToPage(targetPage)
+        }
+        onTabNavHandled()
+    }
+
     // When reopened from background or launcher, return to the Home/History tab (or Keypad if configured).
     LaunchedEffect(reopenTrigger) {
-        if (reopenTrigger > 0) {
+        if (reopenTrigger > 0 && tabNavRequest == null) {
             showMenuBottomSheet = false
             val targetRoute = if (openDialpadAtLaunch) NavDest.Keypad.route else NavDest.Home.route
             val targetPage = if (openDialpadAtLaunch) 1 else 0

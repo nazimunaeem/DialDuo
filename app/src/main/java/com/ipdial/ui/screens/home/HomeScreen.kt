@@ -263,8 +263,21 @@ fun HomeScreen(
         }
 
         val hasSipAccount = remember(accounts) { accounts.any { it.isEnabled } }
-        if (!hasSipAccount) {
-            SipSetupBanner(onSetup = onNavigateToAccounts)
+        if (!isDefaultDialer) {
+            DefaultDialerBanner(
+                onSetDefault = {
+                    val intent = com.ipdial.service.sim.DefaultDialerHelper.createRequestDefaultDialerIntent(context)
+                    if (intent != null) {
+                        try {
+                            defaultDialerLauncher.launch(intent)
+                        } catch (_: Exception) {
+                            Toast.makeText(context, "Could not open Default Phone App picker", Toast.LENGTH_SHORT).show()
+                        }
+                    } else {
+                        Toast.makeText(context, "Open system Default Apps settings to select DialDuo", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            )
         } else if (!canUseFullScreenIntent) {
             FullScreenIntentPermissionBanner(
                 onAllow = {
@@ -278,19 +291,8 @@ fun HomeScreen(
                     }
                 }
             )
-        } else if (!isDefaultDialer) {
-            DefaultDialerBanner(
-                onSetDefault = {
-                    val intent = com.ipdial.service.sim.DefaultDialerHelper.createRequestDefaultDialerIntent(context)
-                    if (intent != null) {
-                        try {
-                            defaultDialerLauncher.launch(intent)
-                        } catch (_: Exception) {
-                            Toast.makeText(context, "Could not open Default Phone App picker", Toast.LENGTH_SHORT).show()
-                        }
-                    }
-                }
-            )
+        } else if (!hasSipAccount) {
+            SipSetupBanner(onSetup = onNavigateToAccounts)
         }
 
         val historyListState = rememberLazyListState()

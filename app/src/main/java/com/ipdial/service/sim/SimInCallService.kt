@@ -27,13 +27,19 @@ class SimInCallService : InCallService() {
     }
 
     override fun onBind(intent: Intent?): IBinder? {
-        SimCallManager.onServiceBound(this)
+        try {
+            SimCallManager.onServiceBound(this)
+        } catch (t: Throwable) {
+            android.util.Log.e("SimInCallService", "onServiceBound failed: ${t.message}", t)
+        }
         return super.onBind(intent)
     }
 
     override fun onUnbind(intent: Intent?): Boolean {
         unregisterScreenReceiver()
-        SimCallManager.onServiceUnbound(this)
+        try {
+            SimCallManager.onServiceUnbound(this)
+        } catch (_: Throwable) {}
         return super.onUnbind(intent)
     }
 
@@ -44,37 +50,51 @@ class SimInCallService : InCallService() {
 
     override fun onCallAdded(call: Call) {
         super.onCallAdded(call)
-        if (call.details?.accountHandle?.componentName?.packageName == packageName) {
-            return
+        try {
+            if (call.details?.accountHandle?.componentName?.packageName == packageName) {
+                return
+            }
+            registerScreenReceiverIfNeeded()
+            SimCallManager.onCallAdded(this, call)
+        } catch (t: Throwable) {
+            android.util.Log.e("SimInCallService", "onCallAdded failed: ${t.message}", t)
         }
-        registerScreenReceiverIfNeeded()
-        SimCallManager.onCallAdded(this, call)
     }
 
     override fun onCallRemoved(call: Call) {
         super.onCallRemoved(call)
-        if (call.details?.accountHandle?.componentName?.packageName == packageName) {
-            return
+        try {
+            if (call.details?.accountHandle?.componentName?.packageName == packageName) {
+                return
+            }
+            val hasRemainingSimCalls = calls.any {
+                it !== call && it.details?.accountHandle?.componentName?.packageName != packageName
+            }
+            if (!hasRemainingSimCalls) {
+                unregisterScreenReceiver()
+            }
+            SimCallManager.onCallRemoved(this, call)
+        } catch (t: Throwable) {
+            android.util.Log.e("SimInCallService", "onCallRemoved failed: ${t.message}", t)
         }
-        val hasRemainingSimCalls = calls.any {
-            it !== call && it.details?.accountHandle?.componentName?.packageName != packageName
-        }
-        if (!hasRemainingSimCalls) {
-            unregisterScreenReceiver()
-        }
-        SimCallManager.onCallRemoved(this, call)
     }
 
     override fun onBringToForeground(showDialpad: Boolean) {
         super.onBringToForeground(showDialpad)
-        SimCallManager.onBringToForeground(this, showDialpad)
+        try {
+            SimCallManager.onBringToForeground(this, showDialpad)
+        } catch (t: Throwable) {
+            android.util.Log.e("SimInCallService", "onBringToForeground failed: ${t.message}", t)
+        }
     }
 
     @Deprecated("Deprecated in Java")
     override fun onCallAudioStateChanged(audioState: CallAudioState?) {
         @Suppress("DEPRECATION")
         super.onCallAudioStateChanged(audioState)
-        SimCallManager.onCallAudioStateChanged(audioState)
+        try {
+            SimCallManager.onCallAudioStateChanged(audioState)
+        } catch (_: Throwable) {}
     }
 
     private fun registerScreenReceiverIfNeeded() {

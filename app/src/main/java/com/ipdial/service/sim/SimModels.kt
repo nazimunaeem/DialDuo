@@ -22,3 +22,13 @@ data class UssdSession(
     val response: String? = null,
     val error: String? = null
 )
+
+/**
+ * Emitted when Telecom enters STATE_SELECT_PHONE_ACCOUNT for a SIM call and needs user choice.
+ */
+data class PendingSimSelection(
+    val callId: Int,
+    val number: String,
+    val displayName: String,
+    val simLines: List<SimLine>
+)

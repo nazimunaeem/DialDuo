@@ -607,6 +607,28 @@ class SipViewModel(app: Application) : AndroidViewModel(app) {
 
     fun dismissUssdDialog() { _ussdDialog.value = null }
 
+    data class PendingDefaultDialerCall(
+        val rawInput: String,
+        val simLine: SimLine
+    )
+
+    private val _pendingDefaultDialerCall = MutableStateFlow<PendingDefaultDialerCall?>(null)
+    val pendingDefaultDialerCall: StateFlow<PendingDefaultDialerCall?> = _pendingDefaultDialerCall.asStateFlow()
+
+    fun dismissPendingDefaultDialerCall() {
+        _pendingDefaultDialerCall.value = null
+    }
+
+    fun completePendingDefaultDialerCall(bypassDefaultDialerPrompt: Boolean = false) {
+        val pending = _pendingDefaultDialerCall.value ?: return
+        _pendingDefaultDialerCall.value = null
+        placeSimCallInternal(
+            rawInput = pending.rawInput,
+            simLine = pending.simLine,
+            bypassDefaultDialerPrompt = bypassDefaultDialerPrompt
+        )
+    }
+
     private val _showAccountSelectionDialog = MutableStateFlow(false)
     val showAccountSelectionDialog: StateFlow<Boolean> = _showAccountSelectionDialog.asStateFlow()
 
@@ -878,7 +900,11 @@ class SipViewModel(app: Application) : AndroidViewModel(app) {
         _showAccountSelectionDialog.value = true
     }
 
-    private fun placeSimCallInternal(rawInput: String, simLine: SimLine) {
+    private fun placeSimCallInternal(
+        rawInput: String,
+        simLine: SimLine,
+        bypassDefaultDialerPrompt: Boolean = false
+    ) {
         val cleanNum = SimPhoneAccountHelper.cleanTelNumber(rawInput)
         if (cleanNum.isBlank()) {
             Toast.makeText(getApplication(), "Invalid phone number", Toast.LENGTH_SHORT).show()
@@ -887,10 +913,12 @@ class SipViewModel(app: Application) : AndroidViewModel(app) {
 
         val app = getApplication<Application>()
 
-        // USSD / MMI codes (*121#, *247#, *#06#, *123*1#) go through UssdHelper,
-        // which dispatches via the system Telecom/Phone path (supporting interactive
-        // USSD menus) and falls back to TelephonyManager.sendUssdRequest or system dialer.
+        // USSD / MMI codes (*121#, *247#, *#06#, *123*1#) go through UssdHelper.
         if (UssdHelper.isUssdCode(cleanNum)) {
+            if (!bypassDefaultDialerPrompt && !DefaultDialerHelper.isDefaultDialer(app)) {
+                _pendingDefaultDialerCall.value = PendingDefaultDialerCall(rawInput, simLine)
+                return
+            }
             _dialString.value = TextFieldValue("")
             rememberDialLine(simLine.id)
             val launchContext: Context = com.ipdial.AppState.currentActivityRef?.get() ?: app
@@ -917,6 +945,11 @@ class SipViewModel(app: Application) : AndroidViewModel(app) {
 
         if (hasActiveSipSession()) {
             Toast.makeText(app, "IP call in progress — end it before dialing a SIM call", Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        if (!bypassDefaultDialerPrompt && !DefaultDialerHelper.isDefaultDialer(app)) {
+            _pendingDefaultDialerCall.value = PendingDefaultDialerCall(rawInput, simLine)
             return
         }
 

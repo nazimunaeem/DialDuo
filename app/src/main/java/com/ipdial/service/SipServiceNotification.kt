@@ -234,10 +234,16 @@ fun showMissedCallNotification(context: Context, callerName: String, remoteUri: 
 fun showCallNotificationStatic(context: Context, callerName: String = "", callId: Int = -1) {
     Log.d("SipService", "showCallNotificationStatic: caller=$callerName, isForeground=${com.ipdial.AppState.isForeground}")
 
-    val session = SipEngine.callSession.value ?: com.ipdial.service.sim.SimCallManager.callSession.value
-    if (session == null || session.state == CallState.DISCONNECTED || session.state == CallState.IDLE) {
-        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        nm.cancel(NOTIF_ID_INCOMING)
+    val sipSession = SipEngine.callSession.value?.takeIf {
+        it.state != CallState.DISCONNECTED && it.state != CallState.IDLE
+    }
+    val simSession = com.ipdial.service.sim.SimCallManager.callSession.value?.takeIf {
+        it.state != CallState.DISCONNECTED && it.state != CallState.IDLE
+    }
+    val session = sipSession ?: simSession
+    val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+    if (session == null) {
+        try { nm.cancel(NOTIF_ID_INCOMING) } catch (_: Throwable) {}
         return
     }
 
@@ -246,10 +252,13 @@ fun showCallNotificationStatic(context: Context, callerName: String = "", callId
     val isIncomingRinging = session.direction == CallDirection.INCOMING &&
         (session.state == CallState.INCOMING || session.state == CallState.EARLY)
 
-    val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
     if (!isIncomingRinging) {
-        val notif = buildOngoingCallNotification(context, session, callerName)
-        nm.notify(NOTIF_ID_INCOMING, notif)
+        try {
+            val notif = buildOngoingCallNotification(context, session, callerName)
+            nm.notify(NOTIF_ID_INCOMING, notif)
+        } catch (t: Throwable) {
+            Log.w("SipService", "Failed to post ongoing call notification: ${t.message}")
+        }
         return
     }
 
@@ -337,7 +346,11 @@ fun showCallNotificationStatic(context: Context, callerName: String = "", callId
         .setStyle(NotificationCompat.CallStyle.forIncomingCall(callerPerson, declinePi, answerPi))
         .build()
 
-    nm.notify(NOTIF_ID_INCOMING, notif)
+    try {
+        nm.notify(NOTIF_ID_INCOMING, notif)
+    } catch (t: Throwable) {
+        Log.w("SipService", "Failed to post incoming call notification: ${t.message}")
+    }
 }
 
 fun showIncomingCallNotificationStatic(context: Context, callerName: String, callId: Int) {

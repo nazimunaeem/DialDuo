@@ -57,4 +57,18 @@ class SimPhoneAccountHelperTest {
         assertEquals(CallTransport.SIM, simEntry.transport)
         assertEquals("SIM 2", simEntry.lineLabel)
     }
+
+    @Test
+    fun pendingSimSelection_preservesCallMetadataAndLines() {
+        val pending = PendingSimSelection(
+            callId = 42,
+            number = "+8801712345678",
+            displayName = "Alice",
+            simLines = emptyList()
+        )
+        assertEquals(42, pending.callId)
+        assertEquals("+8801712345678", pending.number)
+        assertEquals("Alice", pending.displayName)
+        assertEquals(0, pending.simLines.size)
+    }
 }

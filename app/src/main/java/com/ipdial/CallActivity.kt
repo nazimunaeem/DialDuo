@@ -136,6 +136,7 @@ class CallActivity : ComponentActivity() {
                 themeMode = themeMode,
                 fontMultiplier = fontMultiplier
             ) {
+                val pendingSimSelection by SimCallManager.pendingAccountSelection.collectAsState()
                 val active = liveSession
                 when {
                     active != null && active.state != CallState.DISCONNECTED && active.state != CallState.IDLE -> {
@@ -158,6 +159,19 @@ class CallActivity : ComponentActivity() {
                         }.orEmpty()
                         CallEndedSurface(displayName = endedLabel)
                     }
+                }
+
+                pendingSimSelection?.let { pending ->
+                    com.ipdial.ui.components.AccountSelectionDialog(
+                        pendingNumber = pending.number,
+                        pendingDisplayName = pending.displayName,
+                        simLines = pending.simLines,
+                        enabledAccounts = emptyList(),
+                        title = "Select SIM Card",
+                        onSimSelected = { sim -> SimCallManager.selectPhoneAccount(sim.handle) },
+                        onAccountSelected = {},
+                        onDismiss = { SimCallManager.cancelAccountSelection() }
+                    )
                 }
             }
         }

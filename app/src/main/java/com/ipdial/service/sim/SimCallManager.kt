@@ -10,6 +10,9 @@ import android.os.VibratorManager
 import android.telecom.Call
 import android.telecom.CallAudioState
 import android.telecom.InCallService
+import android.telecom.PhoneAccount
+import android.telecom.PhoneAccountHandle
+import android.telecom.TelecomManager
 import android.telecom.VideoProfile
 import android.util.Log
 import com.ipdial.AppState
@@ -68,8 +71,15 @@ object SimCallManager {
     @Volatile private var vibratedForCallId: Int = -1
     @Volatile private var supportedRouteMask: Int = CallAudioState.ROUTE_EARPIECE or CallAudioState.ROUTE_SPEAKER
 
+    @Volatile private var pendingOutgoingNumber: String = ""
+    @Volatile private var pendingOutgoingHandle: PhoneAccountHandle? = null
+    @Volatile private var pendingOutgoingAtMs: Long = 0L
+
     private val _callSession = MutableStateFlow<CallSession?>(null)
     val callSession: StateFlow<CallSession?> = _callSession.asStateFlow()
+
+    private val _pendingAccountSelection = MutableStateFlow<PendingSimSelection?>(null)
+    val pendingAccountSelection: StateFlow<PendingSimSelection?> = _pendingAccountSelection.asStateFlow()
 
     private val _audioDeviceMode = MutableStateFlow(AudioDeviceMode.EARPIECE)
     val audioDeviceMode: StateFlow<AudioDeviceMode> = _audioDeviceMode.asStateFlow()
@@ -80,6 +90,36 @@ object SimCallManager {
     fun hasActiveCall(): Boolean {
         val session = _callSession.value
         return activeCall != null && session != null && session.state != CallState.DISCONNECTED
+    }
+
+    fun recordPendingOutgoing(number: String, handle: PhoneAccountHandle) {
+        pendingOutgoingNumber = number
+        pendingOutgoingHandle = handle
+        pendingOutgoingAtMs = System.currentTimeMillis()
+    }
+
+    fun selectPhoneAccount(handle: PhoneAccountHandle) {
+        val call = activeCall
+        _pendingAccountSelection.value = null
+        if (call == null) return
+        try {
+            call.phoneAccountSelected(handle, false)
+            val ctx = appContext
+            if (ctx != null) {
+                val resolvedLabel = SimPhoneAccountHelper.resolveLabelForHandle(ctx, handle)
+                _callSession.value = _callSession.value?.copy(
+                    accountId = handle.id,
+                    lineLabel = resolvedLabel
+                )
+            }
+        } catch (t: Throwable) {
+            Log.e(TAG, "selectPhoneAccount failed: ${t.message}", t)
+        }
+    }
+
+    fun cancelAccountSelection() {
+        _pendingAccountSelection.value = null
+        hangup()
     }
 
     fun onServiceBound(service: InCallService) {
@@ -261,6 +301,7 @@ object SimCallManager {
             return
         }
 
+        _pendingAccountSelection.value = null
         _callSession.value = null
         _audioDeviceMode.value = AudioDeviceMode.EARPIECE
     }
@@ -347,6 +388,7 @@ object SimCallManager {
 
         when (telecomState) {
             Call.STATE_RINGING -> {
+                _pendingAccountSelection.value = null
                 getOrCreateWakeLockManager(ctx).acquireWakeLockForIncoming()
                 ringtonePlayer?.playRingtone()
                 if (IncomingCallPresentationHelper.shouldPresentIncomingOverLockScreen(AppState.isForeground, ctx)) {
@@ -354,13 +396,27 @@ object SimCallManager {
                 }
                 IncomingCallPresentationHelper.launchCallActivityIfPolicyAllows(ctx, updated)
             }
+            Call.STATE_SELECT_PHONE_ACCOUNT -> {
+                ringtonePlayer?.stopRingtone()
+                handleSelectPhoneAccountState(ctx, call, updated)
+            }
+            Call.STATE_NEW,
+            Call.STATE_PULLING_CALL -> {
+                if (updated.direction == CallDirection.OUTGOING) {
+                    ringtonePlayer?.stopRingtone()
+                    showCallNotificationStatic(ctx, updated.remoteDisplayName, updated.callId)
+                    IncomingCallPresentationHelper.launchCallActivityIfPolicyAllows(ctx, updated)
+                }
+            }
             Call.STATE_DIALING,
             Call.STATE_CONNECTING -> {
+                _pendingAccountSelection.value = null
                 ringtonePlayer?.stopRingtone()
                 showCallNotificationStatic(ctx, updated.remoteDisplayName, updated.callId)
                 IncomingCallPresentationHelper.launchCallActivityIfPolicyAllows(ctx, updated)
             }
             Call.STATE_ACTIVE -> {
+                _pendingAccountSelection.value = null
                 ringtonePlayer?.stopRingtone()
                 wasConfirmed = true
                 if (confirmedAtMs == 0L) {
@@ -382,6 +438,7 @@ object SimCallManager {
             }
             Call.STATE_DISCONNECTED,
             Call.STATE_DISCONNECTING -> {
+                _pendingAccountSelection.value = null
                 ringtonePlayer?.stopRingtone()
                 wakeLockManager?.releaseWakeLock()
                 cancelIncomingNotification(ctx)
@@ -398,6 +455,82 @@ object SimCallManager {
             }
         }
         updateWakeLocks(ctx, updated, _audioDeviceMode.value)
+    }
+
+    private fun handleSelectPhoneAccountState(ctx: Context, call: Call, session: CallSession) {
+        val now = System.currentTimeMillis()
+        val recentPendingHandle = pendingOutgoingHandle?.takeIf {
+            (now - pendingOutgoingAtMs) in 0L..10_000L
+        }
+        if (recentPendingHandle != null) {
+            pendingOutgoingHandle = null
+            pendingOutgoingAtMs = 0L
+            selectPhoneAccount(recentPendingHandle)
+            showCallNotificationStatic(ctx, session.remoteDisplayName, session.callId)
+            IncomingCallPresentationHelper.launchCallActivityIfPolicyAllows(ctx, session)
+            return
+        }
+
+        val detailHandle = call.details?.accountHandle?.takeIf {
+            it.componentName?.packageName != ctx.packageName
+        }
+        if (detailHandle != null) {
+            selectPhoneAccount(detailHandle)
+            showCallNotificationStatic(ctx, session.remoteDisplayName, session.callId)
+            IncomingCallPresentationHelper.launchCallActivityIfPolicyAllows(ctx, session)
+            return
+        }
+
+        val sims = try {
+            SimPhoneAccountHelper.getAvailableSimLines(ctx)
+        } catch (_: Throwable) {
+            emptyList()
+        }
+        val tm = ctx.getSystemService(Context.TELECOM_SERVICE) as? TelecomManager
+        val systemDefaultHandle = try {
+            if (androidx.core.content.ContextCompat.checkSelfPermission(
+                    ctx,
+                    android.Manifest.permission.READ_PHONE_STATE
+                ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+            ) {
+                tm?.getDefaultOutgoingPhoneAccount(PhoneAccount.SCHEME_TEL)?.takeIf { defHandle ->
+                    sims.any { it.handle == defHandle }
+                }
+            } else null
+        } catch (_: Throwable) {
+            null
+        }
+
+        val autoHandle = when {
+            systemDefaultHandle != null -> systemDefaultHandle
+            sims.size == 1 -> sims.single().handle
+            else -> null
+        }
+        if (autoHandle != null) {
+            selectPhoneAccount(autoHandle)
+            showCallNotificationStatic(ctx, session.remoteDisplayName, session.callId)
+            IncomingCallPresentationHelper.launchCallActivityIfPolicyAllows(ctx, session)
+            return
+        }
+
+        if (sims.isNotEmpty()) {
+            _pendingAccountSelection.value = PendingSimSelection(
+                callId = session.callId,
+                number = session.remoteUri,
+                displayName = session.remoteDisplayName,
+                simLines = sims
+            )
+            showCallNotificationStatic(ctx, session.remoteDisplayName, session.callId)
+            IncomingCallPresentationHelper.launchCallActivity(
+                context = ctx,
+                callId = session.callId,
+                isIncomingRinging = false
+            )
+            CallPresentationTracker.markUiLaunchedForCall(session)
+        } else {
+            showCallNotificationStatic(ctx, session.remoteDisplayName, session.callId)
+            IncomingCallPresentationHelper.launchCallActivityIfPolicyAllows(ctx, session)
+        }
     }
 
     private fun getOrCreateWakeLockManager(ctx: Context): SipWakeLockManager {
@@ -515,6 +648,7 @@ object SimCallManager {
     }
 
     fun forceClear() {
+        _pendingAccountSelection.value = null
         ringtonePlayer?.stopRingtone()
         wakeLockManager?.releaseWakeLock()
         appContext?.let { cancelIncomingNotification(it) }

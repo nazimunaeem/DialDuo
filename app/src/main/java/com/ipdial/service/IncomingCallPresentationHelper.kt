@@ -118,9 +118,49 @@ object IncomingCallPresentationHelper {
             callId = callId,
             showDialpad = showDialpad
         )
+        val foregroundActivity = AppState.currentActivityRef?.get()?.takeIf {
+            !it.isFinishing && !it.isDestroyed
+        }
+        if (foregroundActivity != null) {
+            try {
+                val activityIntent = Intent(intent).apply {
+                    flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+                        Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                        Intent.FLAG_ACTIVITY_SINGLE_TOP
+                }
+                foregroundActivity.startActivity(activityIntent)
+                Log.d(TAG, "Started CallActivity from foreground Activity (callId=$callId, incoming=$isIncomingRinging)")
+                return true
+            } catch (e: Throwable) {
+                Log.w(TAG, "Foreground Activity launch of CallActivity failed, falling back: ${e.message}")
+            }
+        }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            try {
+                val requestCode = ((callId and 0xFFFF) + (if (isIncomingRinging) 31000 else 41000))
+                val pi = android.app.PendingIntent.getActivity(
+                    context,
+                    requestCode,
+                    intent,
+                    android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE
+                )
+                val opts = android.app.ActivityOptions.makeBasic().apply {
+                    setPendingIntentBackgroundActivityStartMode(
+                        android.app.ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED
+                    )
+                }.toBundle()
+                pi.send(context, 0, null, null, null, null, opts)
+                Log.d(TAG, "Started CallActivity via BAL-allowed PendingIntent (callId=$callId, incoming=$isIncomingRinging)")
+                return true
+            } catch (e: Throwable) {
+                Log.w(TAG, "PendingIntent BAL launch of CallActivity failed, falling back: ${e.message}")
+            }
+        }
+
         return try {
             context.startActivity(intent)
-            Log.d(TAG, "Started CallActivity (callId=$callId, incoming=$isIncomingRinging, dialpad=$showDialpad)")
+            Log.d(TAG, "Started CallActivity directly (callId=$callId, incoming=$isIncomingRinging, dialpad=$showDialpad)")
             true
         } catch (e: Throwable) {
             Log.w(TAG, "Failed to start CallActivity directly: ${e.message}")
