@@ -81,6 +81,9 @@ object CallPresentationPolicy {
         return !isAppForeground && !isCallUiLaunching && !isDeviceLockedOrScreenOff
     }
 
+    fun shouldCancelCallNotificationsFromSip(hasActiveSimCall: Boolean): Boolean =
+        !hasActiveSimCall
+
     fun shouldLaunchCallUiOnScreenWake(
         hasActiveCall: Boolean,
         isCallActivityForeground: Boolean,

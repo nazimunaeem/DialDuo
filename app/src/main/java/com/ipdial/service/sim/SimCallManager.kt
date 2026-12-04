@@ -137,7 +137,7 @@ object SimCallManager {
             alertBanner = false
         )
         pendingPreviewWatchdogJob = scope.launch {
-            delay(4_500L)
+            delay(8_000L)
             if (activeCall == null && _callSession.value?.callId == callId) {
                 cancelPendingOutgoingPreview()
             }
@@ -338,12 +338,22 @@ object SimCallManager {
                 val newLine = SimPhoneAccountHelper.resolveLabelForHandle(ctx, details.accountHandle)
                 val isHd = com.ipdial.service.CallAudioQualityHelper.isTelecomHdAudio(details)
                 if (isHd) wasHdAudio = true
-                _callSession.value = cur.copy(
+                val updated = cur.copy(
                     remoteUri = newNum,
                     remoteDisplayName = newName,
                     lineLabel = newLine,
                     isHdAudio = isHd
                 )
+                _callSession.value = updated
+                if ((newName != cur.remoteDisplayName || newLine != cur.lineLabel) &&
+                    CallPresentationPolicy.shouldKeepOngoingCallNotification(updated)
+                ) {
+                    val isIncomingRinging = updated.direction == CallDirection.INCOMING &&
+                        (updated.state == CallState.INCOMING || updated.state == CallState.EARLY)
+                    if (!isIncomingRinging) {
+                        showCallNotificationStatic(ctx, updated.remoteDisplayName, updated.callId, alertBanner = false)
+                    }
+                }
             }
         }
         activeCallback = callback
@@ -388,6 +398,9 @@ object SimCallManager {
         _pendingAccountSelection.value = null
         _callSession.value = null
         _audioDeviceMode.value = AudioDeviceMode.EARPIECE
+        CallPresentationTracker.onCallEndedCleanup(
+            previousSession?.let { CallPresentationTracker.callKeyFor(it) }
+        )
     }
 
     fun onBringToForeground(service: InCallService, showDialpad: Boolean) {
@@ -517,6 +530,7 @@ object SimCallManager {
                 ringtonePlayer?.stopRingtone()
                 wakeLockManager?.releaseWakeLock()
                 cancelIncomingNotification(ctx)
+                CallPresentationTracker.onCallEndedCleanup(CallPresentationTracker.callKeyFor(updated))
                 persistCallLogIfNeeded(ctx, updated, call)
                 activeCallStartTime = 0L
                 val disconnectedCallId = updated.callId
@@ -751,6 +765,7 @@ object SimCallManager {
         ringtonePlayer?.stopRingtone()
         wakeLockManager?.releaseWakeLock()
         appContext?.let { cancelIncomingNotification(it) }
+        CallPresentationTracker.onCallEndedCleanup()
         activeCallStartTime = 0L
         _callSession.value = null
         activeCall = null

@@ -213,10 +213,15 @@ class MainActivity : ComponentActivity() {
 
     private val vm: SipViewModel by viewModels()
 
-    private fun currentLiveSession(): CallSession? =
-        com.ipdial.service.SipEngine.callSession.value
-            ?: com.ipdial.service.sim.SimCallManager.callSession.value
-            ?: vm.callSession.value
+    private fun currentLiveSession(): CallSession? {
+        val candidates = listOf(
+            com.ipdial.service.SipEngine.callSession.value,
+            com.ipdial.service.sim.SimCallManager.callSession.value,
+            vm.callSession.value
+        )
+        return candidates.firstOrNull { isCallScreenVisible(it) }
+            ?: candidates.firstOrNull { it != null }
+    }
 
     private fun isScheduledAlertPresentationActive(action: String? = intent?.action): Boolean =
         ScheduledCallAlertState.activeAlert.value != null ||

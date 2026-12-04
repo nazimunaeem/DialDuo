@@ -239,6 +239,12 @@
             </intent-filter>
         </service>
 
+        <!-- Foreground service hosting persistent CallStyle ongoing notification for active SIM calls -->
+        <service
+            android:name=".service.sim.SimOngoingCallService"
+            android:exported="false"
+            android:foregroundServiceType="phoneCall" />
+
         <!-- Notification action receiver for SIM cellular calls -->
         <receiver
             android:name=".service.sim.SimCallActionReceiver"

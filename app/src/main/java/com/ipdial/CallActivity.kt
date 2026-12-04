@@ -81,10 +81,15 @@ class CallActivity : ComponentActivity() {
     private var initialShowDialpad = false
     private var finishingCall = false
 
-    private fun currentLiveSession(): CallSession? =
-        SipEngine.callSession.value
-            ?: SimCallManager.callSession.value
-            ?: vm.callSession.value
+    private fun currentLiveSession(): CallSession? {
+        val candidates = listOf(
+            SipEngine.callSession.value,
+            SimCallManager.callSession.value,
+            vm.callSession.value
+        )
+        return candidates.firstOrNull { isSessionLive(it) }
+            ?: candidates.firstOrNull { it != null }
+    }
 
     private fun isSessionLive(session: CallSession?): Boolean =
         session != null && session.state != CallState.DISCONNECTED && session.state != CallState.IDLE

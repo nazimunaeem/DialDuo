@@ -452,4 +452,14 @@ class CallPresentationPolicyTest {
             )
         )
     }
+
+    @Test
+    fun shouldCancelCallNotificationsFromSip_preservesActiveSimNotifications() {
+        assertFalse(
+            CallPresentationPolicy.shouldCancelCallNotificationsFromSip(hasActiveSimCall = true)
+        )
+        assertTrue(
+            CallPresentationPolicy.shouldCancelCallNotificationsFromSip(hasActiveSimCall = false)
+        )
+    }
 }

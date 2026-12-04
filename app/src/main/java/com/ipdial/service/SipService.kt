@@ -297,7 +297,7 @@ class SipService : Service() {
             Log.d("SipService", "onCallDisconnected: callId=$callId — stopping ringtone/vibration and dismissing incoming UI")
             SipEngine.setDndActive(false)
             ringtonePlayer.stopRingtone()
-            cancelIncomingNotification(this)
+            cancelSipIncomingNotification(this)
 
             // Removed the force-null of SipEngine._callSession here: SipCallDelegate
             // owns session teardown via scheduleSessionNull(), which keeps the session
@@ -1115,8 +1115,9 @@ class SipService : Service() {
 
                     stopCallWakeLockRenewal()
                     wakeLockManager.releaseCallWakeLocks()
-                    cancelIncomingNotification(this@SipService)
+                    cancelSipIncomingNotification(this@SipService)
                     if (sessionToLog != null) {
+                        CallPresentationTracker.onCallEndedCleanup(CallPresentationTracker.callKeyFor(sessionToLog))
                         SipConnectionService.disconnectCall(sessionToLog.callId)
                     }
                     lastWasConfirmed = false
@@ -1167,7 +1168,7 @@ class SipService : Service() {
                         }
                         CallState.CONFIRMED -> {
                             syncForegroundNotificationAndType(session)
-                            cancelIncomingNotification(this@SipService)
+                            cancelSipIncomingNotification(this@SipService)
                             if (audioManager.mode != AudioManager.MODE_IN_COMMUNICATION) {
                                 audioManager.mode = AudioManager.MODE_IN_COMMUNICATION
                             }
@@ -1246,7 +1247,7 @@ class SipService : Service() {
         startCallWakeLockRenewal()
         updateSipProximityWakeLock(session)
         syncForegroundNotificationAndType(session)
-        cancelIncomingNotification(this@SipService)
+        cancelSipIncomingNotification(this@SipService)
     }
 
     private fun updateSipProximityWakeLock(session: com.ipdial.data.model.CallSession) {
