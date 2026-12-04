@@ -302,8 +302,8 @@ fun CallScreen(
                         modifier = Modifier
                             .testTag("end_call_button")
                             .width(160.dp)
-                            .height(64.dp)
-                            .clip(RoundedCornerShape(32.dp))
+                            .height(60.dp)
+                            .clip(RoundedCornerShape(30.dp))
                             .background(EndRed)
                             .clickableNoRipple {
                                 if (isEndingCall) vm.forceEndCall() else vm.hangup()
@@ -377,8 +377,8 @@ fun CallScreen(
                     .padding(bottom = 24.dp)
                     .testTag("end_call_button")
                     .width(160.dp)
-                    .height(64.dp)
-                    .clip(RoundedCornerShape(32.dp))
+                    .height(60.dp)
+                    .clip(RoundedCornerShape(30.dp))
                     .background(EndRed)
                     .clickableNoRipple {
                         if (isEndingCall) vm.forceEndCall() else vm.hangup()
