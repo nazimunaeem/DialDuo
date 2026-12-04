@@ -369,4 +369,78 @@ class CallPresentationPolicyTest {
         assertFalse(CallPresentationTracker.isCallHostedInMainActivity(simIncoming))
         CallPresentationTracker.onCallEndedCleanup()
     }
+
+    @Test
+    fun shouldShowOngoingSimNotification_onlyWhenMinimizedUnlocked() {
+        val activeSim = CallSession(
+            callId = 301,
+            direction = CallDirection.OUTGOING,
+            state = CallState.CONFIRMED,
+            transport = CallTransport.SIM
+        )
+        val ringingSim = CallSession(
+            callId = 302,
+            direction = CallDirection.INCOMING,
+            state = CallState.INCOMING,
+            transport = CallTransport.SIM
+        )
+        val activeSip = CallSession(
+            callId = 303,
+            direction = CallDirection.OUTGOING,
+            state = CallState.CONFIRMED,
+            transport = CallTransport.SIP
+        )
+
+        // Foreground app -> no ongoing SIM notification
+        assertFalse(
+            CallPresentationPolicy.shouldShowOngoingSimNotification(
+                session = activeSim,
+                isAppForeground = true,
+                isCallUiLaunching = false,
+                isDeviceLockedOrScreenOff = false
+            )
+        )
+        // Minimized while unlocked -> show ongoing SIM banner notification
+        assertTrue(
+            CallPresentationPolicy.shouldShowOngoingSimNotification(
+                session = activeSim,
+                isAppForeground = false,
+                isCallUiLaunching = false,
+                isDeviceLockedOrScreenOff = false
+            )
+        )
+        // Suppressed when locked/screen-off, launching call UI, ringing, disconnected, or SIP
+        assertFalse(
+            CallPresentationPolicy.shouldShowOngoingSimNotification(
+                session = activeSim,
+                isAppForeground = false,
+                isCallUiLaunching = false,
+                isDeviceLockedOrScreenOff = true
+            )
+        )
+        assertFalse(
+            CallPresentationPolicy.shouldShowOngoingSimNotification(
+                session = activeSim,
+                isAppForeground = false,
+                isCallUiLaunching = true,
+                isDeviceLockedOrScreenOff = false
+            )
+        )
+        assertFalse(
+            CallPresentationPolicy.shouldShowOngoingSimNotification(
+                session = ringingSim,
+                isAppForeground = false,
+                isCallUiLaunching = false,
+                isDeviceLockedOrScreenOff = false
+            )
+        )
+        assertFalse(
+            CallPresentationPolicy.shouldShowOngoingSimNotification(
+                session = activeSip,
+                isAppForeground = false,
+                isCallUiLaunching = false,
+                isDeviceLockedOrScreenOff = false
+            )
+        )
+    }
 }

@@ -215,6 +215,7 @@ object IncomingCallPresentationHelper {
             }
             return started
         }
+        CallPresentationTracker.markLaunchRequested()
         val intent = buildActiveCallUiIntent(
             context = context,
             isIncomingRinging = isIncomingRinging,

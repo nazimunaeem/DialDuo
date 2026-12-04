@@ -130,12 +130,6 @@ object SimCallManager {
             session = previewSession,
             isMainActivityForeground = AppState.isMainActivityForeground
         )
-        showCallNotificationStatic(
-            context = ctx,
-            callerName = previewSession.remoteDisplayName,
-            callId = callId,
-            alertBanner = false
-        )
         pendingPreviewWatchdogJob = scope.launch {
             delay(4_500L)
             if (activeCall == null && _callSession.value?.callId == callId) {
@@ -300,7 +294,12 @@ object SimCallManager {
                             val shouldUpdateNotif = if (isIncomingRinging) {
                                 IncomingCallPresentationHelper.shouldPresentIncomingOverLockScreen(AppState.isForeground, ctx)
                             } else {
-                                CallPresentationPolicy.shouldKeepOngoingCallNotification(updatedCur)
+                                CallPresentationPolicy.shouldShowOngoingSimNotification(
+                                    session = updatedCur,
+                                    isAppForeground = AppState.isForeground,
+                                    isCallUiLaunching = CallPresentationTracker.isCallUiLaunching(),
+                                    isDeviceLockedOrScreenOff = IncomingCallPresentationHelper.isDeviceLockedOrScreenOff(ctx)
+                                )
                             }
                             if (shouldUpdateNotif) {
                                 showCallNotificationStatic(ctx, contact.name, callId)
@@ -509,7 +508,15 @@ object SimCallManager {
             }
             Call.STATE_HOLDING -> {
                 ringtonePlayer?.stopRingtone()
-                showCallNotificationStatic(ctx, updated.remoteDisplayName, updated.callId)
+                if (CallPresentationPolicy.shouldShowOngoingSimNotification(
+                        session = updated,
+                        isAppForeground = AppState.isForeground,
+                        isCallUiLaunching = CallPresentationTracker.isCallUiLaunching(),
+                        isDeviceLockedOrScreenOff = IncomingCallPresentationHelper.isDeviceLockedOrScreenOff(ctx)
+                    )
+                ) {
+                    showCallNotificationStatic(ctx, updated.remoteDisplayName, updated.callId)
+                }
             }
             Call.STATE_DISCONNECTED,
             Call.STATE_DISCONNECTING -> {
@@ -534,16 +541,23 @@ object SimCallManager {
 
     private fun presentOutgoingOrActiveCall(ctx: Context, session: CallSession) {
         val launched = IncomingCallPresentationHelper.launchCallActivityIfPolicyAllows(ctx, session)
-        val shouldBanner = !launched &&
-            !AppState.isForeground &&
-            !IncomingCallPresentationHelper.isDeviceLockedOrScreenOff(ctx) &&
-            CallPresentationTracker.consumeInitialBackgroundBannerAlert(session)
-        showCallNotificationStatic(
-            context = ctx,
-            callerName = session.remoteDisplayName,
-            callId = session.callId,
-            alertBanner = shouldBanner
+        val shouldShowMinimizedOngoing = CallPresentationPolicy.shouldShowOngoingSimNotification(
+            session = session,
+            isAppForeground = AppState.isForeground,
+            isCallUiLaunching = launched || CallPresentationTracker.isCallUiLaunching(),
+            isDeviceLockedOrScreenOff = IncomingCallPresentationHelper.isDeviceLockedOrScreenOff(ctx)
         )
+        if (shouldShowMinimizedOngoing) {
+            val shouldBanner = CallPresentationTracker.consumeInitialBackgroundBannerAlert(session)
+            showCallNotificationStatic(
+                context = ctx,
+                callerName = session.remoteDisplayName,
+                callId = session.callId,
+                alertBanner = shouldBanner
+            )
+        } else if (!IncomingCallPresentationHelper.isDeviceLockedOrScreenOff(ctx)) {
+            cancelIncomingNotification(ctx)
+        }
     }
 
     private fun handleSelectPhoneAccountState(ctx: Context, call: Call, session: CallSession) {
@@ -606,12 +620,22 @@ object SimCallManager {
                 displayName = session.remoteDisplayName,
                 simLines = sims
             )
-            showCallNotificationStatic(ctx, session.remoteDisplayName, session.callId)
-            IncomingCallPresentationHelper.launchActiveCallUi(
+            val uiShown = IncomingCallPresentationHelper.launchActiveCallUi(
                 context = ctx,
                 session = session
             )
-            CallPresentationTracker.markUiLaunchedForCall(session)
+            if (uiShown) {
+                CallPresentationTracker.markUiLaunchedForCall(session)
+            } else if (CallPresentationPolicy.shouldShowOngoingSimNotification(
+                    session = session,
+                    isAppForeground = AppState.isForeground,
+                    isCallUiLaunching = false,
+                    isDeviceLockedOrScreenOff = IncomingCallPresentationHelper.isDeviceLockedOrScreenOff(ctx)
+                )
+            ) {
+                val shouldBanner = CallPresentationTracker.consumeInitialBackgroundBannerAlert(session)
+                showCallNotificationStatic(ctx, session.remoteDisplayName, session.callId, alertBanner = shouldBanner)
+            }
         } else {
             presentOutgoingOrActiveCall(ctx, session)
         }

@@ -217,6 +217,11 @@ class CallActivity : ComponentActivity() {
             closeCallUiAndRestoreOrigin()
         } else if (live != null) {
             CallPresentationTracker.onCallUiForegrounded(live)
+            val isIncomingRinging = live.direction == CallDirection.INCOMING &&
+                (live.state == CallState.INCOMING || live.state == CallState.EARLY)
+            if (live.transport == com.ipdial.data.model.CallTransport.SIM && !isIncomingRinging) {
+                com.ipdial.service.cancelIncomingNotification(this)
+            }
         }
     }
 

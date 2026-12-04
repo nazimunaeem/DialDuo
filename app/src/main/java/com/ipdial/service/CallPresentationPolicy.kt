@@ -62,6 +62,25 @@ object CallPresentationPolicy {
             session.state != CallState.DISCONNECTED &&
             session.state != CallState.IDLE
 
+    fun shouldShowOngoingSimNotification(
+        session: CallSession?,
+        isAppForeground: Boolean,
+        isCallUiLaunching: Boolean,
+        isDeviceLockedOrScreenOff: Boolean
+    ): Boolean {
+        if (session == null ||
+            session.transport != com.ipdial.data.model.CallTransport.SIM ||
+            session.state == CallState.DISCONNECTED ||
+            session.state == CallState.IDLE
+        ) {
+            return false
+        }
+        val isIncomingRinging = session.direction == CallDirection.INCOMING &&
+            (session.state == CallState.INCOMING || session.state == CallState.EARLY)
+        if (isIncomingRinging) return false
+        return !isAppForeground && !isCallUiLaunching && !isDeviceLockedOrScreenOff
+    }
+
     fun shouldLaunchCallUiOnScreenWake(
         hasActiveCall: Boolean,
         isCallActivityForeground: Boolean,
@@ -192,6 +211,7 @@ object CallPresentationTracker {
     }
 
     fun onCallUiForegrounded(session: CallSession) {
+        lastCallLaunchRequestedAtMs = 0L
         if (bannerAlertedForCallKey == callKeyFor(session)) {
             bannerAlertedForCallKey = null
         }

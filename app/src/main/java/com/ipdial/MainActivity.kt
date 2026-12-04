@@ -291,6 +291,11 @@ class MainActivity : ComponentActivity() {
         if (isCallScreenVisible(session) && session != null) {
             if (hostedHere) {
                 com.ipdial.service.CallPresentationTracker.onCallUiForegrounded(session)
+                val isIncomingRinging = session.direction == CallDirection.INCOMING &&
+                    (session.state == CallState.INCOMING || session.state == CallState.EARLY)
+                if (session.transport == com.ipdial.data.model.CallTransport.SIM && !isIncomingRinging) {
+                    com.ipdial.service.cancelIncomingNotification(this)
+                }
             } else {
                 com.ipdial.service.IncomingCallPresentationHelper.launchCallActivityIfPolicyAllows(this, session)
             }
@@ -966,6 +971,11 @@ fun IPDialApp(
                 showMenuBottomSheet = false
                 inAppCallVisible = true
                 com.ipdial.service.CallPresentationTracker.onCallUiForegrounded(active)
+                val isIncomingRinging = active.direction == CallDirection.INCOMING &&
+                    (active.state == CallState.INCOMING || active.state == CallState.EARLY)
+                if (active.transport == com.ipdial.data.model.CallTransport.SIM && !isIncomingRinging) {
+                    com.ipdial.service.cancelIncomingNotification(context)
+                }
             }
         } else {
             inAppCallVisible = false
@@ -982,6 +992,11 @@ fun IPDialApp(
             showMenuBottomSheet = false
             inAppCallVisible = true
             com.ipdial.service.CallPresentationTracker.onCallUiForegrounded(active)
+            val isIncomingRinging = active.direction == CallDirection.INCOMING &&
+                (active.state == CallState.INCOMING || active.state == CallState.EARLY)
+            if (active.transport == com.ipdial.data.model.CallTransport.SIM && !isIncomingRinging) {
+                com.ipdial.service.cancelIncomingNotification(context)
+            }
         }
     }
 

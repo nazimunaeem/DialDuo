@@ -263,6 +263,9 @@ fun showCallNotificationStatic(
         (session.state == CallState.INCOMING || session.state == CallState.EARLY)
 
     if (!isIncomingRinging) {
+        if (isSimCall && !alertBanner && com.ipdial.AppState.isForeground) {
+            return
+        }
         try {
             createNotificationChannels(context)
             val notif = buildOngoingCallNotification(
@@ -272,6 +275,10 @@ fun showCallNotificationStatic(
                 alertBanner = alertBanner
             )
             val notifId = if (isSimCall) NOTIF_ID_INCOMING else NOTIF_ID_SERVICE
+            if (isSimCall && alertBanner) {
+                // Re-post fresh so SystemUI triggers the heads-up banner rather than treating it as a silent update.
+                nm.cancel(notifId)
+            }
             nm.notify(notifId, notif)
         } catch (t: Throwable) {
             Log.w("SipService", "Failed to post ongoing call notification: ${t.message}")
