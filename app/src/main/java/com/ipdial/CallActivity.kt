@@ -220,7 +220,7 @@ class CallActivity : ComponentActivity() {
             val isIncomingRinging = live.direction == CallDirection.INCOMING &&
                 (live.state == CallState.INCOMING || live.state == CallState.EARLY)
             if (live.transport == com.ipdial.data.model.CallTransport.SIM && !isIncomingRinging) {
-                com.ipdial.service.cancelIncomingNotification(this)
+                com.ipdial.service.cancelMinimizedSimBannerNotification(this)
             }
         }
     }
@@ -230,6 +230,24 @@ class CallActivity : ComponentActivity() {
         AppState.isCallActivityForeground = false
         if (AppState.currentActivityRef?.get() === this) {
             AppState.currentActivityRef = null
+        }
+    }
+
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        val live = currentLiveSession()
+        if (!isChangingConfigurations && !isFinishing && isSessionLive(live) && live != null) {
+            if (!IncomingCallPresentationHelper.isDeviceLockedOrScreenOff(this)) {
+                CallPresentationTracker.markUserLeftCallTaskMidCall()
+                if (CallPresentationTracker.consumeInitialBackgroundBannerAlert(live)) {
+                    com.ipdial.service.showCallNotificationStatic(
+                        context = applicationContext,
+                        callerName = live.remoteDisplayName,
+                        callId = live.callId,
+                        alertBanner = true
+                    )
+                }
+            }
         }
     }
 

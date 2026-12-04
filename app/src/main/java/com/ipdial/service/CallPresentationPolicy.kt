@@ -62,7 +62,7 @@ object CallPresentationPolicy {
             session.state != CallState.DISCONNECTED &&
             session.state != CallState.IDLE
 
-    fun shouldShowOngoingSimNotification(
+    fun shouldShowMinimizedSimBannerNotification(
         session: CallSession?,
         isAppForeground: Boolean,
         isCallUiLaunching: Boolean,

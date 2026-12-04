@@ -294,7 +294,7 @@ class MainActivity : ComponentActivity() {
                 val isIncomingRinging = session.direction == CallDirection.INCOMING &&
                     (session.state == CallState.INCOMING || session.state == CallState.EARLY)
                 if (session.transport == com.ipdial.data.model.CallTransport.SIM && !isIncomingRinging) {
-                    com.ipdial.service.cancelIncomingNotification(this)
+                    com.ipdial.service.cancelMinimizedSimBannerNotification(this)
                 }
             } else {
                 com.ipdial.service.IncomingCallPresentationHelper.launchCallActivityIfPolicyAllows(this, session)
@@ -307,6 +307,25 @@ class MainActivity : ComponentActivity() {
         AppState.isMainActivityForeground = false
         if (AppState.currentActivityRef?.get() === this) {
             AppState.currentActivityRef = null
+        }
+    }
+
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        val callUiBusy = AppState.isCallActivityForeground ||
+            com.ipdial.service.CallPresentationTracker.isCallUiLaunching()
+        val liveSession = currentLiveSession()
+        if (!isChangingConfigurations && !isFinishing && !callUiBusy &&
+            isCallScreenVisible(liveSession) && liveSession != null &&
+            !com.ipdial.service.IncomingCallPresentationHelper.isDeviceLockedOrScreenOff(this) &&
+            com.ipdial.service.CallPresentationTracker.consumeInitialBackgroundBannerAlert(liveSession)
+        ) {
+            com.ipdial.service.showCallNotificationStatic(
+                context = applicationContext,
+                callerName = liveSession.remoteDisplayName,
+                callId = liveSession.callId,
+                alertBanner = true
+            )
         }
     }
 
@@ -974,7 +993,7 @@ fun IPDialApp(
                 val isIncomingRinging = active.direction == CallDirection.INCOMING &&
                     (active.state == CallState.INCOMING || active.state == CallState.EARLY)
                 if (active.transport == com.ipdial.data.model.CallTransport.SIM && !isIncomingRinging) {
-                    com.ipdial.service.cancelIncomingNotification(context)
+                    com.ipdial.service.cancelMinimizedSimBannerNotification(context)
                 }
             }
         } else {
@@ -995,7 +1014,7 @@ fun IPDialApp(
             val isIncomingRinging = active.direction == CallDirection.INCOMING &&
                 (active.state == CallState.INCOMING || active.state == CallState.EARLY)
             if (active.transport == com.ipdial.data.model.CallTransport.SIM && !isIncomingRinging) {
-                com.ipdial.service.cancelIncomingNotification(context)
+                com.ipdial.service.cancelMinimizedSimBannerNotification(context)
             }
         }
     }

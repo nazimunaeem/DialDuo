@@ -19,11 +19,13 @@ const val NOTIF_CHANNEL_SIP = "sip_service_v1"
 // channel receive the updated call-alert behavior (channel settings are immutable).
 const val NOTIF_CHANNEL_CALL = "incoming_call_v5"
 const val NOTIF_CHANNEL_CALL_SILENT = "incoming_call_silent_v1"
-const val NOTIF_CHANNEL_ONGOING_CALL = "ongoing_call_v2"
+const val NOTIF_CHANNEL_ONGOING_CALL = "ongoing_call_panel_v1"
+const val NOTIF_CHANNEL_ONGOING_BANNER = "ongoing_call_banner_v1"
 const val NOTIF_CHANNEL_MISSED = "missed_calls_v1"
 const val NOTIF_ID_SERVICE = 1001
 const val NOTIF_ID_INCOMING = 1002
 const val NOTIF_ID_MISSED = 1003
+const val NOTIF_ID_SIM_MINIMIZED_BANNER = 1004
 
 const val ACTION_ANSWER = "com.ipdial.ANSWER"
 const val ACTION_DECLINE = "com.ipdial.DECLINE"
@@ -69,13 +71,26 @@ fun createNotificationChannels(context: Context) {
         }
     )
 
+    try { nm.deleteNotificationChannel("ongoing_call_v2") } catch (_: Throwable) {}
+
     nm.createNotificationChannel(
-        NotificationChannel(NOTIF_CHANNEL_ONGOING_CALL, "Ongoing Calls", NotificationManager.IMPORTANCE_HIGH).apply {
-            description = "Ongoing voice call banner and controls"
+        NotificationChannel(NOTIF_CHANNEL_ONGOING_CALL, "Ongoing Calls", NotificationManager.IMPORTANCE_DEFAULT).apply {
+            description = "Persistent ongoing voice call controls in notification panel"
             lockscreenVisibility = Notification.VISIBILITY_PUBLIC
             setShowBadge(false)
             setSound(null, null)
             enableVibration(false)
+        }
+    )
+
+    nm.createNotificationChannel(
+        NotificationChannel(NOTIF_CHANNEL_ONGOING_BANNER, "Ongoing Call Banner", NotificationManager.IMPORTANCE_HIGH).apply {
+            description = "Heads-up banner notification when an ongoing call is minimized"
+            lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+            setShowBadge(false)
+            setSound(null, null)
+            enableVibration(true)
+            vibrationPattern = longArrayOf(0L, 25L)
         }
     )
 
@@ -176,18 +191,21 @@ fun buildOngoingCallNotification(
         .setSmallIcon(R.drawable.ic_notif_call)
         .setContentTitle(titleText)
         .setContentText(displayName)
-        .setPriority(NotificationCompat.PRIORITY_HIGH)
+        .setPriority(NotificationCompat.PRIORITY_DEFAULT)
         .setCategory(NotificationCompat.CATEGORY_CALL)
         .setContentIntent(contentPi)
         .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
         .setAutoCancel(false)
-        .setOnlyAlertOnce(!alertBanner)
-        .setSilent(!alertBanner)
+        .setOnlyAlertOnce(true)
+        .setSilent(true)
         .setOngoing(true)
-        .setColorized(true)
         .setColor(android.graphics.Color.parseColor("#1B5E20"))
         .addPerson(callerPerson)
         .setStyle(NotificationCompat.CallStyle.forOngoingCall(callerPerson, hangupPi))
+
+    if (!isSimCall) {
+        builder.setColorized(true)
+    }
 
     if (session.state == CallState.CONFIRMED) {
         if (activeCallStartTime == 0L) {
@@ -204,9 +222,124 @@ fun buildOngoingCallNotification(
     return notif
 }
 
+fun buildMinimizedSimBannerNotification(
+    context: Context,
+    session: CallSession,
+    callerNameOverride: String = ""
+): Notification {
+    val targetCallId = session.callId
+    val baseDisplayName = callerNameOverride.ifBlank { session.remoteDisplayName }.ifBlank {
+        session.remoteUri.removePrefix("sip:").substringBefore("@")
+    }.ifBlank { "Unknown" }
+    val displayName = if (session.lineLabel.isNotBlank()) {
+        "$baseDisplayName (${session.lineLabel})"
+    } else {
+        baseDisplayName
+    }
+
+    val showCallIntent = IncomingCallPresentationHelper.buildActiveCallUiIntent(
+        context = context,
+        isIncomingRinging = false,
+        callId = targetCallId,
+        hostInMainActivity = CallPresentationTracker.isCallHostedInMainActivity(session)
+    )
+    val contentRequestCode = (targetCallId and 0xFFFF) + 25000
+    val contentPi = PendingIntent.getActivity(
+        context,
+        contentRequestCode,
+        showCallIntent,
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+    )
+
+    val hangupPi = PendingIntent.getBroadcast(
+        context,
+        14,
+        Intent(context, com.ipdial.service.sim.SimCallActionReceiver::class.java).apply {
+            action = com.ipdial.service.sim.SimCallActionReceiver.ACTION_SIM_HANGUP
+        },
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+    )
+
+    val statusText = when {
+        session.isOnHold -> "On hold · Tap to return"
+        session.state == CallState.CONFIRMED -> "Ongoing call · Tap to return"
+        session.state == CallState.CALLING -> "Calling · Tap to return"
+        session.state == CallState.EARLY -> "Ringing · Tap to return"
+        session.state == CallState.CONNECTING -> "Connecting · Tap to return"
+        else -> "Ongoing call · Tap to return"
+    }
+
+    val builder = NotificationCompat.Builder(context, NOTIF_CHANNEL_ONGOING_BANNER)
+        .setSmallIcon(R.drawable.ic_notif_call)
+        .setContentTitle(displayName)
+        .setContentText(statusText)
+        .setPriority(NotificationCompat.PRIORITY_MAX)
+        .setCategory(NotificationCompat.CATEGORY_CALL)
+        .setContentIntent(contentPi)
+        .addAction(R.drawable.ic_notif_call, "Return", contentPi)
+        .addAction(R.drawable.ic_notif_call, "Hang up", hangupPi)
+        .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+        .setAutoCancel(true)
+        .setOnlyAlertOnce(false)
+        .setSilent(false)
+        .setTimeoutAfter(6_000L)
+        .setColor(android.graphics.Color.parseColor("#1B5E20"))
+
+    if (session.state == CallState.CONFIRMED) {
+        if (activeCallStartTime == 0L) {
+            activeCallStartTime = System.currentTimeMillis()
+        }
+        builder
+            .setUsesChronometer(true)
+            .setWhen(activeCallStartTime)
+            .setChronometerCountDown(false)
+    }
+
+    return builder.build()
+}
+
+fun showMinimizedSimBannerNotification(
+    context: Context,
+    callerName: String = "",
+    callId: Int = -1
+) {
+    val simSession = com.ipdial.service.sim.SimCallManager.callSession.value?.takeIf {
+        it.state != CallState.DISCONNECTED && it.state != CallState.IDLE
+    } ?: return
+    val isIncomingRinging = simSession.direction == CallDirection.INCOMING &&
+        (simSession.state == CallState.INCOMING || simSession.state == CallState.EARLY)
+    if (isIncomingRinging) return
+    val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+    try {
+        createNotificationChannels(context)
+        val targetSession = if (callId >= 0 && simSession.callId != callId) {
+            simSession.copy(callId = callId)
+        } else {
+            simSession
+        }
+        val notif = buildMinimizedSimBannerNotification(
+            context = context,
+            session = targetSession,
+            callerNameOverride = callerName
+        )
+        nm.cancel(NOTIF_ID_SIM_MINIMIZED_BANNER)
+        nm.notify(NOTIF_ID_SIM_MINIMIZED_BANNER, notif)
+    } catch (t: Throwable) {
+        Log.w("SipService", "Failed to post minimized SIM banner notification: ${t.message}")
+    }
+}
+
+fun cancelMinimizedSimBannerNotification(context: Context) {
+    val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+    try {
+        nm.cancel(NOTIF_ID_SIM_MINIMIZED_BANNER)
+    } catch (_: Throwable) {}
+}
+
 fun cancelIncomingNotification(context: Context) {
     val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
     nm.cancel(NOTIF_ID_INCOMING)
+    nm.cancel(NOTIF_ID_SIM_MINIMIZED_BANNER)
 }
 
 fun showMissedCallNotification(context: Context, callerName: String, remoteUri: String) {
@@ -263,23 +396,23 @@ fun showCallNotificationStatic(
         (session.state == CallState.INCOMING || session.state == CallState.EARLY)
 
     if (!isIncomingRinging) {
-        if (isSimCall && !alertBanner && com.ipdial.AppState.isForeground) {
-            return
-        }
         try {
             createNotificationChannels(context)
             val notif = buildOngoingCallNotification(
                 context = context,
                 session = session,
                 callerNameOverride = callerName,
-                alertBanner = alertBanner
+                alertBanner = false
             )
             val notifId = if (isSimCall) NOTIF_ID_INCOMING else NOTIF_ID_SERVICE
-            if (isSimCall && alertBanner) {
-                // Re-post fresh so SystemUI triggers the heads-up banner rather than treating it as a silent update.
-                nm.cancel(notifId)
-            }
             nm.notify(notifId, notif)
+            if (isSimCall && alertBanner) {
+                showMinimizedSimBannerNotification(
+                    context = context,
+                    callerName = callerName,
+                    callId = targetCallId
+                )
+            }
         } catch (t: Throwable) {
             Log.w("SipService", "Failed to post ongoing call notification: ${t.message}")
         }
