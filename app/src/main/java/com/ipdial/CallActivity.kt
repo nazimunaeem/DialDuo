@@ -69,7 +69,14 @@ import kotlinx.coroutines.launch
  */
 class CallActivity : ComponentActivity() {
 
-    private val vm: SipViewModel by viewModels()
+    private val vm: SipViewModel by viewModels {
+        object : androidx.lifecycle.ViewModelProvider.Factory {
+            @Suppress("UNCHECKED_CAST")
+            override fun <T : androidx.lifecycle.ViewModel> create(modelClass: Class<T>): T {
+                return SipViewModel(application, callUiOnly = true) as T
+            }
+        }
+    }
     private val showDialpadSignal = mutableIntStateOf(0)
     private var initialShowDialpad = false
     private var finishingCall = false
@@ -89,8 +96,13 @@ class CallActivity : ComponentActivity() {
             Log.e("CallActivity", "enableEdgeToEdge failed", e)
             WindowCompat.setDecorFitsSystemWindows(window, true)
         }
-        applyCallWindowFlags()
+        applyCallWindowFlags(turnScreenOn = true)
         super.onCreate(savedInstanceState)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            try {
+                overrideActivityTransition(OVERRIDE_TRANSITION_OPEN, R.anim.call_fade_in, R.anim.call_fade_out)
+            } catch (_: Throwable) {}
+        }
 
         handleCallIntent(intent)
         updateVolumeControlStream(currentLiveSession())
@@ -127,7 +139,18 @@ class CallActivity : ComponentActivity() {
 
             BackHandler {
                 if (!IncomingCallPresentationHelper.isDeviceLockedOrScreenOff(this)) {
+                    val live = currentLiveSession()
                     CallPresentationTracker.markUserLeftCallTaskMidCall()
+                    if (isSessionLive(live) && live != null &&
+                        CallPresentationTracker.consumeInitialBackgroundBannerAlert(live)
+                    ) {
+                        com.ipdial.service.showCallNotificationStatic(
+                            context = applicationContext,
+                            callerName = live.remoteDisplayName,
+                            callId = live.callId,
+                            alertBanner = true
+                        )
+                    }
                     moveTaskToBack(true)
                 }
             }
@@ -180,7 +203,7 @@ class CallActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        applyCallWindowFlags()
+        applyCallWindowFlags(turnScreenOn = IncomingCallPresentationHelper.isCallLaunchAction(intent.action))
         handleCallIntent(intent)
     }
 
@@ -188,10 +211,12 @@ class CallActivity : ComponentActivity() {
         super.onResume()
         AppState.isCallActivityForeground = true
         AppState.currentActivityRef = java.lang.ref.WeakReference(this)
-        applyCallWindowFlags()
+        applyCallWindowFlags(turnScreenOn = false)
         val live = currentLiveSession()
         if (!isSessionLive(live)) {
             closeCallUiAndRestoreOrigin()
+        } else if (live != null) {
+            CallPresentationTracker.onCallUiForegrounded(live)
         }
     }
 
@@ -205,9 +230,18 @@ class CallActivity : ComponentActivity() {
 
     override fun onStop() {
         super.onStop()
-        if (!isChangingConfigurations && !isFinishing && isSessionLive(currentLiveSession())) {
+        val live = currentLiveSession()
+        if (!isChangingConfigurations && !isFinishing && isSessionLive(live) && live != null) {
             if (!IncomingCallPresentationHelper.isDeviceLockedOrScreenOff(this)) {
                 CallPresentationTracker.markUserLeftCallTaskMidCall()
+                if (CallPresentationTracker.consumeInitialBackgroundBannerAlert(live)) {
+                    com.ipdial.service.showCallNotificationStatic(
+                        context = applicationContext,
+                        callerName = live.remoteDisplayName,
+                        callId = live.callId,
+                        alertBanner = true
+                    )
+                }
             }
         }
     }
@@ -243,17 +277,18 @@ class CallActivity : ComponentActivity() {
         currentLiveSession()?.let { CallPresentationTracker.markUiLaunchedForCall(it) }
     }
 
-    private fun applyCallWindowFlags() {
+    private fun applyCallWindowFlags(turnScreenOn: Boolean = false) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
             setShowWhenLocked(true)
-            setTurnScreenOn(true)
+            if (turnScreenOn) {
+                setTurnScreenOn(true)
+            }
         }
         @Suppress("DEPRECATION")
-        window.addFlags(
-            WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
-                WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON or
-                WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
-        )
+        val flags = WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
+            WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON or
+            if (turnScreenOn) WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON else 0
+        window.addFlags(flags)
     }
 
     private fun updateVolumeControlStream(session: CallSession?) {

@@ -589,11 +589,19 @@ class SipService : Service() {
                     audioRouter.routeAudioToEarpiece()
                 }
                 cancelIncomingNotification(this)
-                IncomingCallPresentationHelper.launchCallActivity(
-                    context = this,
-                    callId = callId,
-                    isIncomingRinging = false
-                )
+                val liveSession = SipEngine.callSession.value ?: com.ipdial.service.sim.SimCallManager.callSession.value
+                if (liveSession != null) {
+                    IncomingCallPresentationHelper.launchActiveCallUi(
+                        context = this,
+                        session = liveSession
+                    )
+                } else {
+                    IncomingCallPresentationHelper.launchCallActivity(
+                        context = this,
+                        callId = callId,
+                        isIncomingRinging = false
+                    )
+                }
             }
             ACTION_DECLINE -> {
                 val callId = intent.getIntExtra("callId", -1)

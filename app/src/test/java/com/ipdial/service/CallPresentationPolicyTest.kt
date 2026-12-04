@@ -258,4 +258,115 @@ class CallPresentationPolicyTest {
         assertFalse(CallPresentationTracker.startedFromAppUi)
         CallPresentationTracker.onCallEndedCleanup()
     }
+
+    @Test
+    fun shouldAutoLaunchCallActivity_suppressesDelayedLaunchWhenUserMinimizedMainApp() {
+        val outgoing = CallSession(
+            callId = 77,
+            direction = CallDirection.OUTGOING,
+            state = CallState.CALLING,
+            transport = CallTransport.SIM
+        )
+        // User dialed from DialDuo UI then minimized before CallActivity appeared -> stay in user's new app
+        assertFalse(
+            CallPresentationPolicy.shouldAutoLaunchCallActivity(
+                session = outgoing,
+                alreadyLaunchedForCall = false,
+                isCallActivityForeground = false,
+                isMainActivityForeground = false,
+                isKeyguardLocked = false,
+                isScreenInteractive = true,
+                startedFromAppUi = true
+            )
+        )
+        // External ACTION_CALL (startedFromAppUi = false) still opens CallActivity
+        assertTrue(
+            CallPresentationPolicy.shouldAutoLaunchCallActivity(
+                session = outgoing,
+                alreadyLaunchedForCall = false,
+                isCallActivityForeground = false,
+                isMainActivityForeground = false,
+                isKeyguardLocked = false,
+                isScreenInteractive = true,
+                startedFromAppUi = false
+            )
+        )
+        // Locked screen still shows CallActivity even if MainActivity was not foreground
+        assertTrue(
+            CallPresentationPolicy.shouldAutoLaunchCallActivity(
+                session = outgoing,
+                alreadyLaunchedForCall = false,
+                isCallActivityForeground = false,
+                isMainActivityForeground = false,
+                isKeyguardLocked = true,
+                isScreenInteractive = true,
+                startedFromAppUi = true
+            )
+        )
+    }
+
+    @Test
+    fun tracker_tracksMinimizeBeforeCallUiAndSingleBannerAlertPerHide() {
+        val session = CallSession(
+            callId = 88,
+            direction = CallDirection.OUTGOING,
+            state = CallState.CALLING,
+            transport = CallTransport.SIM
+        )
+        CallPresentationTracker.onCallEndedCleanup()
+        CallPresentationTracker.prepareOutgoingCallFromMainApp(nowMs = 1_000L)
+        CallPresentationTracker.markUserMinimizedBeforeCallUi(nowMs = 1_200L)
+        assertTrue(CallPresentationTracker.userMinimizedBeforeCallUi)
+
+        CallPresentationTracker.onCallStarted(session, isMainActivityForeground = false, nowMs = 1_400L)
+        assertTrue(CallPresentationTracker.startedFromAppUi)
+        assertTrue(CallPresentationTracker.userLeftCallTaskMidCall)
+
+        // Banner fires once when suppressed to background, then deduplicates until user re-opens CallActivity
+        assertTrue(CallPresentationTracker.consumeInitialBackgroundBannerAlert(session))
+        assertFalse(CallPresentationTracker.consumeInitialBackgroundBannerAlert(session))
+
+        CallPresentationTracker.onCallUiForegrounded(session)
+        assertTrue(CallPresentationTracker.consumeInitialBackgroundBannerAlert(session))
+        CallPresentationTracker.onCallEndedCleanup()
+    }
+
+    @Test
+    fun hostedInMainActivity_suppressesCallActivityAndClearsOnCallEnd() {
+        val simOutgoing = CallSession(
+            callId = 201,
+            direction = CallDirection.OUTGOING,
+            state = CallState.CALLING,
+            transport = CallTransport.SIM
+        )
+        val simIncoming = CallSession(
+            callId = 202,
+            direction = CallDirection.INCOMING,
+            state = CallState.INCOMING,
+            transport = CallTransport.SIM
+        )
+        CallPresentationTracker.onCallEndedCleanup()
+        CallPresentationTracker.onCallStarted(simOutgoing, isMainActivityForeground = true)
+
+        assertTrue(CallPresentationTracker.isCallHostedInMainActivity(simOutgoing))
+        assertFalse(CallPresentationTracker.isCallHostedInMainActivity(simIncoming))
+        assertFalse(
+            CallPresentationPolicy.shouldAutoLaunchCallActivity(
+                session = simOutgoing,
+                alreadyLaunchedForCall = false,
+                isCallActivityForeground = false,
+                isMainActivityForeground = true,
+                isKeyguardLocked = false,
+                isScreenInteractive = true,
+                startedFromAppUi = true,
+                hostedInMainActivity = true
+            )
+        )
+
+        // Ending call resets hosted-in-MainActivity tracking for future external calls
+        CallPresentationTracker.onCallEndedCleanup()
+        CallPresentationTracker.onCallStarted(simIncoming, isMainActivityForeground = false)
+        assertFalse(CallPresentationTracker.isCallHostedInMainActivity(simIncoming))
+        CallPresentationTracker.onCallEndedCleanup()
+    }
 }

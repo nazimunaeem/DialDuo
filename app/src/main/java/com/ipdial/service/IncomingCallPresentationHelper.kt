@@ -11,6 +11,7 @@ import android.provider.Settings
 import android.util.Log
 import com.ipdial.AppState
 import com.ipdial.CallActivity
+import com.ipdial.R
 import com.ipdial.data.model.CallDirection
 import com.ipdial.data.model.CallSession
 import com.ipdial.data.model.CallState
@@ -105,6 +106,28 @@ object IncomingCallPresentationHelper {
         }
     }
 
+    fun buildActiveCallUiIntent(
+        context: Context,
+        isIncomingRinging: Boolean,
+        callId: Int,
+        showDialpad: Boolean = false,
+        hostInMainActivity: Boolean = false
+    ): Intent {
+        if (!hostInMainActivity) {
+            return buildIncomingCallActivityIntent(context, isIncomingRinging, callId, showDialpad)
+        }
+        return Intent(context, com.ipdial.MainActivity::class.java).apply {
+            action = if (isIncomingRinging) ACTION_INCOMING_CALL else ACTION_SHOW_CALL
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+                Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or
+                Intent.FLAG_ACTIVITY_SINGLE_TOP
+            putExtra("callId", callId)
+            if (showDialpad) {
+                putExtra(CallPresentationPolicy.EXTRA_SHOW_DIALPAD, true)
+            }
+        }
+    }
+
     fun launchCallActivity(
         context: Context,
         callId: Int,
@@ -128,8 +151,13 @@ object IncomingCallPresentationHelper {
                         Intent.FLAG_ACTIVITY_CLEAR_TOP or
                         Intent.FLAG_ACTIVITY_SINGLE_TOP
                 }
-                foregroundActivity.startActivity(activityIntent)
-                Log.d(TAG, "Started CallActivity from foreground Activity (callId=$callId, incoming=$isIncomingRinging)")
+                val animOpts = android.app.ActivityOptions.makeCustomAnimation(
+                    foregroundActivity,
+                    R.anim.call_fade_in,
+                    R.anim.call_fade_out
+                ).toBundle()
+                foregroundActivity.startActivity(activityIntent, animOpts)
+                Log.d(TAG, "Started CallActivity from foreground Activity with fade (callId=$callId, incoming=$isIncomingRinging)")
                 return true
             } catch (e: Throwable) {
                 Log.w(TAG, "Foreground Activity launch of CallActivity failed, falling back: ${e.message}")
@@ -168,6 +196,56 @@ object IncomingCallPresentationHelper {
         }
     }
 
+    fun launchActiveCallUi(
+        context: Context,
+        session: CallSession,
+        showDialpad: Boolean = false
+    ): Boolean {
+        val isIncomingRinging = session.direction == CallDirection.INCOMING &&
+            (session.state == CallState.INCOMING || session.state == CallState.EARLY)
+        if (!CallPresentationTracker.isCallHostedInMainActivity(session)) {
+            val started = launchCallActivity(
+                context = context,
+                callId = session.callId,
+                isIncomingRinging = isIncomingRinging,
+                showDialpad = showDialpad
+            )
+            if (started) {
+                CallPresentationTracker.markUiLaunchedForCall(session)
+            }
+            return started
+        }
+        val intent = buildActiveCallUiIntent(
+            context = context,
+            isIncomingRinging = isIncomingRinging,
+            callId = session.callId,
+            showDialpad = showDialpad,
+            hostInMainActivity = true
+        )
+        return try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                val pi = android.app.PendingIntent.getActivity(
+                    context,
+                    ((session.callId and 0xFFFF) + 51000),
+                    intent,
+                    android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE
+                )
+                val opts = android.app.ActivityOptions.makeBasic().apply {
+                    setPendingIntentBackgroundActivityStartMode(
+                        android.app.ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED
+                    )
+                }.toBundle()
+                pi.send(context, 0, null, null, null, null, opts)
+            } else {
+                context.startActivity(intent)
+            }
+            true
+        } catch (e: Throwable) {
+            Log.w(TAG, "Failed to bring MainActivity forward for active call, falling back to CallActivity: ${e.message}")
+            launchCallActivity(context, session.callId, isIncomingRinging, showDialpad)
+        }
+    }
+
     fun launchCallActivityIfPolicyAllows(
         context: Context,
         session: CallSession,
@@ -179,7 +257,9 @@ object IncomingCallPresentationHelper {
             isCallActivityForeground = AppState.isCallActivityForeground,
             isMainActivityForeground = AppState.isMainActivityForeground,
             isKeyguardLocked = isKeyguardLocked(context),
-            isScreenInteractive = isScreenInteractive(context)
+            isScreenInteractive = isScreenInteractive(context),
+            startedFromAppUi = CallPresentationTracker.startedFromAppUi,
+            hostedInMainActivity = CallPresentationTracker.isCallHostedInMainActivity(session)
         )
         if (!allowed) return false
         val isIncomingRinging = session.direction == CallDirection.INCOMING &&

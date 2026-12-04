@@ -74,6 +74,8 @@ object SimCallManager {
     @Volatile private var pendingOutgoingNumber: String = ""
     @Volatile private var pendingOutgoingHandle: PhoneAccountHandle? = null
     @Volatile private var pendingOutgoingAtMs: Long = 0L
+    @Volatile private var pendingPreviewCanceled: Boolean = false
+    private var pendingPreviewWatchdogJob: kotlinx.coroutines.Job? = null
 
     private val _callSession = MutableStateFlow<CallSession?>(null)
     val callSession: StateFlow<CallSession?> = _callSession.asStateFlow()
@@ -96,6 +98,61 @@ object SimCallManager {
         pendingOutgoingNumber = number
         pendingOutgoingHandle = handle
         pendingOutgoingAtMs = System.currentTimeMillis()
+        pendingPreviewCanceled = false
+    }
+
+    fun startPendingOutgoingPreview(
+        ctx: Context,
+        number: String,
+        displayName: String,
+        simLine: SimLine
+    ) {
+        if (activeCall != null) return
+        pendingPreviewCanceled = false
+        pendingPreviewWatchdogJob?.cancel()
+        val callId = callIdSeq.incrementAndGet()
+        val callLogId = UUID.randomUUID().toString()
+        val previewSession = CallSession(
+            callId = callId,
+            accountId = simLine.id,
+            remoteUri = number,
+            remoteDisplayName = displayName.ifBlank { number },
+            direction = CallDirection.OUTGOING,
+            state = CallState.CALLING,
+            isOnHold = false,
+            callLogId = callLogId,
+            startedAtMs = System.currentTimeMillis(),
+            transport = CallTransport.SIM,
+            lineLabel = simLine.label
+        )
+        _callSession.value = previewSession
+        CallPresentationTracker.onCallStarted(
+            session = previewSession,
+            isMainActivityForeground = AppState.isMainActivityForeground
+        )
+        showCallNotificationStatic(
+            context = ctx,
+            callerName = previewSession.remoteDisplayName,
+            callId = callId,
+            alertBanner = false
+        )
+        pendingPreviewWatchdogJob = scope.launch {
+            delay(4_500L)
+            if (activeCall == null && _callSession.value?.callId == callId) {
+                cancelPendingOutgoingPreview()
+            }
+        }
+    }
+
+    fun cancelPendingOutgoingPreview() {
+        pendingPreviewWatchdogJob?.cancel()
+        pendingPreviewWatchdogJob = null
+        if (activeCall == null) {
+            pendingPreviewCanceled = true
+            _callSession.value = null
+            appContext?.let { cancelIncomingNotification(it) }
+            CallPresentationTracker.onCallEndedCleanup()
+        }
     }
 
     fun selectPhoneAccount(handle: PhoneAccountHandle) {
@@ -156,7 +213,29 @@ object SimCallManager {
             rawState == Call.STATE_DISCONNECTING
         ) {
             Log.d(TAG, "Ignoring transient USSD/disconnected Telecom call: number=$number state=$rawState")
+            cancelPendingOutgoingPreview()
             return
+        }
+
+        val direction = resolveDirection(call, rawState)
+        if (pendingPreviewCanceled && direction == CallDirection.OUTGOING &&
+            (System.currentTimeMillis() - pendingOutgoingAtMs) in 0L..5_000L
+        ) {
+            pendingPreviewCanceled = false
+            try {
+                call.disconnect()
+            } catch (_: Throwable) {}
+            return
+        }
+        pendingPreviewCanceled = false
+        pendingPreviewWatchdogJob?.cancel()
+        pendingPreviewWatchdogJob = null
+
+        val existingPreview = _callSession.value?.takeIf {
+            activeCall == null &&
+                it.transport == CallTransport.SIM &&
+                it.direction == CallDirection.OUTGOING &&
+                direction == CallDirection.OUTGOING
         }
 
         activeCallback?.let { prevCb ->
@@ -172,11 +251,16 @@ object SimCallManager {
         loggedCallLogId = null
         vibratedForCallId = -1
 
-        val direction = resolveDirection(call, rawState)
-        val callerDisplay = call.details?.callerDisplayName?.takeIf { it.isNotBlank() } ?: number
+        val callerDisplay = call.details?.callerDisplayName?.takeIf { it.isNotBlank() }
+            ?: existingPreview?.remoteDisplayName?.takeIf { it.isNotBlank() }
+            ?: number
         val lineLabel = SimPhoneAccountHelper.resolveLabelForHandle(ctx, call.details?.accountHandle)
-        val callId = callIdSeq.incrementAndGet()
-        val callLogId = UUID.randomUUID().toString()
+            .takeIf { it.isNotBlank() && it != "SIM" }
+            ?: existingPreview?.lineLabel
+            ?: SimPhoneAccountHelper.resolveLabelForHandle(ctx, call.details?.accountHandle)
+        val callId = existingPreview?.callId ?: callIdSeq.incrementAndGet()
+        val callLogId = existingPreview?.callLogId ?: UUID.randomUUID().toString()
+        val startedAtMs = existingPreview?.startedAtMs ?: System.currentTimeMillis()
         val mappedState = mapTelecomState(rawState, direction)
 
         val isHd = com.ipdial.service.CallAudioQualityHelper.isTelecomHdAudio(call.details)
@@ -184,14 +268,14 @@ object SimCallManager {
 
         val initialSession = CallSession(
             callId = callId,
-            accountId = call.details?.accountHandle?.id ?: "sim",
-            remoteUri = number,
+            accountId = call.details?.accountHandle?.id ?: existingPreview?.accountId ?: "sim",
+            remoteUri = number.ifBlank { existingPreview?.remoteUri.orEmpty() },
             remoteDisplayName = callerDisplay,
             direction = direction,
             state = mappedState,
             isOnHold = rawState == Call.STATE_HOLDING,
             callLogId = callLogId,
-            startedAtMs = System.currentTimeMillis(),
+            startedAtMs = startedAtMs,
             transport = CallTransport.SIM,
             lineLabel = lineLabel,
             isHdAudio = isHd
@@ -319,34 +403,28 @@ object SimCallManager {
 
         val session = _callSession.value
         if (liveCall != null && session != null && session.state != CallState.DISCONNECTED && session.state != CallState.IDLE) {
-            val isIncomingRinging = session.direction == CallDirection.INCOMING &&
-                (session.state == CallState.INCOMING || session.state == CallState.EARLY)
-            IncomingCallPresentationHelper.launchCallActivity(
+            IncomingCallPresentationHelper.launchActiveCallUi(
                 context = ctx,
-                callId = session.callId,
-                isIncomingRinging = isIncomingRinging,
+                session = session,
                 showDialpad = showDialpad
             )
-            CallPresentationTracker.markUiLaunchedForCall(session)
         }
     }
 
     fun onScreenTurnedOn(context: Context) {
         val session = _callSession.value ?: return
+        val isCallUiForeground = AppState.isCallActivityForeground ||
+            (AppState.isMainActivityForeground && CallPresentationTracker.isCallHostedInMainActivity(session))
         if (CallPresentationPolicy.shouldLaunchCallUiOnScreenWake(
                 hasActiveCall = hasActiveCall(),
-                isCallActivityForeground = AppState.isCallActivityForeground,
+                isCallActivityForeground = isCallUiForeground,
                 isKeyguardLocked = IncomingCallPresentationHelper.isKeyguardLocked(context)
             )
         ) {
-            val isIncomingRinging = session.direction == CallDirection.INCOMING &&
-                (session.state == CallState.INCOMING || session.state == CallState.EARLY)
-            IncomingCallPresentationHelper.launchCallActivity(
+            IncomingCallPresentationHelper.launchActiveCallUi(
                 context = context,
-                callId = session.callId,
-                isIncomingRinging = isIncomingRinging
+                session = session
             )
-            CallPresentationTracker.markUiLaunchedForCall(session)
         }
     }
 
@@ -404,16 +482,14 @@ object SimCallManager {
             Call.STATE_PULLING_CALL -> {
                 if (updated.direction == CallDirection.OUTGOING) {
                     ringtonePlayer?.stopRingtone()
-                    showCallNotificationStatic(ctx, updated.remoteDisplayName, updated.callId)
-                    IncomingCallPresentationHelper.launchCallActivityIfPolicyAllows(ctx, updated)
+                    presentOutgoingOrActiveCall(ctx, updated)
                 }
             }
             Call.STATE_DIALING,
             Call.STATE_CONNECTING -> {
                 _pendingAccountSelection.value = null
                 ringtonePlayer?.stopRingtone()
-                showCallNotificationStatic(ctx, updated.remoteDisplayName, updated.callId)
-                IncomingCallPresentationHelper.launchCallActivityIfPolicyAllows(ctx, updated)
+                presentOutgoingOrActiveCall(ctx, updated)
             }
             Call.STATE_ACTIVE -> {
                 _pendingAccountSelection.value = null
@@ -429,8 +505,7 @@ object SimCallManager {
                 }
                 // Keep persistent CallStyle ongoing notification alive across foreground/background/screen lock
                 // so SystemUI ongoing call chip and lockscreen always stay owned by DialDuo.
-                showCallNotificationStatic(ctx, updated.remoteDisplayName, updated.callId)
-                IncomingCallPresentationHelper.launchCallActivityIfPolicyAllows(ctx, updated)
+                presentOutgoingOrActiveCall(ctx, updated)
             }
             Call.STATE_HOLDING -> {
                 ringtonePlayer?.stopRingtone()
@@ -457,6 +532,20 @@ object SimCallManager {
         updateWakeLocks(ctx, updated, _audioDeviceMode.value)
     }
 
+    private fun presentOutgoingOrActiveCall(ctx: Context, session: CallSession) {
+        val launched = IncomingCallPresentationHelper.launchCallActivityIfPolicyAllows(ctx, session)
+        val shouldBanner = !launched &&
+            !AppState.isForeground &&
+            !IncomingCallPresentationHelper.isDeviceLockedOrScreenOff(ctx) &&
+            CallPresentationTracker.consumeInitialBackgroundBannerAlert(session)
+        showCallNotificationStatic(
+            context = ctx,
+            callerName = session.remoteDisplayName,
+            callId = session.callId,
+            alertBanner = shouldBanner
+        )
+    }
+
     private fun handleSelectPhoneAccountState(ctx: Context, call: Call, session: CallSession) {
         val now = System.currentTimeMillis()
         val recentPendingHandle = pendingOutgoingHandle?.takeIf {
@@ -466,8 +555,7 @@ object SimCallManager {
             pendingOutgoingHandle = null
             pendingOutgoingAtMs = 0L
             selectPhoneAccount(recentPendingHandle)
-            showCallNotificationStatic(ctx, session.remoteDisplayName, session.callId)
-            IncomingCallPresentationHelper.launchCallActivityIfPolicyAllows(ctx, session)
+            presentOutgoingOrActiveCall(ctx, session)
             return
         }
 
@@ -476,8 +564,7 @@ object SimCallManager {
         }
         if (detailHandle != null) {
             selectPhoneAccount(detailHandle)
-            showCallNotificationStatic(ctx, session.remoteDisplayName, session.callId)
-            IncomingCallPresentationHelper.launchCallActivityIfPolicyAllows(ctx, session)
+            presentOutgoingOrActiveCall(ctx, session)
             return
         }
 
@@ -508,8 +595,7 @@ object SimCallManager {
         }
         if (autoHandle != null) {
             selectPhoneAccount(autoHandle)
-            showCallNotificationStatic(ctx, session.remoteDisplayName, session.callId)
-            IncomingCallPresentationHelper.launchCallActivityIfPolicyAllows(ctx, session)
+            presentOutgoingOrActiveCall(ctx, session)
             return
         }
 
@@ -521,15 +607,13 @@ object SimCallManager {
                 simLines = sims
             )
             showCallNotificationStatic(ctx, session.remoteDisplayName, session.callId)
-            IncomingCallPresentationHelper.launchCallActivity(
+            IncomingCallPresentationHelper.launchActiveCallUi(
                 context = ctx,
-                callId = session.callId,
-                isIncomingRinging = false
+                session = session
             )
             CallPresentationTracker.markUiLaunchedForCall(session)
         } else {
-            showCallNotificationStatic(ctx, session.remoteDisplayName, session.callId)
-            IncomingCallPresentationHelper.launchCallActivityIfPolicyAllows(ctx, session)
+            presentOutgoingOrActiveCall(ctx, session)
         }
     }
 
@@ -634,7 +718,11 @@ object SimCallManager {
 
     fun hangup() {
         ringtonePlayer?.stopRingtone()
-        val call = activeCall ?: return
+        val call = activeCall
+        if (call == null) {
+            cancelPendingOutgoingPreview()
+            return
+        }
         val state = getTelecomState(call)
         try {
             if (state == Call.STATE_RINGING) {

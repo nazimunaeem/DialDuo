@@ -16,6 +16,12 @@ import androidx.activity.viewModels
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -86,6 +92,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -162,6 +169,8 @@ object AppState {
     // Mirrors the "Disable proximity sensor" setting so the SIP service can skip the
     // proximity wake lock without touching DataStore from the service thread.
     @Volatile var disableProximitySensor = false
+    @Volatile var cachedThemeMode: com.ipdial.data.model.ThemeMode? = null
+    @Volatile var cachedFontMultiplier: Float? = null
     var currentActivityRef: java.lang.ref.WeakReference<android.app.Activity>? = null
 }
 
@@ -217,6 +226,9 @@ class MainActivity : ComponentActivity() {
     private var lastNewIntentAction: String? = null
     private val reopenTick = mutableStateOf(0)
     private val pendingTabNavRequest = mutableStateOf<Pair<String, Int>?>(null)
+    private val callOverlayShowTick = mutableIntStateOf(0)
+    private val callOverlayDialpadTick = mutableIntStateOf(0)
+    private var initialCallOverlayDialpad = false
 
     private fun requestTabNavigation(route: String) {
         val nextTick = (pendingTabNavRequest.value?.second ?: 0) + 1
@@ -269,13 +281,19 @@ class MainActivity : ComponentActivity() {
         }
         com.ipdial.service.SipService.checkRegistration(this)
         val session = currentLiveSession()
-        if (isScheduledAlertPresentationActive()) {
-            applyLockScreenFlags()
-        } else {
-            clearLockScreenFlags()
+        val hostedHere = isCallScreenVisible(session) &&
+            com.ipdial.service.CallPresentationTracker.isCallHostedInMainActivity(session)
+        when {
+            isScheduledAlertPresentationActive() -> applyLockScreenFlags(turnScreenOn = true)
+            hostedHere -> applyLockScreenFlags(turnScreenOn = false)
+            else -> clearLockScreenFlags()
         }
         if (isCallScreenVisible(session) && session != null) {
-            com.ipdial.service.IncomingCallPresentationHelper.launchCallActivityIfPolicyAllows(this, session)
+            if (hostedHere) {
+                com.ipdial.service.CallPresentationTracker.onCallUiForegrounded(session)
+            } else {
+                com.ipdial.service.IncomingCallPresentationHelper.launchCallActivityIfPolicyAllows(this, session)
+            }
         }
     }
 
@@ -298,6 +316,19 @@ class MainActivity : ComponentActivity() {
         ) {
             leftAppToBackground = true
             lastNewIntentAction = null
+            com.ipdial.service.CallPresentationTracker.markUserMinimizedBeforeCallUi()
+            val liveSession = currentLiveSession()
+            if (isCallScreenVisible(liveSession) && liveSession != null &&
+                !com.ipdial.service.IncomingCallPresentationHelper.isDeviceLockedOrScreenOff(this) &&
+                com.ipdial.service.CallPresentationTracker.consumeInitialBackgroundBannerAlert(liveSession)
+            ) {
+                com.ipdial.service.showCallNotificationStatic(
+                    context = applicationContext,
+                    callerName = liveSession.remoteDisplayName,
+                    callId = liveSession.callId,
+                    alertBanner = true
+                )
+            }
         }
     }
 
@@ -374,14 +405,21 @@ class MainActivity : ComponentActivity() {
             val activeScheduledAlert by ScheduledCallAlertState.activeAlert.collectAsState()
             val localView = LocalView.current
 
-            LaunchedEffect(callSession, activeScheduledAlert) {
+            LaunchedEffect(callSession?.callId, callSession?.state, activeScheduledAlert) {
                 val activity = localView.context as? MainActivity
                 activity?.updateVolumeControlStream(callSession)
-                if (activeScheduledAlert != null) {
-                    activity?.applyLockScreenFlags()
-                } else {
-                    activity?.clearLockScreenFlags()
+                val hostedHere = isCallScreenVisible(callSession) &&
+                    com.ipdial.service.CallPresentationTracker.isCallHostedInMainActivity(callSession)
+                when {
+                    activeScheduledAlert != null -> activity?.applyLockScreenFlags(turnScreenOn = true)
+                    hostedHere -> activity?.applyLockScreenFlags(turnScreenOn = false)
+                    else -> activity?.clearLockScreenFlags()
                 }
+            }
+
+            LaunchedEffect(themeMode, fontMultiplier) {
+                AppState.cachedThemeMode = themeMode
+                AppState.cachedFontMultiplier = fontMultiplier
             }
 
             IPDialTheme(
@@ -391,7 +429,10 @@ class MainActivity : ComponentActivity() {
                 IPDialApp(
                     reopenTrigger = reopenTick.value,
                     tabNavRequest = pendingTabNavRequest.value,
-                    onTabNavHandled = { pendingTabNavRequest.value = null }
+                    onTabNavHandled = { pendingTabNavRequest.value = null },
+                    callOverlayShowTrigger = callOverlayShowTick.intValue,
+                    initialCallOverlayDialpad = initialCallOverlayDialpad,
+                    callOverlayDialpadTrigger = callOverlayDialpadTick.intValue
                 )
 
                 val pendingDefaultDialerCall by vm.pendingDefaultDialerCall.collectAsState()
@@ -501,17 +542,20 @@ class MainActivity : ComponentActivity() {
         handleIntent(intent)
     }
 
-    private fun applyLockScreenFlags() {
+    private fun applyLockScreenFlags(turnScreenOn: Boolean = true) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
             setShowWhenLocked(true)
-            setTurnScreenOn(true)
+            setTurnScreenOn(turnScreenOn)
         }
         @Suppress("DEPRECATION")
-        window.addFlags(
-            android.view.WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
-            android.view.WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON or
-            android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
-        )
+        val flagsToAdd = android.view.WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
+            android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON or
+            if (turnScreenOn) android.view.WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON else 0
+        window.addFlags(flagsToAdd)
+        if (!turnScreenOn) {
+            @Suppress("DEPRECATION")
+            window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON)
+        }
     }
 
     private fun clearLockScreenFlags() {
@@ -539,12 +583,28 @@ class MainActivity : ComponentActivity() {
                 vm.hangup()
             } else if (i.action == "com.ipdial.ACTION_INCOMING_CALL" || i.action == "com.ipdial.ACTION_SHOW_CALL") {
                 val session = currentLiveSession()
+                val showDialpadExtra = i.getBooleanExtra(
+                    com.ipdial.service.CallPresentationPolicy.EXTRA_SHOW_DIALPAD,
+                    false
+                )
                 if (isCallScreenVisible(session) && session != null) {
-                    com.ipdial.service.IncomingCallPresentationHelper.launchCallActivity(
-                        context = this,
-                        callId = session.callId,
-                        isIncomingRinging = i.action == "com.ipdial.ACTION_INCOMING_CALL"
-                    )
+                    if (com.ipdial.service.CallPresentationTracker.isCallHostedInMainActivity(session)) {
+                        callOverlayShowTick.intValue += 1
+                        if (showDialpadExtra) {
+                            initialCallOverlayDialpad = true
+                            callOverlayDialpadTick.intValue += 1
+                        }
+                        if (i.action == "com.ipdial.ACTION_INCOMING_CALL") {
+                            applyLockScreenFlags(turnScreenOn = true)
+                        }
+                    } else {
+                        com.ipdial.service.IncomingCallPresentationHelper.launchCallActivity(
+                            context = this,
+                            callId = session.callId,
+                            isIncomingRinging = i.action == "com.ipdial.ACTION_INCOMING_CALL",
+                            showDialpad = showDialpadExtra
+                        )
+                    }
                 }
             } else if (i.action == CallSchedulerManager.ACTION_SCHEDULED_CALL_ALERT) {
                 val callId = i.getStringExtra(CallSchedulerManager.EXTRA_SCHEDULED_CALL_ID).orEmpty()
@@ -606,10 +666,14 @@ class MainActivity : ComponentActivity() {
             } else if (i.action == Intent.ACTION_CALL_BUTTON) {
                 val activeSession = currentLiveSession()
                 if (isCallScreenVisible(activeSession) && activeSession != null) {
-                    com.ipdial.service.IncomingCallPresentationHelper.launchCallActivityIfPolicyAllows(
-                        context = this,
-                        session = activeSession
-                    )
+                    if (com.ipdial.service.CallPresentationTracker.isCallHostedInMainActivity(activeSession)) {
+                        callOverlayShowTick.intValue += 1
+                    } else {
+                        com.ipdial.service.IncomingCallPresentationHelper.launchCallActivityIfPolicyAllows(
+                            context = this,
+                            session = activeSession
+                        )
+                    }
                 } else {
                     if (vm.dialString.value.text.isBlank()) {
                         val lastNum = vm.lastDialedNumber.value
@@ -745,7 +809,10 @@ sealed class NavDest(val route: String, val label: String, val icon: ImageVector
 fun IPDialApp(
     reopenTrigger: Int = 0,
     tabNavRequest: Pair<String, Int>? = null,
-    onTabNavHandled: () -> Unit = {}
+    onTabNavHandled: () -> Unit = {},
+    callOverlayShowTrigger: Int = 0,
+    initialCallOverlayDialpad: Boolean = false,
+    callOverlayDialpadTrigger: Int = 0
 ) {
     val vm: SipViewModel = viewModel()
     val callSession by vm.callSession.collectAsState()
@@ -884,6 +951,39 @@ fun IPDialApp(
 
     val isGlass = com.ipdial.ui.theme.LocalGlassMode.current != com.ipdial.ui.theme.GlassMode.None
     val context = androidx.compose.ui.platform.LocalContext.current
+    val isHostedInMain = isCallScreenVisible(callSession) &&
+        com.ipdial.service.CallPresentationTracker.isCallHostedInMainActivity(callSession)
+    var inAppCallVisible by remember { mutableStateOf(false) }
+    var lastHostedSession by remember { mutableStateOf<CallSession?>(null) }
+    var lastOpenedCallId by remember { mutableIntStateOf(-1) }
+
+    LaunchedEffect(isHostedInMain, callSession?.callId) {
+        val active = callSession
+        if (isHostedInMain && active != null) {
+            lastHostedSession = active
+            if (lastOpenedCallId != active.callId) {
+                lastOpenedCallId = active.callId
+                showMenuBottomSheet = false
+                inAppCallVisible = true
+                com.ipdial.service.CallPresentationTracker.onCallUiForegrounded(active)
+            }
+        } else {
+            inAppCallVisible = false
+            if (active == null || active.state == CallState.DISCONNECTED || active.state == CallState.IDLE) {
+                lastOpenedCallId = -1
+            }
+        }
+    }
+
+    LaunchedEffect(callOverlayShowTrigger) {
+        val active = callSession
+        if (callOverlayShowTrigger > 0 && isHostedInMain && active != null) {
+            lastHostedSession = active
+            showMenuBottomSheet = false
+            inAppCallVisible = true
+            com.ipdial.service.CallPresentationTracker.onCallUiForegrounded(active)
+        }
+    }
 
     LaunchedEffect(callSession?.callId, callSession?.state) {
         val activeSession = callSession
@@ -895,6 +995,8 @@ fun IPDialApp(
         }
     }
 
+    val showingInAppOverlay = inAppCallVisible && isHostedInMain && callSession != null
+
     Box(modifier = Modifier.fillMaxSize()) {
         AppScaffold(
             vm = vm,
@@ -905,21 +1007,29 @@ fun IPDialApp(
             activeScheduledAlert = activeScheduledAlert,
             showFullIncomingScreen = showFullIncomingScreen,
             isMenuOpen = showMenuBottomSheet,
+            showReturnToCallBanner = isCallScreenVisible(callSession) && (!isHostedInMain || !inAppCallVisible),
             onOpenMenu = { showMenuBottomSheet = true },
             onShowFullIncoming = {
                 val activeSession = callSession
                 if (activeSession != null) {
-                    com.ipdial.service.IncomingCallPresentationHelper.launchCallActivity(
-                        context = context,
-                        callId = activeSession.callId,
-                        isIncomingRinging = activeSession.direction == CallDirection.INCOMING &&
-                            (activeSession.state == CallState.INCOMING || activeSession.state == CallState.EARLY)
-                    )
+                    if (com.ipdial.service.CallPresentationTracker.isCallHostedInMainActivity(activeSession)) {
+                        lastHostedSession = activeSession
+                        showMenuBottomSheet = false
+                        inAppCallVisible = true
+                        com.ipdial.service.CallPresentationTracker.onCallUiForegrounded(activeSession)
+                    } else {
+                        com.ipdial.service.IncomingCallPresentationHelper.launchCallActivity(
+                            context = context,
+                            callId = activeSession.callId,
+                            isIncomingRinging = activeSession.direction == CallDirection.INCOMING &&
+                                (activeSession.state == CallState.INCOMING || activeSession.state == CallState.EARLY)
+                        )
+                    }
                 }
             }
         )
 
-        if (showMenuBottomSheet) {
+        if (showMenuBottomSheet && !showingInAppOverlay) {
             AppMenuBottomSheet(
                 onDismissRequest = { showMenuBottomSheet = false },
                 onNavigate = { route ->
@@ -934,6 +1044,55 @@ fun IPDialApp(
                     }
                 },
                 vm = vm
+            )
+        }
+
+        val pendingSimSelection by com.ipdial.service.sim.SimCallManager.pendingAccountSelection.collectAsState()
+        val overlaySession = if (showingInAppOverlay) callSession else lastHostedSession
+
+        AnimatedVisibility(
+            visible = showingInAppOverlay,
+            enter = fadeIn(animationSpec = tween(durationMillis = 190)) +
+                slideInVertically(
+                    animationSpec = tween(durationMillis = 230),
+                    initialOffsetY = { fullHeight -> fullHeight / 10 }
+                ),
+            exit = fadeOut(animationSpec = tween(durationMillis = 160)) +
+                slideOutVertically(
+                    animationSpec = tween(durationMillis = 190),
+                    targetOffsetY = { fullHeight -> fullHeight / 10 }
+                )
+        ) {
+            val active = overlaySession
+            if (active != null) {
+                BackHandler(enabled = showingInAppOverlay) {
+                    inAppCallVisible = false
+                }
+                if (active.direction == CallDirection.INCOMING &&
+                    (active.state == CallState.INCOMING || active.state == CallState.EARLY)
+                ) {
+                    IncomingCallScreen(vm = vm, session = active)
+                } else {
+                    CallScreen(
+                        vm = vm,
+                        session = active,
+                        initialShowDialpad = initialCallOverlayDialpad,
+                        dialpadRequestTick = callOverlayDialpadTrigger
+                    )
+                }
+            }
+        }
+
+        pendingSimSelection?.let { pending ->
+            com.ipdial.ui.components.AccountSelectionDialog(
+                pendingNumber = pending.number,
+                pendingDisplayName = pending.displayName,
+                simLines = pending.simLines,
+                enabledAccounts = emptyList(),
+                title = "Select SIM Card",
+                onSimSelected = { sim -> com.ipdial.service.sim.SimCallManager.selectPhoneAccount(sim.handle) },
+                onAccountSelected = {},
+                onDismiss = { com.ipdial.service.sim.SimCallManager.cancelAccountSelection() }
             )
         }
     }
@@ -973,6 +1132,7 @@ fun AppScaffold(
     activeScheduledAlert: ScheduledCall?,
     showFullIncomingScreen: Boolean,
     isMenuOpen: Boolean = false,
+    showReturnToCallBanner: Boolean = false,
     onOpenMenu: () -> Unit,
     onShowFullIncoming: () -> Unit
 ) {
@@ -991,6 +1151,7 @@ fun AppScaffold(
             callSession = callSession,
             activeScheduledAlert = activeScheduledAlert,
             showFullIncomingScreen = showFullIncomingScreen,
+            showReturnToCallBanner = showReturnToCallBanner,
             onOpenMenu = onOpenMenu,
             onShowFullIncoming = onShowFullIncoming
         )
@@ -1025,6 +1186,7 @@ fun AppMainContent(
     callSession: CallSession?,
     activeScheduledAlert: ScheduledCall?,
     showFullIncomingScreen: Boolean,
+    showReturnToCallBanner: Boolean = false,
     onOpenMenu: () -> Unit,
     onShowFullIncoming: () -> Unit
 ) {
@@ -1041,11 +1203,11 @@ fun AppMainContent(
             )
         } else {
             // Keep AppNavHost permanently mounted so History/Dialpad/Contacts state
-            // is never destroyed when CallActivity opens over MainActivity.
+            // is never destroyed while a call overlay is shown.
             AppNavHost(vm, navController, pagerState, innerPadding, onOpenMenu)
         }
 
-        if (hasActiveCall && callSession != null && activeScheduledAlert == null) {
+        if (showReturnToCallBanner && hasActiveCall && callSession != null && activeScheduledAlert == null) {
             val label = vm.cleanDisplayName(callSession.remoteDisplayName, callSession.remoteUri)
             val statusLabel = when (callSession.state) {
                 CallState.INCOMING, CallState.EARLY -> "Incoming call"

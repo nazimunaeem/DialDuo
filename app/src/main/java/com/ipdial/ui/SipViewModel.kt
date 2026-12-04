@@ -83,7 +83,10 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
-class SipViewModel(app: Application) : AndroidViewModel(app) {
+class SipViewModel @JvmOverloads constructor(
+    app: Application,
+    private val callUiOnly: Boolean = false
+) : AndroidViewModel(app) {
 
     private val SUPPORTED_BALANCE_DOMAINS = listOf("sip.amarip.net", "billing.amarip.net", "103.170.231.10", "billing.webvoice.net", "103.129.202.202")
 
@@ -131,7 +134,7 @@ class SipViewModel(app: Application) : AndroidViewModel(app) {
         .stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
     val themeMode: StateFlow<ThemeMode> = repo.themeMode
-        .stateIn(viewModelScope, SharingStarted.Eagerly, ThemeMode.System)
+        .stateIn(viewModelScope, SharingStarted.Eagerly, AppState.cachedThemeMode ?: ThemeMode.System)
         
     val dndEnabled: StateFlow<Boolean> = repo.dndEnabled
         .stateIn(viewModelScope, SharingStarted.Eagerly, false)
@@ -143,7 +146,7 @@ class SipViewModel(app: Application) : AndroidViewModel(app) {
         .stateIn(viewModelScope, SharingStarted.Eagerly, true)
 
     val fontSizeMultiplier: StateFlow<Float> = repo.fontSizeMultiplier
-        .stateIn(viewModelScope, SharingStarted.Eagerly, 1.0f)
+        .stateIn(viewModelScope, SharingStarted.Eagerly, AppState.cachedFontMultiplier ?: 1.0f)
         
     val appIconAlias: StateFlow<String> = repo.appIconAlias
         .stateIn(viewModelScope, SharingStarted.Eagerly, "Default")
@@ -651,9 +654,13 @@ class SipViewModel(app: Application) : AndroidViewModel(app) {
 
     private val _deviceCallLog = MutableStateFlow<List<CallLogEntry>>(emptyList())
 
-    val callLog: StateFlow<List<CallLogEntry>> = combine(logRepo.entries, _deviceCallLog) { appEntries, deviceEntries ->
-        mergeCallLogs(appEntries, deviceEntries)
-    }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+    val callLog: StateFlow<List<CallLogEntry>> = if (callUiOnly) {
+        MutableStateFlow<List<CallLogEntry>>(emptyList()).asStateFlow()
+    } else {
+        combine(logRepo.entries, _deviceCallLog) { appEntries, deviceEntries ->
+            mergeCallLogs(appEntries, deviceEntries)
+        }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+    }
 
     // Dialer state
     private val _dialString = MutableStateFlow(TextFieldValue(""))
@@ -712,40 +719,42 @@ class SipViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     init {
-        refreshSimAccounts()
-        try {
-            val sm = getApplication<Application>().getSystemService(SubscriptionManager::class.java)
-            if (sm != null) {
-                val listener = object : SubscriptionManager.OnSubscriptionsChangedListener() {
-                    override fun onSubscriptionsChanged() {
-                        refreshSimAccounts()
+        if (!callUiOnly) {
+            refreshSimAccounts()
+            try {
+                val sm = getApplication<Application>().getSystemService(SubscriptionManager::class.java)
+                if (sm != null) {
+                    val listener = object : SubscriptionManager.OnSubscriptionsChangedListener() {
+                        override fun onSubscriptionsChanged() {
+                            refreshSimAccounts()
+                        }
                     }
+                    sm.addOnSubscriptionsChangedListener(listener)
+                    subscriptionsChangedListener = listener
+                    subscriptionManager = sm
                 }
-                sm.addOnSubscriptionsChangedListener(listener)
-                subscriptionsChangedListener = listener
-                subscriptionManager = sm
+            } catch (_: Throwable) {
+                // READ_PHONE_STATE missing or telephony unavailable — manual refresh still works.
             }
-        } catch (_: Throwable) {
-            // READ_PHONE_STATE missing or telephony unavailable — manual refresh still works.
+            try {
+                getApplication<Application>().contentResolver.registerContentObserver(
+                    CallLog.Calls.CONTENT_URI,
+                    true,
+                    callLogObserver
+                )
+            } catch (_: Throwable) {}
+            ensureContactsObserverRegistered()
+            refreshCallHistory()
+            viewModelScope.launch {
+                val savedLine = repo.lastDialLineId.first()
+                if (!savedLine.isNullOrBlank() && _selectedAccountId.value == null) {
+                    _selectedAccountId.value = savedLine
+                    refreshSimAccounts()
+                }
+            }
         }
-        try {
-            getApplication<Application>().contentResolver.registerContentObserver(
-                CallLog.Calls.CONTENT_URI,
-                true,
-                callLogObserver
-            )
-        } catch (_: Throwable) {}
-        ensureContactsObserverRegistered()
-        refreshCallHistory()
         viewModelScope.launch {
             repo.disableProximitySensor.collect { AppState.disableProximitySensor = it }
-        }
-        viewModelScope.launch {
-            val savedLine = repo.lastDialLineId.first()
-            if (!savedLine.isNullOrBlank() && _selectedAccountId.value == null) {
-                _selectedAccountId.value = savedLine
-                refreshSimAccounts()
-            }
         }
         viewModelScope.launch {
             contactsRepo.allContacts.collect { _contacts.value = it }
@@ -768,10 +777,12 @@ class SipViewModel(app: Application) : AndroidViewModel(app) {
                 }
             }
         }
-        viewModelScope.launch {
-            accounts.collect { accList ->
-                accList.filter { it.isEnabled }.forEach { acc ->
-                    fetchBalance(acc)
+        if (!callUiOnly) {
+            viewModelScope.launch {
+                accounts.collect { accList ->
+                    accList.filter { it.isEnabled }.forEach { acc ->
+                        fetchBalance(acc)
+                    }
                 }
             }
         }
@@ -953,14 +964,25 @@ class SipViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
 
-        if (AppState.isMainActivityForeground) {
+        val launchedFromMainUi = AppState.isMainActivityForeground
+        if (launchedFromMainUi) {
             com.ipdial.service.CallPresentationTracker.prepareOutgoingCallFromMainApp()
         }
         val placed = SimPhoneAccountHelper.placeSimCall(app, rawInput, simLine)
         if (!placed) {
+            SimCallManager.cancelPendingOutgoingPreview()
             com.ipdial.service.CallPresentationTracker.onCallEndedCleanup()
             Toast.makeText(app, "Unable to start SIM call on ${simLine.label}", Toast.LENGTH_SHORT).show()
             return
+        }
+        if (launchedFromMainUi && DefaultDialerHelper.isDefaultDialer(app)) {
+            val matchedName = findContactByNumber(cleanNum)?.name ?: ""
+            SimCallManager.startPendingOutgoingPreview(
+                ctx = app,
+                number = cleanNum,
+                displayName = matchedName,
+                simLine = simLine
+            )
         }
         _dialString.value = TextFieldValue("")
         rememberDialLine(simLine.id)

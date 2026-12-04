@@ -22,12 +22,19 @@ class SimCallActionReceiver : BroadcastReceiver() {
         when (action) {
             ACTION_SIM_ANSWER -> {
                 SimCallManager.answerCall()
-                val callId = SimCallManager.callSession.value?.callId ?: -1
-                IncomingCallPresentationHelper.launchCallActivity(
-                    context = context,
-                    callId = callId,
-                    isIncomingRinging = false
-                )
+                val session = SimCallManager.callSession.value
+                if (session != null) {
+                    IncomingCallPresentationHelper.launchActiveCallUi(
+                        context = context,
+                        session = session
+                    )
+                } else {
+                    IncomingCallPresentationHelper.launchCallActivity(
+                        context = context,
+                        callId = -1,
+                        isIncomingRinging = false
+                    )
+                }
             }
             ACTION_SIM_DECLINE,
             ACTION_SIM_HANGUP -> {

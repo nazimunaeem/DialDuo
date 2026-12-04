@@ -5,4 +5,21 @@
         <item name="android:navigationBarColor">@android:color/transparent</item>
         <item name="android:windowLightStatusBar">true</item>
     </style>
+
+    <style name="CallActivityWindowAnimations" parent="@android:style/Animation.Activity">
+        <item name="android:activityOpenEnterAnimation">@anim/call_fade_in</item>
+        <item name="android:activityOpenExitAnimation">@anim/call_fade_out</item>
+        <item name="android:activityCloseEnterAnimation">@anim/call_fade_in</item>
+        <item name="android:activityCloseExitAnimation">@anim/call_fade_out</item>
+        <item name="android:taskOpenEnterAnimation">@anim/call_fade_in</item>
+        <item name="android:taskOpenExitAnimation">@anim/call_fade_out</item>
+        <item name="android:taskToFrontEnterAnimation">@anim/call_fade_in</item>
+        <item name="android:taskToFrontExitAnimation">@anim/call_fade_out</item>
+    </style>
+
+    <style name="Theme.IPDial.Call" parent="Theme.IPDial">
+        <item name="android:windowDisablePreview">true</item>
+        <item name="android:windowBackground">#FF121418</item>
+        <item name="android:windowAnimationStyle">@style/CallActivityWindowAnimations</item>
+    </style>
 </resources>

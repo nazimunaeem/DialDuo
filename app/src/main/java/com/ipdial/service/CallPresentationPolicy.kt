@@ -19,12 +19,19 @@ object CallPresentationPolicy {
         isCallActivityForeground: Boolean,
         isMainActivityForeground: Boolean,
         isKeyguardLocked: Boolean,
-        isScreenInteractive: Boolean
+        isScreenInteractive: Boolean,
+        startedFromAppUi: Boolean = false,
+        hostedInMainActivity: Boolean = false
     ): Boolean {
         if (session == null ||
             session.state == CallState.DISCONNECTED ||
             session.state == CallState.IDLE
         ) {
+            return false
+        }
+        // Calls started while DialDuo is open are rendered directly inside MainActivity
+        // with an in-app transition rather than launching CallActivity as a separate task.
+        if (hostedInMainActivity) {
             return false
         }
         if (isCallActivityForeground || alreadyLaunchedForCall) {
@@ -39,9 +46,14 @@ object CallPresentationPolicy {
             // the high-priority CallStyle heads-up notification.
             isKeyguardLocked || !isScreenInteractive || isMainActivityForeground
         } else {
-            // Outgoing calls (DIALING/CONNECTING/CONFIRMED) and answered calls should
-            // present CallActivity once per call if not already on screen.
-            true
+            // If the user started this outgoing call from DialDuo's UI and then minimized
+            // or switched to another app before CallActivity opened, keep them in their
+            // chosen app and rely on the ongoing call banner notification instead.
+            if (startedFromAppUi && !isMainActivityForeground && !isKeyguardLocked && isScreenInteractive) {
+                false
+            } else {
+                true
+            }
         }
     }
 
@@ -100,7 +112,15 @@ object CallPresentationTracker {
         private set
 
     @Volatile
+    var hostedInMainActivity: Boolean = false
+        private set
+
+    @Volatile
     var userLeftCallTaskMidCall: Boolean = false
+        private set
+
+    @Volatile
+    var userMinimizedBeforeCallUi: Boolean = false
         private set
 
     @Volatile
@@ -113,6 +133,9 @@ object CallPresentationTracker {
     private var launchedUiForCallKey: String? = null
 
     @Volatile
+    private var bannerAlertedForCallKey: String? = null
+
+    @Volatile
     private var lastCallLaunchRequestedAtMs: Long = 0L
 
     @Volatile
@@ -120,9 +143,18 @@ object CallPresentationTracker {
 
     fun callKeyFor(session: CallSession): String = "${session.transport.name}:${session.callId}"
 
-    fun prepareOutgoingCallFromMainApp() {
-        outgoingFromAppPreparedAtMs = System.currentTimeMillis()
-        lastCallLaunchRequestedAtMs = System.currentTimeMillis()
+    fun prepareOutgoingCallFromMainApp(nowMs: Long = System.currentTimeMillis()) {
+        outgoingFromAppPreparedAtMs = nowMs
+        userMinimizedBeforeCallUi = false
+    }
+
+    fun isOutgoingPreparationPending(nowMs: Long = System.currentTimeMillis()): Boolean =
+        (nowMs - outgoingFromAppPreparedAtMs) in 0L..OUTGOING_FROM_APP_WINDOW_MS
+
+    fun markUserMinimizedBeforeCallUi(nowMs: Long = System.currentTimeMillis()) {
+        if (isOutgoingPreparationPending(nowMs)) {
+            userMinimizedBeforeCallUi = true
+        }
     }
 
     fun onCallStarted(
@@ -139,9 +171,16 @@ object CallPresentationTracker {
         }
         trackedCallKey = key
         startedFromAppUi = isMainActivityForeground || preparedFromMainApp
-        userLeftCallTaskMidCall = false
+        hostedInMainActivity = startedFromAppUi
+        userLeftCallTaskMidCall = userMinimizedBeforeCallUi && startedFromAppUi
         launchedUiForCallKey = null
+        bannerAlertedForCallKey = null
         suppressNextMainReopen = false
+    }
+
+    fun isCallHostedInMainActivity(session: CallSession?): Boolean {
+        if (session == null) return false
+        return trackedCallKey == callKeyFor(session) && hostedInMainActivity
     }
 
     fun hasLaunchedUiForCall(session: CallSession): Boolean =
@@ -150,6 +189,19 @@ object CallPresentationTracker {
     fun markUiLaunchedForCall(session: CallSession, nowMs: Long = System.currentTimeMillis()) {
         launchedUiForCallKey = callKeyFor(session)
         lastCallLaunchRequestedAtMs = nowMs
+    }
+
+    fun onCallUiForegrounded(session: CallSession) {
+        if (bannerAlertedForCallKey == callKeyFor(session)) {
+            bannerAlertedForCallKey = null
+        }
+    }
+
+    fun consumeInitialBackgroundBannerAlert(session: CallSession): Boolean {
+        val key = callKeyFor(session)
+        if (bannerAlertedForCallKey == key) return false
+        bannerAlertedForCallKey = key
+        return true
     }
 
     fun markLaunchRequested(nowMs: Long = System.currentTimeMillis()) {
@@ -179,8 +231,11 @@ object CallPresentationTracker {
         if (callKey == null || trackedCallKey == callKey) {
             trackedCallKey = null
             launchedUiForCallKey = null
+            bannerAlertedForCallKey = null
             startedFromAppUi = false
+            hostedInMainActivity = false
             userLeftCallTaskMidCall = false
+            userMinimizedBeforeCallUi = false
             lastCallLaunchRequestedAtMs = 0L
             outgoingFromAppPreparedAtMs = 0L
         }
