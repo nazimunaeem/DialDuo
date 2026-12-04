@@ -62,23 +62,59 @@ object CallPresentationPolicy {
             session.state != CallState.DISCONNECTED &&
             session.state != CallState.IDLE
 
-    fun shouldShowMinimizedSimBannerNotification(
-        session: CallSession?,
-        isAppForeground: Boolean,
-        isCallUiLaunching: Boolean,
-        isDeviceLockedOrScreenOff: Boolean
-    ): Boolean {
-        if (session == null ||
-            session.transport != com.ipdial.data.model.CallTransport.SIM ||
-            session.state == CallState.DISCONNECTED ||
-            session.state == CallState.IDLE
-        ) {
-            return false
+    data class OngoingNotificationText(
+        val callerTitle: String,
+        val secondaryLine: String
+    )
+
+    fun formatOngoingCallNotificationText(
+        session: CallSession,
+        callerNameOverride: String = ""
+    ): OngoingNotificationText {
+        val isSimCall = session.transport == com.ipdial.data.model.CallTransport.SIM
+        val callerTitle = callerNameOverride.ifBlank { session.remoteDisplayName }.ifBlank {
+            session.remoteUri.removePrefix("sip:").substringBefore("@")
+        }.ifBlank { "Unknown" }
+
+        val statusText = when {
+            session.isOnHold -> "On Hold"
+            session.state == CallState.CONFIRMED -> "Active Call"
+            session.state == CallState.CALLING -> "Calling..."
+            session.state == CallState.EARLY -> "Ringing..."
+            session.state == CallState.CONNECTING -> "Connecting..."
+            else -> "Active Call"
         }
-        val isIncomingRinging = session.direction == CallDirection.INCOMING &&
-            (session.state == CallState.INCOMING || session.state == CallState.EARLY)
-        if (isIncomingRinging) return false
-        return !isAppForeground && !isCallUiLaunching && !isDeviceLockedOrScreenOff
+
+        val simLabel = if (isSimCall) session.lineLabel.trim() else ""
+        val secondaryLine = when {
+            simLabel.isNotBlank() && session.state == CallState.CONFIRMED && !session.isOnHold -> simLabel
+            simLabel.isNotBlank() -> "$simLabel · $statusText"
+            else -> statusText
+        }
+        return OngoingNotificationText(
+            callerTitle = callerTitle,
+            secondaryLine = secondaryLine
+        )
+    }
+
+    fun formatIncomingCallNotificationText(
+        session: CallSession,
+        callerNameOverride: String = ""
+    ): OngoingNotificationText {
+        val isSimCall = session.transport == com.ipdial.data.model.CallTransport.SIM
+        val callerTitle = callerNameOverride.ifBlank { session.remoteDisplayName }.ifBlank {
+            session.remoteUri.removePrefix("sip:").substringBefore("@")
+        }.ifBlank { "Unknown" }
+        val simLabel = if (isSimCall) session.lineLabel.trim() else ""
+        val secondaryLine = if (simLabel.isNotBlank()) {
+            "$simLabel · Incoming Call"
+        } else {
+            "Incoming Call"
+        }
+        return OngoingNotificationText(
+            callerTitle = callerTitle,
+            secondaryLine = secondaryLine
+        )
     }
 
     fun shouldCancelCallNotificationsFromSip(hasActiveSimCall: Boolean): Boolean =
@@ -155,9 +191,6 @@ object CallPresentationTracker {
     private var launchedUiForCallKey: String? = null
 
     @Volatile
-    private var bannerAlertedForCallKey: String? = null
-
-    @Volatile
     private var lastCallLaunchRequestedAtMs: Long = 0L
 
     @Volatile
@@ -196,7 +229,6 @@ object CallPresentationTracker {
         hostedInMainActivity = startedFromAppUi
         userLeftCallTaskMidCall = userMinimizedBeforeCallUi && startedFromAppUi
         launchedUiForCallKey = null
-        bannerAlertedForCallKey = null
         suppressNextMainReopen = false
     }
 
@@ -215,16 +247,6 @@ object CallPresentationTracker {
 
     fun onCallUiForegrounded(session: CallSession) {
         lastCallLaunchRequestedAtMs = 0L
-        if (bannerAlertedForCallKey == callKeyFor(session)) {
-            bannerAlertedForCallKey = null
-        }
-    }
-
-    fun consumeInitialBackgroundBannerAlert(session: CallSession): Boolean {
-        val key = callKeyFor(session)
-        if (bannerAlertedForCallKey == key) return false
-        bannerAlertedForCallKey = key
-        return true
     }
 
     fun markLaunchRequested(nowMs: Long = System.currentTimeMillis()) {
@@ -254,7 +276,6 @@ object CallPresentationTracker {
         if (callKey == null || trackedCallKey == callKey) {
             trackedCallKey = null
             launchedUiForCallKey = null
-            bannerAlertedForCallKey = null
             startedFromAppUi = false
             hostedInMainActivity = false
             userLeftCallTaskMidCall = false

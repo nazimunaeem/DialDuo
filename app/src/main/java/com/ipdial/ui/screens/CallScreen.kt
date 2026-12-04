@@ -51,6 +51,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -299,9 +300,10 @@ fun CallScreen(
                     Box(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
+                            .testTag("end_call_button")
                             .width(160.dp)
-                            .height(56.dp)
-                            .clip(RoundedCornerShape(28.dp))
+                            .height(64.dp)
+                            .clip(RoundedCornerShape(32.dp))
                             .background(EndRed)
                             .clickableNoRipple {
                                 if (isEndingCall) vm.forceEndCall() else vm.hangup()
@@ -373,9 +375,10 @@ fun CallScreen(
                 modifier = Modifier
                     .navigationBarsPadding()
                     .padding(bottom = 24.dp)
+                    .testTag("end_call_button")
                     .width(160.dp)
-                    .height(56.dp)
-                    .clip(RoundedCornerShape(28.dp))
+                    .height(64.dp)
+                    .clip(RoundedCornerShape(32.dp))
                     .background(EndRed)
                     .clickableNoRipple {
                         if (isEndingCall) vm.forceEndCall() else vm.hangup()

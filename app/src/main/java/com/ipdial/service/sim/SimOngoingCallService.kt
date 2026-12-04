@@ -102,8 +102,7 @@ class SimOngoingCallService : Service() {
         val callStyleNotification = buildOngoingCallNotification(
             context = this,
             session = liveSession,
-            callerNameOverride = callerOverride,
-            alertBanner = false
+            callerNameOverride = callerOverride
         )
 
         val fgsType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {

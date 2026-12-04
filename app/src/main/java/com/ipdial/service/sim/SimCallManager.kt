@@ -133,8 +133,7 @@ object SimCallManager {
         showCallNotificationStatic(
             context = ctx,
             callerName = previewSession.remoteDisplayName,
-            callId = callId,
-            alertBanner = false
+            callId = callId
         )
         pendingPreviewWatchdogJob = scope.launch {
             delay(8_000L)
@@ -351,7 +350,7 @@ object SimCallManager {
                     val isIncomingRinging = updated.direction == CallDirection.INCOMING &&
                         (updated.state == CallState.INCOMING || updated.state == CallState.EARLY)
                     if (!isIncomingRinging) {
-                        showCallNotificationStatic(ctx, updated.remoteDisplayName, updated.callId, alertBanner = false)
+                        showCallNotificationStatic(ctx, updated.remoteDisplayName, updated.callId)
                     }
                 }
             }
@@ -547,19 +546,11 @@ object SimCallManager {
     }
 
     private fun presentOutgoingOrActiveCall(ctx: Context, session: CallSession) {
-        val launched = IncomingCallPresentationHelper.launchCallActivityIfPolicyAllows(ctx, session)
-        val shouldPopMinimizedBanner = CallPresentationPolicy.shouldShowMinimizedSimBannerNotification(
-            session = session,
-            isAppForeground = AppState.isForeground,
-            isCallUiLaunching = launched || CallPresentationTracker.isCallUiLaunching(),
-            isDeviceLockedOrScreenOff = IncomingCallPresentationHelper.isDeviceLockedOrScreenOff(ctx)
-        ) && CallPresentationTracker.consumeInitialBackgroundBannerAlert(session)
-
+        IncomingCallPresentationHelper.launchCallActivityIfPolicyAllows(ctx, session)
         showCallNotificationStatic(
             context = ctx,
             callerName = session.remoteDisplayName,
-            callId = session.callId,
-            alertBanner = shouldPopMinimizedBanner
+            callId = session.callId
         )
     }
 
@@ -630,13 +621,7 @@ object SimCallManager {
             if (uiShown) {
                 CallPresentationTracker.markUiLaunchedForCall(session)
             }
-            val shouldBanner = !uiShown && CallPresentationPolicy.shouldShowMinimizedSimBannerNotification(
-                session = session,
-                isAppForeground = AppState.isForeground,
-                isCallUiLaunching = false,
-                isDeviceLockedOrScreenOff = IncomingCallPresentationHelper.isDeviceLockedOrScreenOff(ctx)
-            ) && CallPresentationTracker.consumeInitialBackgroundBannerAlert(session)
-            showCallNotificationStatic(ctx, session.remoteDisplayName, session.callId, alertBanner = shouldBanner)
+            showCallNotificationStatic(ctx, session.remoteDisplayName, session.callId)
         } else {
             presentOutgoingOrActiveCall(ctx, session)
         }

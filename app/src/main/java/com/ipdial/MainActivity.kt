@@ -296,11 +296,6 @@ class MainActivity : ComponentActivity() {
         if (isCallScreenVisible(session) && session != null) {
             if (hostedHere) {
                 com.ipdial.service.CallPresentationTracker.onCallUiForegrounded(session)
-                val isIncomingRinging = session.direction == CallDirection.INCOMING &&
-                    (session.state == CallState.INCOMING || session.state == CallState.EARLY)
-                if (session.transport == com.ipdial.data.model.CallTransport.SIM && !isIncomingRinging) {
-                    com.ipdial.service.cancelMinimizedSimBannerNotification(this)
-                }
             } else {
                 com.ipdial.service.IncomingCallPresentationHelper.launchCallActivityIfPolicyAllows(this, session)
             }
@@ -312,25 +307,6 @@ class MainActivity : ComponentActivity() {
         AppState.isMainActivityForeground = false
         if (AppState.currentActivityRef?.get() === this) {
             AppState.currentActivityRef = null
-        }
-    }
-
-    override fun onUserLeaveHint() {
-        super.onUserLeaveHint()
-        val callUiBusy = AppState.isCallActivityForeground ||
-            com.ipdial.service.CallPresentationTracker.isCallUiLaunching()
-        val liveSession = currentLiveSession()
-        if (!isChangingConfigurations && !isFinishing && !callUiBusy &&
-            isCallScreenVisible(liveSession) && liveSession != null &&
-            !com.ipdial.service.IncomingCallPresentationHelper.isDeviceLockedOrScreenOff(this) &&
-            com.ipdial.service.CallPresentationTracker.consumeInitialBackgroundBannerAlert(liveSession)
-        ) {
-            com.ipdial.service.showCallNotificationStatic(
-                context = applicationContext,
-                callerName = liveSession.remoteDisplayName,
-                callId = liveSession.callId,
-                alertBanner = true
-            )
         }
     }
 
@@ -346,18 +322,6 @@ class MainActivity : ComponentActivity() {
             leftAppToBackground = true
             lastNewIntentAction = null
             com.ipdial.service.CallPresentationTracker.markUserMinimizedBeforeCallUi()
-            val liveSession = currentLiveSession()
-            if (isCallScreenVisible(liveSession) && liveSession != null &&
-                !com.ipdial.service.IncomingCallPresentationHelper.isDeviceLockedOrScreenOff(this) &&
-                com.ipdial.service.CallPresentationTracker.consumeInitialBackgroundBannerAlert(liveSession)
-            ) {
-                com.ipdial.service.showCallNotificationStatic(
-                    context = applicationContext,
-                    callerName = liveSession.remoteDisplayName,
-                    callId = liveSession.callId,
-                    alertBanner = true
-                )
-            }
         }
     }
 
@@ -995,11 +959,6 @@ fun IPDialApp(
                 showMenuBottomSheet = false
                 inAppCallVisible = true
                 com.ipdial.service.CallPresentationTracker.onCallUiForegrounded(active)
-                val isIncomingRinging = active.direction == CallDirection.INCOMING &&
-                    (active.state == CallState.INCOMING || active.state == CallState.EARLY)
-                if (active.transport == com.ipdial.data.model.CallTransport.SIM && !isIncomingRinging) {
-                    com.ipdial.service.cancelMinimizedSimBannerNotification(context)
-                }
             }
         } else {
             inAppCallVisible = false
@@ -1016,11 +975,6 @@ fun IPDialApp(
             showMenuBottomSheet = false
             inAppCallVisible = true
             com.ipdial.service.CallPresentationTracker.onCallUiForegrounded(active)
-            val isIncomingRinging = active.direction == CallDirection.INCOMING &&
-                (active.state == CallState.INCOMING || active.state == CallState.EARLY)
-            if (active.transport == com.ipdial.data.model.CallTransport.SIM && !isIncomingRinging) {
-                com.ipdial.service.cancelMinimizedSimBannerNotification(context)
-            }
         }
     }
 

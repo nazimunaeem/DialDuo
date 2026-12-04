@@ -144,18 +144,7 @@ class CallActivity : ComponentActivity() {
 
             BackHandler {
                 if (!IncomingCallPresentationHelper.isDeviceLockedOrScreenOff(this)) {
-                    val live = currentLiveSession()
                     CallPresentationTracker.markUserLeftCallTaskMidCall()
-                    if (isSessionLive(live) && live != null &&
-                        CallPresentationTracker.consumeInitialBackgroundBannerAlert(live)
-                    ) {
-                        com.ipdial.service.showCallNotificationStatic(
-                            context = applicationContext,
-                            callerName = live.remoteDisplayName,
-                            callId = live.callId,
-                            alertBanner = true
-                        )
-                    }
                     moveTaskToBack(true)
                 }
             }
@@ -222,11 +211,6 @@ class CallActivity : ComponentActivity() {
             closeCallUiAndRestoreOrigin()
         } else if (live != null) {
             CallPresentationTracker.onCallUiForegrounded(live)
-            val isIncomingRinging = live.direction == CallDirection.INCOMING &&
-                (live.state == CallState.INCOMING || live.state == CallState.EARLY)
-            if (live.transport == com.ipdial.data.model.CallTransport.SIM && !isIncomingRinging) {
-                com.ipdial.service.cancelMinimizedSimBannerNotification(this)
-            }
         }
     }
 
@@ -241,17 +225,9 @@ class CallActivity : ComponentActivity() {
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
         val live = currentLiveSession()
-        if (!isChangingConfigurations && !isFinishing && isSessionLive(live) && live != null) {
+        if (!isChangingConfigurations && !isFinishing && isSessionLive(live)) {
             if (!IncomingCallPresentationHelper.isDeviceLockedOrScreenOff(this)) {
                 CallPresentationTracker.markUserLeftCallTaskMidCall()
-                if (CallPresentationTracker.consumeInitialBackgroundBannerAlert(live)) {
-                    com.ipdial.service.showCallNotificationStatic(
-                        context = applicationContext,
-                        callerName = live.remoteDisplayName,
-                        callId = live.callId,
-                        alertBanner = true
-                    )
-                }
             }
         }
     }
@@ -259,17 +235,9 @@ class CallActivity : ComponentActivity() {
     override fun onStop() {
         super.onStop()
         val live = currentLiveSession()
-        if (!isChangingConfigurations && !isFinishing && isSessionLive(live) && live != null) {
+        if (!isChangingConfigurations && !isFinishing && isSessionLive(live)) {
             if (!IncomingCallPresentationHelper.isDeviceLockedOrScreenOff(this)) {
                 CallPresentationTracker.markUserLeftCallTaskMidCall()
-                if (CallPresentationTracker.consumeInitialBackgroundBannerAlert(live)) {
-                    com.ipdial.service.showCallNotificationStatic(
-                        context = applicationContext,
-                        callerName = live.remoteDisplayName,
-                        callId = live.callId,
-                        alertBanner = true
-                    )
-                }
             }
         }
     }

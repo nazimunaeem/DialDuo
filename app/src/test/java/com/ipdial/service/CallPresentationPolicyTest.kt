@@ -306,7 +306,7 @@ class CallPresentationPolicyTest {
     }
 
     @Test
-    fun tracker_tracksMinimizeBeforeCallUiAndSingleBannerAlertPerHide() {
+    fun tracker_tracksMinimizeBeforeCallUiAndMidCallLeave() {
         val session = CallSession(
             callId = 88,
             direction = CallDirection.OUTGOING,
@@ -322,12 +322,6 @@ class CallPresentationPolicyTest {
         assertTrue(CallPresentationTracker.startedFromAppUi)
         assertTrue(CallPresentationTracker.userLeftCallTaskMidCall)
 
-        // Banner fires once when suppressed to background, then deduplicates until user re-opens CallActivity
-        assertTrue(CallPresentationTracker.consumeInitialBackgroundBannerAlert(session))
-        assertFalse(CallPresentationTracker.consumeInitialBackgroundBannerAlert(session))
-
-        CallPresentationTracker.onCallUiForegrounded(session)
-        assertTrue(CallPresentationTracker.consumeInitialBackgroundBannerAlert(session))
         CallPresentationTracker.onCallEndedCleanup()
     }
 
@@ -371,24 +365,38 @@ class CallPresentationPolicyTest {
     }
 
     @Test
-    fun persistentPanelAndMinimizedSimBanner_behaveAsExpected() {
+    fun persistentOngoingNotificationAndSimLabelPlacement_behaveAsExpected() {
         val activeSim = CallSession(
             callId = 301,
             direction = CallDirection.OUTGOING,
             state = CallState.CONFIRMED,
-            transport = CallTransport.SIM
+            remoteUri = "+15551234567",
+            remoteDisplayName = "Alice",
+            transport = CallTransport.SIM,
+            lineLabel = "SIM 1"
         )
+        val callingSim = activeSim.copy(
+            state = CallState.CALLING,
+            remoteDisplayName = ""
+        )
+        val heldSim = activeSim.copy(isOnHold = true)
         val ringingSim = CallSession(
             callId = 302,
             direction = CallDirection.INCOMING,
             state = CallState.INCOMING,
-            transport = CallTransport.SIM
+            remoteUri = "+15559876543",
+            remoteDisplayName = "Bob",
+            transport = CallTransport.SIM,
+            lineLabel = "SIM 2"
         )
         val activeSip = CallSession(
             callId = 303,
             direction = CallDirection.OUTGOING,
             state = CallState.CONFIRMED,
-            transport = CallTransport.SIP
+            remoteUri = "sip:1001@pbx.example.com",
+            remoteDisplayName = "Support",
+            transport = CallTransport.SIP,
+            lineLabel = "SIM 1"
         )
 
         // Persistent panel notification stays active whenever any SIM or SIP call is ongoing
@@ -399,58 +407,29 @@ class CallPresentationPolicyTest {
                 activeSim.copy(state = CallState.DISCONNECTED)
             )
         )
+        assertFalse(CallPresentationPolicy.shouldKeepOngoingCallNotification(null))
 
-        // Foreground app -> no minimized banner
-        assertFalse(
-            CallPresentationPolicy.shouldShowMinimizedSimBannerNotification(
-                session = activeSim,
-                isAppForeground = true,
-                isCallUiLaunching = false,
-                isDeviceLockedOrScreenOff = false
-            )
-        )
-        // Minimized while unlocked -> show minimized SIM heads-up banner
-        assertTrue(
-            CallPresentationPolicy.shouldShowMinimizedSimBannerNotification(
-                session = activeSim,
-                isAppForeground = false,
-                isCallUiLaunching = false,
-                isDeviceLockedOrScreenOff = false
-            )
-        )
-        // Suppressed when locked/screen-off, launching call UI, ringing, disconnected, or SIP
-        assertFalse(
-            CallPresentationPolicy.shouldShowMinimizedSimBannerNotification(
-                session = activeSim,
-                isAppForeground = false,
-                isCallUiLaunching = false,
-                isDeviceLockedOrScreenOff = true
-            )
-        )
-        assertFalse(
-            CallPresentationPolicy.shouldShowMinimizedSimBannerNotification(
-                session = activeSim,
-                isAppForeground = false,
-                isCallUiLaunching = true,
-                isDeviceLockedOrScreenOff = false
-            )
-        )
-        assertFalse(
-            CallPresentationPolicy.shouldShowMinimizedSimBannerNotification(
-                session = ringingSim,
-                isAppForeground = false,
-                isCallUiLaunching = false,
-                isDeviceLockedOrScreenOff = false
-            )
-        )
-        assertFalse(
-            CallPresentationPolicy.shouldShowMinimizedSimBannerNotification(
-                session = activeSip,
-                isAppForeground = false,
-                isCallUiLaunching = false,
-                isDeviceLockedOrScreenOff = false
-            )
-        )
+        // Caller name/number stays clean on line 1; SIM label moves to the smaller secondary line
+        val activeText = CallPresentationPolicy.formatOngoingCallNotificationText(activeSim)
+        org.junit.Assert.assertEquals("Alice", activeText.callerTitle)
+        org.junit.Assert.assertEquals("SIM 1", activeText.secondaryLine)
+
+        val callingText = CallPresentationPolicy.formatOngoingCallNotificationText(callingSim)
+        org.junit.Assert.assertEquals("+15551234567", callingText.callerTitle)
+        org.junit.Assert.assertEquals("SIM 1 · Calling...", callingText.secondaryLine)
+
+        val heldText = CallPresentationPolicy.formatOngoingCallNotificationText(heldSim)
+        org.junit.Assert.assertEquals("Alice", heldText.callerTitle)
+        org.junit.Assert.assertEquals("SIM 1 · On Hold", heldText.secondaryLine)
+
+        val incomingText = CallPresentationPolicy.formatIncomingCallNotificationText(ringingSim)
+        org.junit.Assert.assertEquals("Bob", incomingText.callerTitle)
+        org.junit.Assert.assertEquals("SIM 2 · Incoming Call", incomingText.secondaryLine)
+
+        // SIP calls do not display a SIM label on the secondary line
+        val sipText = CallPresentationPolicy.formatOngoingCallNotificationText(activeSip)
+        org.junit.Assert.assertEquals("Support", sipText.callerTitle)
+        org.junit.Assert.assertEquals("Active Call", sipText.secondaryLine)
     }
 
     @Test
