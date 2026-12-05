@@ -1932,7 +1932,12 @@ class SipViewModel @JvmOverloads constructor(
 
         when (val result = CirkleApiClient.fetchDashboard(line)) {
             is CirkleApiResult.Success -> {
-                repo.updateCirkleBalanceSnapshot(line.id, result.data.rawJson, result.data.fetchedAtMs)
+                repo.updateCirkleBalanceSnapshot(
+                    lineId = line.id,
+                    rawJson = result.data.rawJson,
+                    fetchedAtMs = result.data.fetchedAtMs,
+                    updatedSessionCookie = result.updatedSessionCookie
+                )
                 _cirkleStates.update { curr ->
                     curr + (line.id to CirkleLineUiState(
                         lineId = line.id,

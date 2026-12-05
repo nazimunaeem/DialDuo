@@ -65,7 +65,7 @@ import com.ipdial.data.teletalk.TeletalkLineUiState
 private val BanglalinkDetailAccent = Color(0xFFEA580C)
 
 sealed interface BalanceDetailTarget {
-    data class Circle(val lineId: String) : BalanceDetailTarget
+    data class Cirkle(val lineId: String) : BalanceDetailTarget
     data object Banglalink : BalanceDetailTarget
     data class Teletalk(val lineId: String) : BalanceDetailTarget
 }
@@ -109,7 +109,7 @@ fun BalanceLineDetailSheet(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             when (target) {
-                is BalanceDetailTarget.Circle -> {
+                is BalanceDetailTarget.Cirkle -> {
                     val line = cirkleLine
                     if (line == null) {
                         Text("Line removed", style = MaterialTheme.typography.bodyMedium)
@@ -117,7 +117,7 @@ fun BalanceLineDetailSheet(
                         val summary = cirkleState?.summary
                         val displayNumber = CirkleBalanceParser.formatMsisdnDisplay(line.msisdn)
                         SheetHeader(
-                            badgeText = "Circle",
+                            badgeText = "Cirkle",
                             badgeColor = CirkleAccent,
                             title = line.label.ifBlank { displayNumber },
                             subtitle = if (line.label.isNotBlank()) displayNumber else "Cirkle Digital",

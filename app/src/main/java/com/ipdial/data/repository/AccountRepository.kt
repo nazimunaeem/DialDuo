@@ -311,13 +311,19 @@ class AccountRepository(private val context: Context) {
         saveCirkleLines(current)
     }
 
-    suspend fun updateCirkleBalanceSnapshot(lineId: String, rawJson: String, fetchedAtMs: Long) {
+    suspend fun updateCirkleBalanceSnapshot(
+        lineId: String,
+        rawJson: String,
+        fetchedAtMs: Long,
+        updatedSessionCookie: String = ""
+    ) {
         val current = cirkleLines.first().toMutableList()
         val idx = current.indexOfFirst { it.id == lineId }
         if (idx >= 0) {
             current[idx] = current[idx].copy(
                 lastDashboardJson = rawJson,
-                lastFetchedAtMs = fetchedAtMs
+                lastFetchedAtMs = fetchedAtMs,
+                sessionCookie = updatedSessionCookie.ifBlank { current[idx].sessionCookie }
             )
             saveCirkleLines(current)
         }

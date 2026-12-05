@@ -10,9 +10,11 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -71,6 +73,7 @@ import com.ipdial.ui.components.DotAmber
 import com.ipdial.ui.components.DotGreen
 import com.ipdial.ui.components.DotGrey
 import com.ipdial.ui.components.DotRed
+import com.ipdial.ui.components.SupportKoriBanner
 import com.ipdial.ui.screens.balance.BalanceDetailTarget
 import com.ipdial.ui.screens.balance.BalanceLineDetailSheet
 import com.ipdial.ui.screens.balance.BalanceTwoColumnDragGrid
@@ -87,7 +90,7 @@ private val BanglalinkAccent = Color(0xFFEA580C)
 private sealed interface SimOperatorCardEntry {
     val key: String
 
-    data class Circle(val line: CirkleLineAccount) : SimOperatorCardEntry {
+    data class Cirkle(val line: CirkleLineAccount) : SimOperatorCardEntry {
         override val key: String = "cirkle:${line.id}"
     }
 
@@ -127,7 +130,7 @@ fun BalanceScreen(
 
     val rawOperatorEntries = remember(cirkleLines, myBlSession, teletalkLines) {
         buildList {
-            cirkleLines.forEach { add(SimOperatorCardEntry.Circle(it)) }
+            cirkleLines.forEach { add(SimOperatorCardEntry.Cirkle(it)) }
             if (myBlSession.isSignedIn) add(SimOperatorCardEntry.Banglalink(myBlSession))
             teletalkLines.forEach { add(SimOperatorCardEntry.Teletalk(it)) }
         }
@@ -160,18 +163,24 @@ fun BalanceScreen(
         modifier = Modifier.fillMaxSize(),
         contentAlignment = Alignment.TopCenter
     ) {
-        LazyColumn(
+        Column(
             modifier = Modifier
-                .fillMaxSize()
-                .widthIn(max = 640.dp),
-            contentPadding = PaddingValues(
-                start = 16.dp,
-                end = 16.dp,
-                top = 12.dp,
-                bottom = 108.dp
-            ),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+                .fillMaxHeight()
+                .widthIn(max = 640.dp)
+                .fillMaxWidth()
         ) {
+            LazyColumn(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+                contentPadding = PaddingValues(
+                    start = 16.dp,
+                    end = 16.dp,
+                    top = 12.dp,
+                    bottom = 12.dp
+                ),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
             item(key = "header") {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -214,11 +223,11 @@ fun BalanceScreen(
                         ) {
                             Icon(
                                 imageVector = Icons.AutoMirrored.Filled.Login,
-                                contentDescription = "SIM Operator Login",
+                                contentDescription = "Add SIM",
                                 modifier = Modifier.size(16.dp)
                             )
                             Spacer(Modifier.width(6.dp))
-                            Text("SIM Login", style = MaterialTheme.typography.labelLarge)
+                            Text("Add SIM", style = MaterialTheme.typography.labelLarge)
                         }
                     }
                 }
@@ -230,7 +239,7 @@ fun BalanceScreen(
                     icon = Icons.Default.SimCard,
                     title = if (connectedOperatorCount == 0) "SIM Operators" else "SIM Operators ($connectedOperatorCount)",
                     tint = CirkleAccent,
-                    actionLabel = if (connectedOperatorCount > 0) "+ Login Operator" else null,
+                    actionLabel = if (connectedOperatorCount > 0) "+ Add SIM" else null,
                     onAction = { onOpenOperatorLogin("", "") },
                     actionTag = "balance_add_operator_button"
                 )
@@ -276,7 +285,7 @@ fun BalanceScreen(
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
-                                text = "Verify once for Circle, Banglalink, or Teletalk to keep your balance always visible with quick per-line reload.",
+                                text = "Verify once for Cirkle, Banglalink, or Teletalk to keep your balance always visible with quick per-line reload.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 textAlign = TextAlign.Center
@@ -290,7 +299,7 @@ fun BalanceScreen(
                             ) {
                                 Icon(Icons.AutoMirrored.Filled.Login, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(8.dp))
-                                Text("Select SIM Operator")
+                                Text("Add SIM")
                             }
                         }
                     }
@@ -312,7 +321,7 @@ fun BalanceScreen(
                         }
                     ) { entry, isDragging, cardModifier ->
                         when (entry) {
-                            is SimOperatorCardEntry.Circle -> {
+                            is SimOperatorCardEntry.Cirkle -> {
                                 CirkleLineBalanceCard(
                                     line = entry.line,
                                     uiState = cirkleStates[entry.line.id],
@@ -320,8 +329,8 @@ fun BalanceScreen(
                                     modifier = cardModifier,
                                     isDragging = isDragging,
                                     onReload = { vm.refreshCirkleLine(entry.line.id) },
-                                    onReverify = { onOpenOperatorLogin("circle", entry.line.msisdn) },
-                                    onOpenDetails = { activeDetailTarget = BalanceDetailTarget.Circle(entry.line.id) }
+                                    onReverify = { onOpenOperatorLogin("cirkle", entry.line.msisdn) },
+                                    onOpenDetails = { activeDetailTarget = BalanceDetailTarget.Cirkle(entry.line.id) }
                                 )
                             }
                             is SimOperatorCardEntry.Banglalink -> {
@@ -387,6 +396,16 @@ fun BalanceScreen(
                     }
                 }
             }
+            }
+
+            SupportKoriBanner(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 70.dp)
+                    .minimumInteractiveComponentSize()
+                    .testTag("balance_support_kori_banner")
+            )
         }
     }
 
@@ -394,8 +413,8 @@ fun BalanceScreen(
     if (target != null) {
         BalanceLineDetailSheet(
             target = target,
-            cirkleLine = (target as? BalanceDetailTarget.Circle)?.let { t -> cirkleLines.firstOrNull { it.id == t.lineId } },
-            cirkleState = (target as? BalanceDetailTarget.Circle)?.let { t -> cirkleStates[t.lineId] },
+            cirkleLine = (target as? BalanceDetailTarget.Cirkle)?.let { t -> cirkleLines.firstOrNull { it.id == t.lineId } },
+            cirkleState = (target as? BalanceDetailTarget.Cirkle)?.let { t -> cirkleStates[t.lineId] },
             myBlSession = myBlSession,
             myBlSummary = myBlBalance,
             myBlLoading = myBlLoading,
@@ -404,7 +423,7 @@ fun BalanceScreen(
             teletalkState = (target as? BalanceDetailTarget.Teletalk)?.let { t -> teletalkStates[t.lineId] },
             onDismiss = { activeDetailTarget = null },
             onReloadCirkle = { vm.refreshCirkleLine(it) },
-            onReverifyCirkle = { msisdn -> onOpenOperatorLogin("circle", msisdn) },
+            onReverifyCirkle = { msisdn -> onOpenOperatorLogin("cirkle", msisdn) },
             onRemoveCirkle = { vm.removeCirkleLine(it) },
             onReloadBanglalink = { vm.fetchMyBlBalance() },
             onReloginBanglalink = { msisdn -> onOpenOperatorLogin("banglalink", msisdn) },

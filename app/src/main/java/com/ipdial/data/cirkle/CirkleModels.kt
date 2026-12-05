@@ -88,7 +88,8 @@ data class CirkleAuthResult(
 sealed interface CirkleApiResult<out T> {
     data class Success<T>(
         val data: T,
-        val message: String = ""
+        val message: String = "",
+        val updatedSessionCookie: String = ""
     ) : CirkleApiResult<T>
 
     data class Failure(

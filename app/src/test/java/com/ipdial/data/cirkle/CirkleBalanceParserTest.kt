@@ -52,4 +52,48 @@ class CirkleBalanceParserTest {
         assertEquals("https://cirkle.digital", CirkleBalanceParser.normalizeBaseUrl("cirkle.digital/"))
         assertEquals("https://api.cirkle.digital", CirkleBalanceParser.normalizeBaseUrl("https://api.cirkle.digital/"))
     }
+
+    @Test
+    fun parseActionResponse_extractsOtpRefFromNextJsRscStream() {
+        val rscStream = """
+            0:{"a":"${'$'}@1","f":"","b":"build123"}
+            1:{"success":true,"ref":"otp-ref-987","message":"OTP sent to your number."}
+        """.trimIndent()
+
+        val result = CirkleBalanceParser.parseActionResponse(rscStream, httpCode = 200)
+        assertTrue(result is CirkleActionParseResult.Success)
+        val payload = (result as CirkleActionParseResult.Success).payload
+        assertEquals("otp-ref-987", payload.get("ref").asString)
+        assertEquals("OTP sent to your number.", CirkleBalanceParser.extractMessage(payload))
+    }
+
+    @Test
+    fun parseActionResponse_returnsActionErrorWhenSuccessFalse() {
+        val rscStream = """
+            0:{"a":"${'$'}@1","f":""}
+            1:{"success":false,"message":"Invalid or expired OTP."}
+        """.trimIndent()
+
+        val result = CirkleBalanceParser.parseActionResponse(rscStream, httpCode = 200)
+        assertTrue(result is CirkleActionParseResult.ActionError)
+        assertEquals("Invalid or expired OTP.", (result as CirkleActionParseResult.ActionError).message)
+    }
+
+    @Test
+    fun parseDashboard_parsesDashboardFromNextJsRscStream() {
+        val rscStream = """
+            0:{"a":"${'$'}@1","f":"","b":"build123"}
+            1:{"success":true,"data":{"availableBalance":"${'$'}undefined","mainBalance":12.5,"balanceUnit":"৳","balanceValidity":"2027-03-10","internetBalance":10.25,"internetBalanceStr":"10.25","internetUnit":"GB","voiceBalance":45,"voiceUnit":"Mins","smsBalance":12,"smsUnit":"SMS","points":120,"loyaltyCategory":"Gold"}}
+        """.trimIndent()
+
+        val summary = CirkleBalanceParser.parseDashboard(rscStream, fetchedAtMs = 111222333L)
+        assertNotNull(summary)
+        assertEquals("৳ 12.50", summary!!.mainBalanceDisplay)
+        assertEquals("10.25 GB", summary.internetBalanceDisplay)
+        assertEquals("45 Mins", summary.voiceBalanceDisplay)
+        assertEquals("12 SMS", summary.smsBalanceDisplay)
+        assertEquals(120, summary.points)
+        assertEquals("Gold", summary.loyaltyCategory)
+        assertEquals("2027-03-10", summary.balanceValidity)
+    }
 }

@@ -88,10 +88,10 @@ enum class SimOperatorOption(
         brandColor = Color(0xFF0078D4),
         isSupportedNow = false
     ),
-    CIRCLE(
-        id = "circle",
-        displayName = "Circle",
-        subtitle = "016 • One-time 6-digit OTP & Cirkle balance",
+    CIRKLE(
+        id = "cirkle",
+        displayName = "Cirkle",
+        subtitle = "Airtel • One-time 6-digit OTP & Cirkle balance",
         brandColor = CirkleAccent,
         isSupportedNow = true
     ),
@@ -118,8 +118,11 @@ enum class SimOperatorOption(
     );
 
     companion object {
-        fun fromId(raw: String): SimOperatorOption? =
-            entries.firstOrNull { it.id.equals(raw.trim(), ignoreCase = true) }
+        fun fromId(raw: String): SimOperatorOption? {
+            val normalized = raw.trim()
+            if (normalized.equals("circle", ignoreCase = true)) return CIRKLE
+            return entries.firstOrNull { it.id.equals(normalized, ignoreCase = true) }
+        }
     }
 }
 
@@ -133,7 +136,7 @@ fun OperatorLoginScreen(
     val accounts by vm.accounts.collectAsState()
     val isGlass = LocalGlassMode.current != GlassMode.None
 
-    val defaultSelected = SimOperatorOption.fromId(initialOperatorId) ?: SimOperatorOption.CIRCLE
+    val defaultSelected = SimOperatorOption.fromId(initialOperatorId) ?: SimOperatorOption.CIRKLE
     var selectedOperator by rememberSaveable { mutableStateOf(defaultSelected) }
 
     val cirkleSendingOtp by vm.cirkleSendingOtp.collectAsState()
@@ -167,7 +170,7 @@ fun OperatorLoginScreen(
             IPDialTopBar(
                 accounts = accounts,
                 vm = vm,
-                title = "SIM Operator Login",
+                title = "Add SIM",
                 onBack = onBack
             )
         }
@@ -189,7 +192,7 @@ fun OperatorLoginScreen(
                 item(key = "operator_picker_header") {
                     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
-                            text = "Select SIM Operator",
+                            text = "Add SIM",
                             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                             color = MaterialTheme.colorScheme.onBackground
                         )
@@ -222,7 +225,7 @@ fun OperatorLoginScreen(
                 item(key = "operator_login_form") {
                     Spacer(Modifier.height(4.dp))
                     when (selectedOperator) {
-                        SimOperatorOption.CIRCLE -> {
+                        SimOperatorOption.CIRKLE -> {
                             CirkleVerificationCard(
                                 initialMsisdn = initialMsisdn,
                                 isSendingOtp = cirkleSendingOtp,
@@ -458,7 +461,7 @@ private fun ComingSoonOperatorCard(
                 color = MaterialTheme.colorScheme.onSurface
             )
             Text(
-                text = "Other operators including ${operator.displayName} will be added in a future update. Right now you can connect Circle, Banglalink, and Teletalk.",
+                text = "Other operators including ${operator.displayName} will be added in a future update. Right now you can connect Cirkle, Banglalink, and Teletalk.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )

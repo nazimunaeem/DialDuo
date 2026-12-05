@@ -130,7 +130,7 @@ fun CirkleLineBalanceCard(
                         modifier = Modifier.weight(1f)
                     ) {
                         CirkleBadge(
-                            text = "Circle",
+                            text = "Cirkle",
                             containerColor = CirkleAccent.copy(alpha = 0.16f),
                             contentColor = CirkleAccent
                         )
@@ -399,8 +399,8 @@ fun CirkleVerificationCard(
             OutlinedTextField(
                 value = msisdn,
                 onValueChange = { msisdn = it },
-                label = { Text("Cirkle Mobile Number") },
-                placeholder = { Text("016XXXXXXXX or +88016XXXXXXXX") },
+                label = { Text("Cirkle (Airtel) Mobile Number") },
+                placeholder = { Text("016XXXXXXXX") },
                 leadingIcon = {
                     Icon(
                         imageVector = Icons.Default.PhoneAndroid,

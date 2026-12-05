@@ -802,7 +802,7 @@ sealed class NavDest(val route: String, val label: String, val icon: ImageVector
     }
     object OperatorLogin : NavDest(
         "operator_login?operator={operator}&msisdn={msisdn}",
-        "SIM Operator Login",
+        "Add SIM",
         Icons.Default.SimCard
     ) {
         fun route(operator: String = "", msisdn: String = ""): String =

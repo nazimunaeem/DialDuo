@@ -2,18 +2,13 @@ package com.ipdial.data.teletalk
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import java.io.IOException
 import java.net.HttpURLConnection
-import java.net.InetAddress
-import java.net.Socket
 import java.net.SocketTimeoutException
 import java.net.URI
 import java.net.URL
 import java.net.URLEncoder
 import java.util.Locale
 import javax.net.ssl.HttpsURLConnection
-import javax.net.ssl.SSLSocket
-import javax.net.ssl.SSLSocketFactory
 
 object TeletalkApiClient {
 
@@ -268,7 +263,7 @@ object TeletalkApiClient {
                 val url = URL(currentUrl)
                 conn = (url.openConnection() as HttpURLConnection).apply {
                     if (this is HttpsURLConnection) {
-                        sslSocketFactory = compatTlsSocketFactory
+                        sslSocketFactory = TeletalkTlsSupport.sslSocketFactory
                     }
                     instanceFollowRedirects = false
                     requestMethod = currentMethod
@@ -368,58 +363,5 @@ object TeletalkApiClient {
     private fun readBody(conn: HttpURLConnection, code: Int): String {
         val stream = if (code in 200..299) conn.inputStream else conn.errorStream
         return stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
-    }
-
-    /**
-     * Wraps the platform's trusted default SSLSocketFactory to enable all supported
-     * TLS protocols and cipher suites cleanly (matching the Python TLSAdapter's
-     * handshake/cipher compatibility without disabling certificate validation).
-     */
-    private val compatTlsSocketFactory: SSLSocketFactory by lazy {
-        val delegate = HttpsURLConnection.getDefaultSSLSocketFactory()
-        object : SSLSocketFactory() {
-            override fun getDefaultCipherSuites(): Array<String> = delegate.defaultCipherSuites
-            override fun getSupportedCipherSuites(): Array<String> = delegate.supportedCipherSuites
-
-            @Throws(IOException::class)
-            override fun createSocket(s: Socket, host: String, port: Int, autoClose: Boolean): Socket =
-                enableTlsCompat(delegate.createSocket(s, host, port, autoClose))
-
-            @Throws(IOException::class)
-            override fun createSocket(host: String, port: Int): Socket =
-                enableTlsCompat(delegate.createSocket(host, port))
-
-            @Throws(IOException::class)
-            override fun createSocket(host: String, port: Int, localHost: InetAddress, localPort: Int): Socket =
-                enableTlsCompat(delegate.createSocket(host, port, localHost, localPort))
-
-            @Throws(IOException::class)
-            override fun createSocket(host: InetAddress, port: Int): Socket =
-                enableTlsCompat(delegate.createSocket(host, port))
-
-            @Throws(IOException::class)
-            override fun createSocket(
-                address: InetAddress,
-                port: Int,
-                localAddress: InetAddress,
-                localPort: Int
-            ): Socket = enableTlsCompat(delegate.createSocket(address, port, localAddress, localPort))
-
-            private fun enableTlsCompat(socket: Socket): Socket {
-                if (socket is SSLSocket) {
-                    val protocols = socket.supportedProtocols.filter {
-                        it.startsWith("TLS", ignoreCase = true)
-                    }
-                    if (protocols.isNotEmpty()) {
-                        socket.enabledProtocols = protocols.toTypedArray()
-                    }
-                    val ciphers = socket.supportedCipherSuites
-                    if (ciphers.isNotEmpty()) {
-                        socket.enabledCipherSuites = ciphers
-                    }
-                }
-                return socket
-            }
-        }
     }
 }
