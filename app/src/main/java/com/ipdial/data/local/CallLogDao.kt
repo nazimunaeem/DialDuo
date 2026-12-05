@@ -14,6 +14,9 @@ interface CallLogDao {
     @Delete
     suspend fun delete(entry: CallLogEntity)
 
+    @Query("DELETE FROM call_logs WHERE id IN (:ids)")
+    suspend fun deleteByIds(ids: List<String>)
+
     @Query("DELETE FROM call_logs WHERE id NOT IN (SELECT id FROM call_logs ORDER BY timestampMs DESC LIMIT :limit)")
     suspend fun trim(limit: Int)
 

@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material3.Card
@@ -28,6 +29,9 @@ import androidx.compose.ui.text.input.OffsetMapping
 import androidx.compose.ui.text.input.TransformedText
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.AnnotatedString
+import com.ipdial.ui.theme.GlassMode
+import com.ipdial.ui.theme.LocalGlassMode
+import com.ipdial.ui.theme.glass
 
 private val NON_DIALABLE_HISTORY_TOKENS = setOf(
     "-1", "-2", "-3", "-4",
@@ -140,15 +144,21 @@ fun formatDisplayNumber(raw: String): String {
 @Composable
 fun TelegramSupportCard() {
     val context = androidx.compose.ui.platform.LocalContext.current
+    val isGlass = LocalGlassMode.current != GlassMode.None
+    val cardShape = RoundedCornerShape(14.dp)
     Card(
         colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)
+            containerColor = if (isGlass) MaterialTheme.colorScheme.primary.copy(alpha = 0.08f)
+            else MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)
         ),
-        modifier = Modifier.fillMaxWidth().clickable {
-            val intent = android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("https://t.me/IPDial"))
-            context.startActivity(intent)
-        },
-        shape = MaterialTheme.shapes.small
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(if (isGlass) Modifier.glass(cardShape) else Modifier)
+            .clickable {
+                val intent = android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("https://t.me/IPDial"))
+                context.startActivity(intent)
+            },
+        shape = if (isGlass) cardShape else MaterialTheme.shapes.small
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),

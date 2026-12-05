@@ -4,6 +4,7 @@ import android.os.Build
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -41,13 +42,20 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.ipdial.ui.theme.ThemeSchemePreview
-import com.ipdial.ui.theme.themePreviewForMode
 import com.ipdial.data.model.ThemeMode
 import com.ipdial.ui.SipViewModel
+import com.ipdial.ui.theme.GlassMode
+import com.ipdial.ui.theme.LocalGlassMode
+import com.ipdial.ui.theme.ThemeSchemePreview
+import com.ipdial.ui.theme.glass
+import com.ipdial.ui.theme.glassTopBar
+import com.ipdial.ui.theme.glassTopBarColors
+import com.ipdial.ui.theme.themePreviewForMode
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -56,23 +64,30 @@ fun ThemeSettingsScreen(
     onBack: () -> Unit,
     onOpenDrawer: (() -> Unit)? = null
 ) {
-    val accounts by vm.accounts.collectAsState()
     val themeMode by vm.themeMode.collectAsState()
     val context = androidx.compose.ui.platform.LocalContext.current
+    val systemDark = isSystemInDarkTheme()
+    val appIsGlass = LocalGlassMode.current != GlassMode.None
 
-    val previews = remember {
-        ThemeMode.entries.map { themePreviewForMode(it) }
+    val previews = remember(systemDark) {
+        ThemeMode.entries.map { themePreviewForMode(it, systemDark) }
     }
 
     Scaffold(
+        containerColor = if (appIsGlass) Color.Transparent else MaterialTheme.colorScheme.background,
         topBar = {
             TopAppBar(
                 title = { Text("App Theme") },
                 navigationIcon = {
-                    IconButton(onClick = onBack) {
+                    IconButton(
+                        onClick = onBack,
+                        modifier = Modifier.testTag("theme_settings_back_button")
+                    ) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
                     }
-                }
+                },
+                colors = glassTopBarColors(),
+                modifier = Modifier.then(if (appIsGlass) Modifier.glassTopBar() else Modifier)
             )
         }
     ) { padding ->
@@ -81,20 +96,24 @@ fun ThemeSettingsScreen(
                 .fillMaxSize()
                 .padding(padding)
                 .background(MaterialTheme.colorScheme.background),
-            contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
-            verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(12.dp)
+            contentPadding = PaddingValues(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            itemsIndexed(previews) { _, preview ->
-                val enabled = if (preview.label == "Dynamic") Build.VERSION.SDK_INT >= 31 else true
-                val selected = themeMode.name == preview.label
-                val isGlass = preview.label == "Obsidian" || preview.label == "Quartz"
+            itemsIndexed(previews, key = { _, p -> p.mode.name }) { _, preview ->
+                val enabled = if (preview.mode == ThemeMode.Dynamic) Build.VERSION.SDK_INT >= 31 else true
+                val selected = themeMode == preview.mode
+                val previewIsGlass = preview.mode == ThemeMode.Obsidian ||
+                    preview.mode == ThemeMode.Quartz ||
+                    preview.mode == ThemeMode.GlassAuto
 
                 ThemePreviewCard(
                     preview = preview,
                     selected = selected,
                     enabled = enabled,
-                    isGlass = isGlass,
-                    onSelect = { vm.setThemeMode(context, ThemeMode.valueOf(preview.label)) }
+                    previewIsGlass = previewIsGlass,
+                    appIsGlass = appIsGlass,
+                    systemDark = systemDark,
+                    onSelect = { vm.setThemeMode(context, preview.mode) }
                 )
             }
             item {
@@ -109,31 +128,68 @@ private fun ThemePreviewCard(
     preview: ThemeSchemePreview,
     selected: Boolean,
     enabled: Boolean,
-    isGlass: Boolean,
+    previewIsGlass: Boolean,
+    appIsGlass: Boolean,
+    systemDark: Boolean,
     onSelect: () -> Unit
 ) {
+    val shape = RoundedCornerShape(16.dp)
+    val subtitle = when (preview.mode) {
+        ThemeMode.System -> "Follows device settings"
+        ThemeMode.Light -> "Clean green, always light"
+        ThemeMode.Dark -> "Dark green, easy on eyes"
+        ThemeMode.Dynamic -> "Material You, wallpaper-based"
+        ThemeMode.GlassAuto -> "Switches Quartz (light) & Obsidian (dark) • Active: ${if (systemDark) "Obsidian" else "Quartz"}"
+        ThemeMode.Obsidian -> "Deep translucent dark glass"
+        ThemeMode.Quartz -> "Luminous frosted light glass"
+    }
+
     Card(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
+            .then(if (appIsGlass) Modifier.glass(shape) else Modifier)
+            .clip(shape)
             .border(
-                width = if (selected) 2.dp else 1.dp,
-                color = if (selected) preview.primary else preview.primary.copy(alpha = 0.25f),
-                shape = RoundedCornerShape(16.dp)
+                width = if (selected) 2.dp else if (appIsGlass) 0.dp else 1.dp,
+                color = when {
+                    selected -> preview.primary
+                    appIsGlass -> Color.Transparent
+                    else -> preview.primary.copy(alpha = 0.25f)
+                },
+                shape = shape
             )
-            .clickable(enabled) { if (enabled) onSelect() },
+            .clickable(enabled) { if (enabled) onSelect() }
+            .testTag("theme_option_${preview.mode.name}"),
+        shape = shape,
         colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surface
+            containerColor = if (appIsGlass) Color.Transparent else MaterialTheme.colorScheme.surface
         )
     ) {
         Column(modifier = Modifier.padding(12.dp)) {
             // Mini phone-style preview
+            val previewBgBrush = when {
+                preview.mode == ThemeMode.GlassAuto -> Brush.linearGradient(
+                    colors = listOf(Color(0xFFEDF3FA), Color(0xFF334155), Color(0xFF0A0F17))
+                )
+                preview.mode == ThemeMode.Obsidian -> Brush.linearGradient(
+                    colors = listOf(Color(0xFF0D1420), Color(0xFF0A1F2E), Color(0xFF101926))
+                )
+                preview.mode == ThemeMode.Quartz -> Brush.linearGradient(
+                    colors = listOf(Color(0xFFF4F8FC), Color(0xFFE3EFFC), Color(0xFFF6F9FE))
+                )
+                else -> Brush.linearGradient(colors = listOf(preview.background, preview.background))
+            }
+
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(12.dp))
-                    .background(preview.background)
-                    .border(1.dp, preview.onSurface.copy(alpha = 0.08f), RoundedCornerShape(12.dp))
+                    .background(previewBgBrush)
+                    .border(
+                        width = if (previewIsGlass) 0.75.dp else 1.dp,
+                        color = preview.onSurface.copy(alpha = if (previewIsGlass) 0.14f else 0.08f),
+                        shape = RoundedCornerShape(12.dp)
+                    )
             ) {
                 Column(modifier = Modifier.padding(8.dp)) {
                     // Status bar mock
@@ -170,8 +226,13 @@ private fun ThemePreviewCard(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .background(preview.surface.copy(alpha = if (isGlass) 0.85f else 1f))
                             .clip(RoundedCornerShape(8.dp))
+                            .background(preview.surface.copy(alpha = if (previewIsGlass) 0.80f else 1f))
+                            .then(
+                                if (previewIsGlass) {
+                                    Modifier.border(0.5.dp, Color.White.copy(alpha = 0.28f), RoundedCornerShape(8.dp))
+                                } else Modifier
+                            )
                             .padding(horizontal = 10.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -198,12 +259,18 @@ private fun ThemePreviewCard(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
+                        val mockCardBg = preview.surface.copy(alpha = if (previewIsGlass) 0.76f else 1f)
                         Box(
                             modifier = Modifier
                                 .weight(1f)
                                 .height(28.dp)
                                 .clip(RoundedCornerShape(6.dp))
-                                .background(preview.surface.copy(alpha = if (isGlass) 0.85f else 1f))
+                                .background(mockCardBg)
+                                .then(
+                                    if (previewIsGlass) {
+                                        Modifier.border(0.5.dp, Color.White.copy(alpha = 0.28f), RoundedCornerShape(6.dp))
+                                    } else Modifier
+                                )
                         ) {
                             Column(
                                 modifier = Modifier.padding(5.dp),
@@ -230,7 +297,12 @@ private fun ThemePreviewCard(
                                 .weight(1f)
                                 .height(28.dp)
                                 .clip(RoundedCornerShape(6.dp))
-                                .background(preview.surface.copy(alpha = if (isGlass) 0.85f else 1f))
+                                .background(mockCardBg)
+                                .then(
+                                    if (previewIsGlass) {
+                                        Modifier.border(0.5.dp, Color.White.copy(alpha = 0.28f), RoundedCornerShape(6.dp))
+                                    } else Modifier
+                                )
                         ) {
                             Column(
                                 modifier = Modifier.padding(5.dp),
@@ -261,7 +333,12 @@ private fun ThemePreviewCard(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(8.dp))
-                            .background(preview.surface.copy(alpha = if (isGlass) 0.9f else 1f))
+                            .background(preview.surface.copy(alpha = if (previewIsGlass) 0.85f else 1f))
+                            .then(
+                                if (previewIsGlass) {
+                                    Modifier.border(0.5.dp, Color.White.copy(alpha = 0.28f), RoundedCornerShape(8.dp))
+                                } else Modifier
+                            )
                             .padding(vertical = 4.dp),
                         horizontalArrangement = Arrangement.SpaceEvenly
                     ) {
@@ -310,14 +387,11 @@ private fun ThemePreviewCard(
                         fontWeight = FontWeight.Bold,
                         color = if (enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.outline
                     )
-                    when (preview.label) {
-                        "System" -> Text("Follows device settings", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.outline)
-                        "Light" -> Text("Clean green, always light", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.outline)
-                        "Dark" -> Text("Dark green, easy on eyes", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.outline)
-                        "Dynamic" -> Text("Material You, wallpaper-based", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.outline)
-                        "Obsidian" -> Text("Apple-style dark glass", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.outline)
-                        "Quartz" -> Text("Apple-style light glass", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.outline)
-                    }
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                     if (!enabled) {
                         Text(
                             "Requires Android 12+",

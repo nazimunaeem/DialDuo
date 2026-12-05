@@ -38,6 +38,8 @@ import com.ipdial.ui.SipViewModel
 import com.ipdial.ui.theme.GlassMode
 import com.ipdial.ui.theme.LocalGlassMode
 import com.ipdial.ui.theme.glass
+import com.ipdial.ui.theme.glassTopBar
+import com.ipdial.ui.theme.glassTopBarColors
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -71,10 +73,8 @@ fun ServerInspectorScreen(
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
                     }
                 },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = if (isGlass != GlassMode.None) Color.Transparent
-                    else MaterialTheme.colorScheme.surface
-                ),
+                colors = glassTopBarColors(),
+                modifier = Modifier.then(if (isGlass != GlassMode.None) Modifier.glassTopBar() else Modifier)
             )
         },
         containerColor = if (isGlass != GlassMode.None) Color.Transparent else MaterialTheme.colorScheme.background,

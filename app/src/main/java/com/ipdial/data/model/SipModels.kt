@@ -209,7 +209,7 @@ enum class KeypadDesign { Grid, Rounded, Ring, OneHandLeft, OneHandRight }
 
 enum class IncomingCallMode { Slider, Buttons }
 
-enum class ThemeMode { System, Light, Dark, Dynamic, Obsidian, Quartz }
+enum class ThemeMode { System, Light, Dark, Dynamic, GlassAuto, Obsidian, Quartz }
 
 data class CodecInfo(
     val id: String,

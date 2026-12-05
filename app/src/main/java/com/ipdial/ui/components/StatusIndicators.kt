@@ -45,6 +45,9 @@ import androidx.compose.ui.unit.sp
 import com.ipdial.data.model.RegStatus
 import com.ipdial.data.model.SipAccount
 import com.ipdial.ui.SipViewModel
+import com.ipdial.ui.theme.GlassMode
+import com.ipdial.ui.theme.LocalGlassMode
+import com.ipdial.ui.theme.glass
 import kotlinx.coroutines.delay
 
 val DotGreen = Color(0xFF4CAF50)
@@ -70,12 +73,16 @@ fun TopBarBalanceChip(
         vm.fetchBalance(account, context)
     }
 
+    val isGlass = LocalGlassMode.current != GlassMode.None
+    val shape = RoundedCornerShape(16.dp)
     Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.09f),
-        modifier = modifier.clickable {
-            vm.fetchBalance(account, context)
-        }
+        shape = shape,
+        color = if (isGlass) Color.Transparent else MaterialTheme.colorScheme.primary.copy(alpha = 0.09f),
+        modifier = modifier
+            .then(if (isGlass) Modifier.glass(shape, borderWidth = 0.5.dp, alpha = 0.45f) else Modifier)
+            .clickable {
+                vm.fetchBalance(account, context)
+            }
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
@@ -130,10 +137,14 @@ fun TopBarAccountIndicator(
 
     if (activeAccount == null) return
 
+    val isGlass = LocalGlassMode.current != GlassMode.None
+    val chipShape = RoundedCornerShape(14.dp)
     Surface(
-        shape = RoundedCornerShape(14.dp),
+        shape = chipShape,
         color = Color.Transparent,
-        modifier = modifier.then(if (onClick != null) Modifier.clickable { onClick.invoke() } else Modifier)
+        modifier = modifier
+            .then(if (isGlass) Modifier.glass(chipShape, borderWidth = 0.5.dp, alpha = 0.40f) else Modifier)
+            .then(if (onClick != null) Modifier.clickable { onClick.invoke() } else Modifier)
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),

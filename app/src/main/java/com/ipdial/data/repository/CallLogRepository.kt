@@ -51,6 +51,14 @@ class CallLogRepository private constructor(context: Context) {
         dao.delete(CallLogEntity.fromCallLogEntry(entry))
     }
 
+    suspend fun deleteByIds(ids: Collection<String>) {
+        val unique = ids.filter { it.isNotBlank() }.distinct()
+        if (unique.isEmpty()) return
+        unique.chunked(400).forEach { chunk ->
+            dao.deleteByIds(chunk)
+        }
+    }
+
     suspend fun deleteAll() {
         dao.deleteAll()
     }

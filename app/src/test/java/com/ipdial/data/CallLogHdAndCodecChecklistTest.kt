@@ -14,6 +14,7 @@ import com.ipdial.data.model.SipAccount
 import com.ipdial.data.model.withSanitizedCodecs
 import com.ipdial.data.repository.SystemCallLogRepository
 import com.ipdial.ui.mergeCallLogEntries
+import com.ipdial.ui.resolveDeleteTargets
 import com.ipdial.ui.screens.checklistCodecs
 import com.ipdial.ui.screens.hasUniversalFallback
 import com.ipdial.ui.screens.matchCodec
@@ -102,6 +103,69 @@ class CallLogHdAndCodecChecklistTest {
         assertTrue(merged[0].isHdAudio)
         assertEquals("sys_100", merged[1].id)
         assertTrue(merged[1].isHdAudio)
+    }
+
+    @Test
+    fun resolveDeleteTargets_deletesPairedSystemAndRoomCopiesAndGroupedEntries() {
+        val t0 = 1_700_000_100_000L
+        val appSim1 = CallLogEntry(
+            id = "app-sim-1",
+            remoteUri = "01712345678",
+            direction = CallDirection.OUTGOING,
+            timestampMs = t0,
+            transport = CallTransport.SIM
+        )
+        val appSim2 = CallLogEntry(
+            id = "app-sim-2",
+            remoteUri = "01712345678",
+            direction = CallDirection.INCOMING,
+            timestampMs = t0 + 120_000L,
+            transport = CallTransport.SIM
+        )
+        val unrelatedApp = CallLogEntry(
+            id = "app-other",
+            remoteUri = "01911111111",
+            direction = CallDirection.OUTGOING,
+            timestampMs = t0,
+            transport = CallTransport.SIP
+        )
+
+        val sysSim1 = CallLogEntry(
+            id = "sys_99",
+            remoteUri = "+8801712345678",
+            direction = CallDirection.OUTGOING,
+            timestampMs = t0 + 2_000L,
+            transport = CallTransport.SIM
+        )
+        val sysStandalone = CallLogEntry(
+            id = "sys_100",
+            remoteUri = "+8801800000000",
+            direction = CallDirection.INCOMING,
+            timestampMs = t0 + 500_000L,
+            transport = CallTransport.SIM
+        )
+
+        val appEntries = listOf(appSim1, appSim2, unrelatedApp)
+        val deviceEntries = listOf(sysSim1, sysStandalone)
+
+        // Deleting the merged Room entry (app-sim-1) must also mark paired sys_99 for deletion
+        val planForMerged = resolveDeleteTargets(listOf(appSim1), appEntries, deviceEntries)
+        assertEquals(setOf("app-sim-1"), planForMerged.roomIds)
+        assertEquals(setOf("sys_99"), planForMerged.sysIds)
+
+        // Deleting a sys_ entry must also remove any matching Room copy
+        val planForSys = resolveDeleteTargets(listOf(sysSim1), appEntries, deviceEntries)
+        assertEquals(setOf("app-sim-1"), planForSys.roomIds)
+        assertEquals(setOf("sys_99"), planForSys.sysIds)
+
+        // Deleting a grouped row (appSim1 + appSim2 + sysStandalone) clears all copies without touching unrelatedApp
+        val planForGroup = resolveDeleteTargets(
+            targets = listOf(appSim1, appSim2, sysStandalone),
+            appEntries = appEntries,
+            deviceEntries = deviceEntries
+        )
+        assertEquals(setOf("app-sim-1", "app-sim-2"), planForGroup.roomIds)
+        assertEquals(setOf("sys_99", "sys_100"), planForGroup.sysIds)
     }
 
     @Test

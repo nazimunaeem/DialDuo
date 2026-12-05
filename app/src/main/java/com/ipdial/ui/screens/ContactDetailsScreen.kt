@@ -113,6 +113,8 @@ import com.ipdial.ui.screens.home.historyDividerColor
 import com.ipdial.ui.theme.GlassMode
 import com.ipdial.ui.theme.LocalGlassMode
 import com.ipdial.ui.theme.glass
+import com.ipdial.ui.theme.glassTopBar
+import com.ipdial.ui.theme.glassTopBarColors
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -150,9 +152,11 @@ fun ContactDetailsScreen(
         }
     }
     val hasUnknownTarget = contact == null && cleanedUnknownNumber.isNotBlank()
+    val isGlass = LocalGlassMode.current != GlassMode.None
     var requestDeleteTrigger by remember { mutableIntStateOf(0) }
 
     Scaffold(
+        containerColor = if (isGlass) Color.Transparent else MaterialTheme.colorScheme.background,
         topBar = {
             TopAppBar(
                 title = {
@@ -232,7 +236,9 @@ fun ContactDetailsScreen(
                             )
                         }
                     }
-                }
+                },
+                colors = glassTopBarColors(),
+                modifier = Modifier.then(if (isGlass) Modifier.glassTopBar() else Modifier)
             )
         }
     ) { padding ->

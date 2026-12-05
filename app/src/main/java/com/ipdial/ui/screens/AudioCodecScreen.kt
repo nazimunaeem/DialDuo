@@ -63,6 +63,10 @@ import com.ipdial.data.model.PreferredCodec
 import com.ipdial.data.model.SipAccount
 import com.ipdial.data.model.UNIVERSAL_FALLBACK_CODECS
 import com.ipdial.service.CallAudioQualityHelper
+import com.ipdial.ui.theme.GlassMode
+import com.ipdial.ui.theme.LocalGlassMode
+import com.ipdial.ui.theme.glassTopBar
+import com.ipdial.ui.theme.glassTopBarColors
 import com.ipdial.ui.SipViewModel
 
 internal fun matchCodec(codec: PreferredCodec, engineName: String): Boolean {
@@ -142,7 +146,9 @@ fun AudioCodecScreen(
         checklistCodecs(availableCodecs, activeAccount?.enabledCodecs ?: DEFAULT_ENABLED_CODECS)
     }
 
+    val isGlass = LocalGlassMode.current != GlassMode.None
     Scaffold(
+        containerColor = if (isGlass) Color.Transparent else MaterialTheme.colorScheme.background,
         topBar = {
             TopAppBar(
                 title = { Text("Audio Codecs") },
@@ -150,7 +156,9 @@ fun AudioCodecScreen(
                     IconButton(onClick = onBack) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
                     }
-                }
+                },
+                colors = glassTopBarColors(),
+                modifier = Modifier.then(if (isGlass) Modifier.glassTopBar() else Modifier)
             )
         }
     ) { padding ->

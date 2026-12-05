@@ -70,7 +70,8 @@ fun DialpadKeypad(
     showDigits: Boolean = true
 ) {
     val haptic = LocalHapticFeedback.current
-    val isGlass = LocalGlassMode.current != GlassMode.None
+    val glassMode = LocalGlassMode.current
+    val isGlass = glassMode != GlassMode.None
     val configuration = LocalConfiguration.current
     val isWide = configuration.screenWidthDp > 600
     val isLandscape = configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
@@ -180,6 +181,17 @@ fun DialpadKeypad(
                     .align(Alignment.Center)
                     .size(centerSize)
                     .shadow(elevation = if (isGlass) 16.dp else 12.dp, shape = CircleShape)
+                    .then(
+                        if (isGlass) {
+                            Modifier.border(
+                                0.75.dp,
+                                androidx.compose.ui.graphics.Brush.verticalGradient(
+                                    listOf(Color.White.copy(alpha = 0.55f), Color.White.copy(alpha = 0.10f))
+                                ),
+                                CircleShape
+                            )
+                        } else Modifier
+                    )
             ) {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Icon(
@@ -247,13 +259,19 @@ fun DialpadKeypad(
             }
         }
     } else {
+        val gridDividerThickness = if (isGlass) 0.5.dp else 1.dp
+        val gridDividerColor = when (glassMode) {
+            GlassMode.Quartz -> Color(0xFF0F172A).copy(alpha = 0.09f)
+            GlassMode.Obsidian -> Color.White.copy(alpha = 0.12f)
+            GlassMode.None -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+        }
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 0.dp)
                 .background(if (isGlass) Color.Transparent else MaterialTheme.colorScheme.surface)
         ) {
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+            HorizontalDivider(thickness = gridDividerThickness, color = gridDividerColor)
             keys.chunked(3).forEach { row ->
                 Row(
                     modifier = Modifier
@@ -280,13 +298,14 @@ fun DialpadKeypad(
                         )
                         if (colIndex < 2) {
                             VerticalDivider(
-                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
-                                modifier = Modifier.fillMaxHeight().width(1.dp)
+                                thickness = gridDividerThickness,
+                                color = gridDividerColor,
+                                modifier = Modifier.fillMaxHeight()
                             )
                         }
                     }
                 }
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                HorizontalDivider(thickness = gridDividerThickness, color = gridDividerColor)
             }
         }
     }
@@ -313,7 +332,7 @@ fun DialKeyRounded(
             color = if (isGlass) Color.Transparent else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
             modifier = Modifier
                 .size(keySize)
-                .then(if (isGlass) Modifier.glass(CircleShape) else Modifier)
+                .then(if (isGlass) Modifier.glass(CircleShape, borderWidth = 0.75.dp) else Modifier)
                 .combinedClickable(
                     onClick = onClick,
                     onLongClick = onLongClick
@@ -362,7 +381,7 @@ fun RotaryKey(
     modifier: Modifier = Modifier
 ) {
     val isGlass = LocalGlassMode.current != GlassMode.None
-    val ringColor = if (isGlass) Color.White.copy(alpha = 0.30f) else MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
+    val ringColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
     Box(
         modifier = modifier.size(keySize),
         contentAlignment = Alignment.Center
@@ -371,12 +390,15 @@ fun RotaryKey(
             modifier = Modifier
                 .fillMaxSize()
                 .clip(CircleShape)
-                .background(
-                    if (isGlass) Color.Transparent
-                    else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                    CircleShape
+                .then(
+                    if (isGlass) {
+                        Modifier.glass(CircleShape, borderWidth = 0.75.dp)
+                    } else {
+                        Modifier
+                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f), CircleShape)
+                            .border(2.dp, ringColor, CircleShape)
+                    }
                 )
-                .border(2.dp, ringColor, CircleShape)
                 .combinedClickable(
                     onClick = onClick,
                     onLongClick = onLongClick
@@ -423,11 +445,16 @@ fun DialKey(
     showDigit: Boolean = true,
     modifier: Modifier = Modifier
 ) {
-    val isGlass = LocalGlassMode.current != GlassMode.None
+    val glassMode = LocalGlassMode.current
+    val glassCellFill = when (glassMode) {
+        GlassMode.Quartz -> Color.White.copy(alpha = 0.16f)
+        GlassMode.Obsidian -> Color.White.copy(alpha = 0.04f)
+        GlassMode.None -> Color.Transparent
+    }
     Box(
         modifier = modifier
             .height(height)
-            .then(if (isGlass) Modifier.glass(RoundedCornerShape(0.dp), borderWidth = 0.5.dp) else Modifier)
+            .background(glassCellFill)
             .combinedClickable(
                 onClick = onClick,
                 onLongClick = onLongClick
@@ -478,7 +505,7 @@ fun DialKeyOneHand(
         color = if (isGlass) Color.Transparent else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f),
         modifier = modifier
             .height(height)
-            .then(if (isGlass) Modifier.glass(shape) else Modifier)
+            .then(if (isGlass) Modifier.glass(shape, borderWidth = 0.75.dp) else Modifier)
             .combinedClickable(
                 onClick = onClick,
                 onLongClick = onLongClick

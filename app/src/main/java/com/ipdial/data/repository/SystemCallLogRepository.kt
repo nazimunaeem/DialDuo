@@ -1,6 +1,7 @@
 package com.ipdial.data.repository
 
 import android.Manifest
+import android.content.ContentUris
 import android.content.Context
 import android.content.pm.PackageManager
 import android.provider.CallLog
@@ -24,6 +25,10 @@ object SystemCallLogRepository {
 
     fun canRead(context: Context): Boolean =
         ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CALL_LOG) ==
+            PackageManager.PERMISSION_GRANTED
+
+    fun canWrite(context: Context): Boolean =
+        ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_CALL_LOG) ==
             PackageManager.PERMISSION_GRANTED
 
     fun read(context: Context, limit: Int = DEFAULT_LIMIT): List<CallLogEntry> {
@@ -132,21 +137,57 @@ object SystemCallLogRepository {
         return trimmed
     }
 
-    fun delete(context: Context, entryId: String): Boolean {
-        if (!entryId.startsWith("sys_")) return false
-        val rowId = entryId.removePrefix("sys_").toLongOrNull() ?: return false
+    fun delete(context: Context, entryId: String): Boolean =
+        deleteEntries(context, listOf(entryId)) > 0
+
+    /**
+     * Deletes the given `sys_<id>` rows from Android's CallLog provider.
+     * Returns the deleted row count, or `-1` if write permission is missing/denied.
+     */
+    fun deleteEntries(context: Context, entryIds: Collection<String>): Int {
+        val rowIds = entryIds
+            .asSequence()
+            .filter { it.startsWith("sys_") }
+            .mapNotNull { it.removePrefix("sys_").toLongOrNull() }
+            .distinct()
+            .toList()
+        if (rowIds.isEmpty()) return 0
+        if (!canWrite(context)) {
+            Log.w(TAG, "WRITE_CALL_LOG permission missing; cannot delete ${rowIds.size} entries")
+            return -1
+        }
+        val resolver = context.contentResolver
         return try {
-            context.contentResolver.delete(
-                CallLog.Calls.CONTENT_URI,
-                "${CallLog.Calls._ID} = ?",
-                arrayOf(rowId.toString())
-            ) > 0
+            var totalDeleted = 0
+            if (rowIds.size == 1) {
+                val rowId = rowIds.first()
+                var deleted = resolver.delete(
+                    CallLog.Calls.CONTENT_URI,
+                    "${CallLog.Calls._ID} = ?",
+                    arrayOf(rowId.toString())
+                )
+                if (deleted <= 0) {
+                    deleted = resolver.delete(
+                        ContentUris.withAppendedId(CallLog.Calls.CONTENT_URI, rowId),
+                        null,
+                        null
+                    )
+                }
+                totalDeleted = deleted.coerceAtLeast(0)
+            } else {
+                rowIds.chunked(400).forEach { chunk ->
+                    val where = "${CallLog.Calls._ID} IN (${chunk.joinToString(",")})"
+                    totalDeleted += resolver.delete(CallLog.Calls.CONTENT_URI, where, null)
+                        .coerceAtLeast(0)
+                }
+            }
+            totalDeleted
         } catch (e: SecurityException) {
-            Log.w(TAG, "No permission to delete call log entry: ${e.message}")
-            false
+            Log.w(TAG, "No permission to delete call log entries: ${e.message}")
+            -1
         } catch (e: Exception) {
-            Log.e(TAG, "Failed to delete call log entry: ${e.message}")
-            false
+            Log.e(TAG, "Failed to delete call log entries: ${e.message}")
+            0
         }
     }
 

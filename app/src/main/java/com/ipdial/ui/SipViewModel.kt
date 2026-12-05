@@ -68,9 +68,11 @@ import com.ipdial.service.sim.UssdSession
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
@@ -79,9 +81,14 @@ import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+
+enum class CallLogDeleteEvent {
+    NeedsWritePermission
+}
 
 class SipViewModel @JvmOverloads constructor(
     app: Application,
@@ -654,6 +661,12 @@ class SipViewModel @JvmOverloads constructor(
 
     private val _deviceCallLog = MutableStateFlow<List<CallLogEntry>>(emptyList())
 
+    private val _callLogDeleteEvents = MutableSharedFlow<CallLogDeleteEvent>(extraBufferCapacity = 4)
+    val callLogDeleteEvents = _callLogDeleteEvents.asSharedFlow()
+
+    @Volatile
+    private var pendingDeleteEntries: List<CallLogEntry> = emptyList()
+
     val callLog: StateFlow<List<CallLogEntry>> = if (callUiOnly) {
         MutableStateFlow<List<CallLogEntry>>(emptyList()).asStateFlow()
     } else {
@@ -1215,15 +1228,56 @@ class SipViewModel @JvmOverloads constructor(
     suspend fun loadContactDetails(contact: Contact): com.ipdial.data.repository.ContactDetailInfo =
         contactsRepo.loadContactDetails(contact)
 
-    fun deleteCallLog(entry: CallLogEntry) = viewModelScope.launch {
-        if (entry.id.startsWith("sys_")) {
-            withContext(Dispatchers.IO) {
-                SystemCallLogRepository.delete(getApplication(), entry.id)
+    fun deleteCallLog(entry: CallLogEntry) = deleteCallLogs(listOf(entry))
+
+    fun deleteCallLogs(entries: List<CallLogEntry>) {
+        if (entries.isEmpty()) return
+        viewModelScope.launch {
+            val app = getApplication<Application>()
+            val currentAppEntries = withContext(Dispatchers.IO) { logRepo.entries.first() }
+            val currentDeviceEntries = withContext(Dispatchers.IO) {
+                if (SystemCallLogRepository.canRead(app)) {
+                    SystemCallLogRepository.read(app)
+                } else {
+                    _deviceCallLog.value
+                }
             }
-            refreshCallHistory()
-        } else {
-            logRepo.delete(entry)
+            val plan = resolveDeleteTargets(entries, currentAppEntries, currentDeviceEntries)
+
+            if (plan.sysIds.isNotEmpty() && !SystemCallLogRepository.canWrite(app)) {
+                pendingDeleteEntries = entries
+                _callLogDeleteEvents.tryEmit(CallLogDeleteEvent.NeedsWritePermission)
+                return@launch
+            }
+
+            withContext(Dispatchers.IO) {
+                if (plan.roomIds.isNotEmpty()) {
+                    logRepo.deleteByIds(plan.roomIds)
+                }
+                if (plan.sysIds.isNotEmpty()) {
+                    val deletedCount = SystemCallLogRepository.deleteEntries(app, plan.sysIds)
+                    if (deletedCount < 0) {
+                        pendingDeleteEntries = entries
+                        _callLogDeleteEvents.tryEmit(CallLogDeleteEvent.NeedsWritePermission)
+                        return@withContext
+                    }
+                    _deviceCallLog.update { list -> list.filterNot { it.id in plan.sysIds } }
+                    _deviceCallLog.value = SystemCallLogRepository.read(app)
+                }
+            }
         }
+    }
+
+    fun retryPendingCallLogDelete() {
+        val pending = pendingDeleteEntries
+        pendingDeleteEntries = emptyList()
+        if (pending.isNotEmpty()) {
+            deleteCallLogs(pending)
+        }
+    }
+
+    fun clearPendingCallLogDelete() {
+        pendingDeleteEntries = emptyList()
     }
 
     fun callBack(entry: CallLogEntry) {
@@ -1563,6 +1617,45 @@ fun cleanUri(uri: String): String = com.ipdial.ui.screens.cleanUri(uri)
 
 fun cleanDisplayName(name: String, uri: String): String = com.ipdial.ui.screens.cleanDisplayName(name, uri)
 
+internal data class CallLogDeletePlan(
+    val roomIds: Set<String>,
+    val sysIds: Set<String>
+)
+
+internal fun resolveDeleteTargets(
+    targets: List<CallLogEntry>,
+    appEntries: List<CallLogEntry>,
+    deviceEntries: List<CallLogEntry>
+): CallLogDeletePlan {
+    val roomIds = LinkedHashSet<String>()
+    val sysIds = LinkedHashSet<String>()
+    for (target in targets) {
+        if (target.id.startsWith("sys_")) {
+            sysIds.add(target.id)
+            for (appEntry in appEntries) {
+                if (appEntry.id == target.id || isSameCallLogEvent(target, appEntry)) {
+                    roomIds.add(appEntry.id)
+                }
+            }
+        } else {
+            roomIds.add(target.id)
+            for (deviceEntry in deviceEntries) {
+                if (deviceEntry.id == target.id || isSameCallLogEvent(target, deviceEntry)) {
+                    sysIds.add(deviceEntry.id)
+                }
+            }
+        }
+    }
+    return CallLogDeletePlan(roomIds = roomIds, sysIds = sysIds)
+}
+
+internal fun isSameCallLogEvent(first: CallLogEntry, second: CallLogEntry): Boolean {
+    val firstKey = digitsKey(first.remoteUri)
+    val secondKey = digitsKey(second.remoteUri)
+    if (firstKey.isEmpty() || firstKey != secondKey) return false
+    return kotlin.math.abs(first.timestampMs - second.timestampMs) <= 30_000L
+}
+
 internal fun mergeCallLogEntries(
     appEntries: List<CallLogEntry>,
     deviceEntries: List<CallLogEntry>
@@ -1571,15 +1664,7 @@ internal fun mergeCallLogEntries(
     if (deviceEntries.isEmpty()) return merged
     val seenIds = merged.mapTo(HashSet()) { it.id }
     for (deviceEntry in deviceEntries) {
-        val deviceKey = digitsKey(deviceEntry.remoteUri)
-        val matchIdx = if (deviceKey.isNotEmpty()) {
-            merged.indexOfFirst { appEntry ->
-                digitsKey(appEntry.remoteUri) == deviceKey &&
-                    kotlin.math.abs(appEntry.timestampMs - deviceEntry.timestampMs) <= 30_000L
-            }
-        } else {
-            -1
-        }
+        val matchIdx = merged.indexOfFirst { appEntry -> isSameCallLogEvent(appEntry, deviceEntry) }
         if (matchIdx >= 0) {
             if (deviceEntry.isHdAudio && !merged[matchIdx].isHdAudio) {
                 merged[matchIdx] = merged[matchIdx].copy(isHdAudio = true)

@@ -55,7 +55,9 @@ import com.ipdial.data.model.Contact
 import com.ipdial.ui.SipViewModel
 import com.ipdial.ui.components.ContactItem
 import com.ipdial.ui.screens.home.SearchBarRow
+import com.ipdial.ui.theme.GlassMode
 import com.ipdial.ui.theme.LocalGlassMode
+import com.ipdial.ui.theme.glass
 import kotlinx.coroutines.launch
 
 @Composable
@@ -351,11 +353,18 @@ private fun FavoriteFilterTab(
     selected: Boolean,
     onClick: () -> Unit
 ) {
+    val isGlass = LocalGlassMode.current != GlassMode.None
+    val pillShape = RoundedCornerShape(20.dp)
     Surface(
-        shape = RoundedCornerShape(20.dp),
-        color = if (selected) MaterialTheme.colorScheme.primary
-        else MaterialTheme.colorScheme.surfaceVariant,
-        modifier = Modifier.clickableWithRipple { onClick() }
+        shape = pillShape,
+        color = when {
+            selected -> MaterialTheme.colorScheme.primary
+            isGlass -> Color.Transparent
+            else -> MaterialTheme.colorScheme.surfaceVariant
+        },
+        modifier = Modifier
+            .then(if (isGlass && !selected) Modifier.glass(pillShape, borderWidth = 0.75.dp) else Modifier)
+            .clickableWithRipple { onClick() }
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),

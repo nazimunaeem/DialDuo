@@ -115,6 +115,8 @@ import com.ipdial.ui.components.ContactAvatar
 import com.ipdial.ui.theme.GlassMode
 import com.ipdial.ui.theme.LocalGlassMode
 import com.ipdial.ui.theme.glass
+import com.ipdial.ui.theme.glassTopBar
+import com.ipdial.ui.theme.glassTopBarColors
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -206,6 +208,7 @@ fun CallSchedulerScreen(
     }
 
     Scaffold(
+        containerColor = if (isGlass) androidx.compose.ui.graphics.Color.Transparent else MaterialTheme.colorScheme.background,
         topBar = {
             TopAppBar(
                 title = {
@@ -229,7 +232,9 @@ fun CallSchedulerScreen(
                     ) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
                     }
-                }
+                },
+                colors = glassTopBarColors(),
+                modifier = Modifier.then(if (isGlass) Modifier.glassTopBar() else Modifier)
             )
         },
         floatingActionButton = {

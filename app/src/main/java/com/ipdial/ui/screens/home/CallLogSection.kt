@@ -33,6 +33,7 @@ import androidx.compose.material.icons.automirrored.filled.CallReceived
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.Call
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Sms
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -45,6 +46,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -211,6 +213,7 @@ fun CallLogItem(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .testTag("call_log_item_${entry.id}")
                 .combinedClickable(
                     onClick = onClick,
                     onLongClick = { expanded = true }
@@ -336,7 +339,8 @@ fun CallLogItem(
             )
             DropdownMenuItem(
                 text = { Text("Delete") },
-                onClick = { expanded = false; onDelete() }
+                onClick = { expanded = false; onDelete() },
+                modifier = Modifier.testTag("call_log_delete_menu_item")
             )
         }
     }
@@ -390,6 +394,7 @@ fun CallHistoryDetailDialog(
     allEntries: List<CallLogEntry>,
     contact: Contact?,
     onCall: () -> Unit,
+    onDeleteEntry: ((CallLogEntry) -> Unit)? = null,
     onOpenContactDetails: (contactId: String, number: String, displayName: String) -> Unit = { _, _, _ -> },
     onOpenStats: (String, String?, List<CallLogEntry>) -> Unit = { _, _, _ -> },
     onDismiss: () -> Unit
@@ -408,6 +413,13 @@ fun CallHistoryDetailDialog(
 
     val matchingHistory = remember(allEntries, selectedEntry, contact) {
         filterHistoryForTarget(allEntries, selectedEntry.remoteUri, contact)
+    }
+
+    var deletedFromDialog by remember { mutableStateOf(false) }
+    LaunchedEffect(deletedFromDialog, matchingHistory.size) {
+        if (deletedFromDialog && matchingHistory.isEmpty()) {
+            onDismiss()
+        }
     }
 
     var activeFilter by remember { mutableStateOf(HistoryDialogFilter.ALL) }
@@ -631,6 +643,24 @@ fun CallHistoryDetailDialog(
                                             if (entry.isHdAudio) {
                                                 CompactHdBadge()
                                             }
+                                        }
+                                    }
+                                    if (onDeleteEntry != null) {
+                                        IconButton(
+                                            onClick = {
+                                                deletedFromDialog = true
+                                                onDeleteEntry(entry)
+                                            },
+                                            modifier = Modifier
+                                                .size(48.dp)
+                                                .testTag("history_detail_delete_$idx")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.DeleteOutline,
+                                                contentDescription = "Delete call",
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(18.dp)
+                                            )
                                         }
                                     }
                                 }

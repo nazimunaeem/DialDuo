@@ -100,14 +100,14 @@ fun FloatingPillNavBar(
     val iosGlassBackground = when {
         isQuartz -> Brush.verticalGradient(
             listOf(
-                Color(0xE6FFFFFF),
-                Color(0xC8F2F2F7)
+                Color(0xEBFFFFFF),
+                Color(0xD4EDF3FA)
             )
         )
         isGlass -> Brush.verticalGradient(
             listOf(
-                Color(0xD92C2C2E),
-                Color(0xB31C1C1E)
+                Color(0xDB242C38),
+                Color(0xCC141A22)
             )
         )
         else -> null
@@ -116,13 +116,13 @@ fun FloatingPillNavBar(
     val iosSpecularBorder = when {
         isQuartz -> Brush.verticalGradient(
             listOf(
-                Color.White.copy(alpha = 0.95f),
-                Color.Black.copy(alpha = 0.12f)
+                Color.White.copy(alpha = 0.96f),
+                Color(0xFF0F172A).copy(alpha = 0.14f)
             )
         )
         isGlass -> Brush.verticalGradient(
             listOf(
-                Color.White.copy(alpha = 0.45f),
+                Color.White.copy(alpha = 0.38f),
                 Color.White.copy(alpha = 0.10f)
             )
         )

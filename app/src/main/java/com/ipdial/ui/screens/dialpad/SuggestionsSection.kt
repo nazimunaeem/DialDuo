@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -18,6 +19,9 @@ import androidx.compose.ui.unit.dp
 import com.ipdial.data.model.Contact
 import com.ipdial.ui.components.ContactAvatar
 import com.ipdial.ui.screens.clickableWithRipple
+import com.ipdial.ui.theme.GlassMode
+import com.ipdial.ui.theme.LocalGlassMode
+import com.ipdial.ui.theme.glass
 
 internal val T9_MAP = mapOf(
     'a' to '2', 'b' to '2', 'c' to '2',
@@ -32,10 +36,21 @@ internal val T9_MAP = mapOf(
 
 @Composable
 fun SuggestedContactRow(contact: Contact, onNumberClick: (String) -> Unit) {
+    val isGlass = LocalGlassMode.current != GlassMode.None
+    val shape = RoundedCornerShape(14.dp)
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 8.dp),
+            .then(
+                if (isGlass) {
+                    Modifier
+                        .padding(horizontal = 12.dp, vertical = 3.dp)
+                        .glass(shape, borderWidth = 0.65.dp, alpha = 0.45f)
+                        .padding(horizontal = 10.dp, vertical = 7.dp)
+                } else {
+                    Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                }
+            ),
         verticalAlignment = Alignment.Top
     ) {
         ContactAvatar(

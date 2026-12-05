@@ -4,6 +4,7 @@ package com.ipdial.ui.screens
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -71,6 +72,9 @@ import com.ipdial.ui.screens.dialpad.T9_MAP
 import com.ipdial.ui.screens.dialpad.isOneHanded
 import com.ipdial.ui.screens.dialpad.oneHandKeypadWidth
 import com.ipdial.ui.theme.ForestGreen
+import com.ipdial.ui.theme.GlassMode
+import com.ipdial.ui.theme.LocalGlassMode
+import com.ipdial.ui.theme.glassBottomPanel
 import kotlinx.coroutines.awaitCancellation
 
 @OptIn(ExperimentalFoundationApi::class, ExperimentalComposeUiApi::class)
@@ -146,6 +150,9 @@ fun DialpadScreen(
             }.take(5).toList()
         }
     }
+
+    val glassMode = LocalGlassMode.current
+    val isGlass = glassMode != GlassMode.None
 
     // Landscape: two-pane — keypad on the left, suggestions on the right
     if (isLandscape) {
@@ -329,6 +336,17 @@ fun DialpadScreen(
                                         .size(60.dp)
                                         .clip(CircleShape)
                                         .background(ForestGreen)
+                                        .then(
+                                            if (isGlass) {
+                                                Modifier.border(
+                                                    0.75.dp,
+                                                    androidx.compose.ui.graphics.Brush.verticalGradient(
+                                                        listOf(Color.White.copy(alpha = 0.55f), Color.White.copy(alpha = 0.12f))
+                                                    ),
+                                                    CircleShape
+                                                )
+                                            } else Modifier
+                                        )
                                         .clickableWithRipple(onClick = callAction)
                                 ) {
                                     Icon(
@@ -345,8 +363,8 @@ fun DialpadScreen(
             }
 
             VerticalDivider(
-                thickness = 1.dp,
-                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                thickness = if (isGlass) 0.5.dp else 1.dp,
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (isGlass) 0.35f else 0.5f)
             )
 
             // ── RIGHT pane: suggestions (Most Called / matches) + ad ──
@@ -488,13 +506,21 @@ fun DialpadScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .align(Alignment.BottomCenter)
-                    .background(MaterialTheme.colorScheme.surface),
+                    .then(
+                        if (isGlass) {
+                            Modifier.glassBottomPanel()
+                        } else {
+                            Modifier.background(MaterialTheme.colorScheme.surface)
+                        }
+                    ),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                HorizontalDivider(
-                    thickness = 0.5.dp,
-                    color = MaterialTheme.colorScheme.outlineVariant
-                )
+                if (!isGlass) {
+                    HorizontalDivider(
+                        thickness = 0.5.dp,
+                        color = MaterialTheme.colorScheme.outlineVariant
+                    )
+                }
                 // Ad above digit box (only when a banner will actually render, otherwise
                 // Dial display row
                 val displayRowStartPad = when (keypadDesign) {
@@ -655,6 +681,17 @@ fun DialpadScreen(
                                         .height(if (isWide) 64.dp else 56.dp)
                                         .clip(CircleShape)
                                         .background(ForestGreen)
+                                        .then(
+                                            if (isGlass) {
+                                                Modifier.border(
+                                                    0.75.dp,
+                                                    androidx.compose.ui.graphics.Brush.verticalGradient(
+                                                        listOf(Color.White.copy(alpha = 0.55f), Color.White.copy(alpha = 0.12f))
+                                                    ),
+                                                    CircleShape
+                                                )
+                                            } else Modifier
+                                        )
                                         .clickableWithRipple(onClick = callAction)
                                 ) {
                                     Icon(
@@ -674,6 +711,17 @@ fun DialpadScreen(
                                 .height(if (isWide) 72.dp else 62.dp)
                                 .clip(CircleShape)
                                 .background(ForestGreen)
+                                .then(
+                                    if (isGlass) {
+                                        Modifier.border(
+                                            0.75.dp,
+                                            androidx.compose.ui.graphics.Brush.verticalGradient(
+                                                listOf(Color.White.copy(alpha = 0.55f), Color.White.copy(alpha = 0.12f))
+                                            ),
+                                            CircleShape
+                                        )
+                                    } else Modifier
+                                )
                                 .clickableWithRipple(onClick = callAction)
                         ) {
                             Icon(

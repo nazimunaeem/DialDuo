@@ -832,6 +832,7 @@ fun SettingsScreen(
                     subtitle = when(themeMode) {
                         ThemeMode.Dark -> "Dark"
                         ThemeMode.Light -> "Light"
+                        ThemeMode.GlassAuto -> "Auto Glass (${if (systemDark) "Obsidian" else "Quartz"})"
                         ThemeMode.Obsidian -> "Obsidian"
                         ThemeMode.Quartz -> "Quartz"
                         ThemeMode.Dynamic -> "Dynamic (Wallpaper)"
@@ -1177,14 +1178,14 @@ fun SettingsRow(
     if (isGlass) {
         Card(
             onClick = onClick,
-            shape = RoundedCornerShape(12.dp),
+            shape = RoundedCornerShape(14.dp),
             colors = CardDefaults.cardColors(
-                containerColor = MaterialTheme.colorScheme.surface
+                containerColor = Color.Transparent
             ),
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 12.dp, vertical = 4.dp)
-                .then(if (isGlass) Modifier.glass(RoundedCornerShape(12.dp)) else Modifier)
+                .glass(RoundedCornerShape(14.dp))
         ) {
             Row(
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),

@@ -40,6 +40,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import com.ipdial.ui.SipViewModel
 import com.ipdial.ui.theme.glass
+import com.ipdial.ui.theme.glassTopBar
 import com.ipdial.util.SipLogger
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -62,10 +63,10 @@ fun ActivityLogScreen(
 
     val glassMode = com.ipdial.ui.theme.LocalGlassMode.current
     val isGlass = glassMode != com.ipdial.ui.theme.GlassMode.None
-    val isQuartz = glassMode == com.ipdial.ui.theme.GlassMode.Quartz
-    val topBarContentColor = if (isGlass) (if (isQuartz) Color.Black else Color.White) else MaterialTheme.colorScheme.primary
+    val topBarContentColor = if (isGlass) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.primary
 
     Scaffold(
+        containerColor = if (isGlass) Color.Transparent else MaterialTheme.colorScheme.background,
         topBar = {
             TopAppBar(
                 title = { Text("Activity Log") },
@@ -96,7 +97,7 @@ fun ActivityLogScreen(
                     navigationIconContentColor = topBarContentColor,
                     actionIconContentColor = topBarContentColor
                 ),
-                modifier = Modifier.then(if (isGlass) Modifier.glass(RoundedCornerShape(0.dp)) else Modifier)
+                modifier = Modifier.then(if (isGlass) Modifier.glassTopBar() else Modifier)
             )
         }
     ) { innerPadding ->

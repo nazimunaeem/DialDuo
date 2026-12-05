@@ -1,6 +1,7 @@
 package com.ipdial.ui.screens.home
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -64,12 +65,9 @@ fun FavoriteContactChip(
     onRemove: () -> Unit
 ) {
     val glassMode = LocalGlassMode.current
+    val isGlass = glassMode != GlassMode.None
     val isQuartz = glassMode == GlassMode.Quartz
-    val chipTextColor = when {
-        glassMode != GlassMode.None && !isQuartz -> Color.White
-        glassMode != GlassMode.None && isQuartz -> Color.Black
-        else -> MaterialTheme.colorScheme.onSurface
-    }
+    val chipTextColor = MaterialTheme.colorScheme.onSurface
 
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -83,6 +81,15 @@ fun FavoriteContactChip(
                     .fillMaxSize()
                     .clip(CircleShape)
                     .background(MaterialTheme.colorScheme.primaryContainer)
+                    .then(
+                        if (isGlass) {
+                            Modifier.border(
+                                1.dp,
+                                if (isQuartz) Color.White.copy(alpha = 0.90f) else Color.White.copy(alpha = 0.30f),
+                                CircleShape
+                            )
+                        } else Modifier
+                    )
                     .clickableWithRipple { onCall() },
                 contentAlignment = Alignment.Center
             ) {
@@ -104,7 +111,7 @@ fun FavoriteContactChip(
             }
             Surface(
                 shape = CircleShape,
-                color = if (isQuartz) Color.Black else MaterialTheme.colorScheme.surface,
+                color = if (isGlass) MaterialTheme.colorScheme.surfaceContainerHigh else MaterialTheme.colorScheme.surface,
                 shadowElevation = 2.dp,
                 modifier = Modifier
                     .align(Alignment.TopEnd)

@@ -1,5 +1,6 @@
 package com.ipdial.ui.screens.home
 
+import android.Manifest
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -37,6 +38,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -249,6 +251,29 @@ fun HomeScreen(
             canUseFullScreenIntent = com.ipdial.service.IncomingCallPresentationHelper.canUseFullScreenIntent(context)
             vm.refreshSimAccounts()
             vm.refreshCallHistory()
+        }
+        val writeCallLogLauncher = rememberLauncherForActivityResult(
+            contract = ActivityResultContracts.RequestPermission()
+        ) { granted ->
+            if (granted) {
+                vm.retryPendingCallLogDelete()
+            } else {
+                vm.clearPendingCallLogDelete()
+                Toast.makeText(
+                    context,
+                    "Allow Call Log permission to delete device call history",
+                    Toast.LENGTH_LONG
+                ).show()
+            }
+        }
+        LaunchedEffect(vm) {
+            vm.callLogDeleteEvents.collect { event ->
+                when (event) {
+                    com.ipdial.ui.CallLogDeleteEvent.NeedsWritePermission -> {
+                        writeCallLogLauncher.launch(Manifest.permission.WRITE_CALL_LOG)
+                    }
+                }
+            }
         }
         val lifecycleOwner = LocalLifecycleOwner.current
         DisposableEffect(lifecycleOwner) {
@@ -472,6 +497,7 @@ fun HomeScreen(
             allEntries = callLog,
             contact = contact,
             onCall = { vm.callBack(entry) },
+            onDeleteEntry = { target -> vm.deleteCallLogs(listOf(target)) },
             onOpenContactDetails = onOpenContactDetails,
             onOpenStats = { title, subtitle, entries ->
                 if (onOpenStats != null) {
@@ -599,7 +625,7 @@ private fun HomeLogList(
                         modifier = Modifier.padding(start = 16.dp, top = 16.dp, bottom = 4.dp)
                     )
                 }
-                itemsIndexed(entries, key = { idx, group -> "${label}_${group.mainEntry.id}_$idx" }) { idx, group ->
+                itemsIndexed(entries, key = { _, group -> "${label}_${group.mainEntry.id}" }) { idx, group ->
                     val entry = group.mainEntry
                     val cleanNumber = cleanUri(entry.remoteUri).filter { it.isDigit() }
                     val contact = remember(cleanNumber, contactLookupMap) {
@@ -620,7 +646,7 @@ private fun HomeLogList(
                             Toast.makeText(context, "Number copied", Toast.LENGTH_SHORT).show()
                         },
                         onEdit = { onEditBeforeCall(numberToCopy) },
-                        onDelete = { vm.deleteCallLog(entry) }
+                        onDelete = { vm.deleteCallLogs(group.allEntries) }
                     )
                     if (idx < entries.lastIndex) {
                         HorizontalDivider(
@@ -640,13 +666,17 @@ private fun SipSetupBanner(onSetup: () -> Unit) {
     var dismissed by remember { mutableStateOf(false) }
     if (dismissed) return
 
+    val isGlass = LocalGlassMode.current != GlassMode.None
+    val bannerShape = RoundedCornerShape(14.dp)
     Card(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 4.dp),
-        shape = RoundedCornerShape(14.dp),
+            .padding(horizontal = 12.dp, vertical = 4.dp)
+            .then(if (isGlass) Modifier.glass(bannerShape) else Modifier),
+        shape = bannerShape,
         colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+            containerColor = if (isGlass) MaterialTheme.colorScheme.primary.copy(alpha = 0.08f)
+            else MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
         )
     ) {
         Row(
@@ -692,13 +722,17 @@ private fun DefaultDialerBanner(onSetDefault: () -> Unit) {
     var dismissed by remember { mutableStateOf(false) }
     if (dismissed) return
 
+    val isGlass = LocalGlassMode.current != GlassMode.None
+    val bannerShape = RoundedCornerShape(14.dp)
     Card(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 4.dp),
-        shape = RoundedCornerShape(14.dp),
+            .padding(horizontal = 12.dp, vertical = 4.dp)
+            .then(if (isGlass) Modifier.glass(bannerShape) else Modifier),
+        shape = bannerShape,
         colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f)
+            containerColor = if (isGlass) MaterialTheme.colorScheme.secondary.copy(alpha = 0.08f)
+            else MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f)
         )
     ) {
         Row(
@@ -744,13 +778,17 @@ private fun FullScreenIntentPermissionBanner(onAllow: () -> Unit) {
     var dismissed by remember { mutableStateOf(false) }
     if (dismissed) return
 
+    val isGlass = LocalGlassMode.current != GlassMode.None
+    val bannerShape = RoundedCornerShape(14.dp)
     Card(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 4.dp),
-        shape = RoundedCornerShape(14.dp),
+            .padding(horizontal = 12.dp, vertical = 4.dp)
+            .then(if (isGlass) Modifier.glass(bannerShape) else Modifier),
+        shape = bannerShape,
         colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.55f)
+            containerColor = if (isGlass) MaterialTheme.colorScheme.error.copy(alpha = 0.10f)
+            else MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.55f)
         )
     ) {
         Row(

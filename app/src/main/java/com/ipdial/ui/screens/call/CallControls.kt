@@ -41,6 +41,9 @@ import com.ipdial.data.model.AudioDeviceMode
 import com.ipdial.data.model.CallSession
 import com.ipdial.data.model.CallTransport
 import com.ipdial.ui.screens.clickableNoRipple
+import com.ipdial.ui.theme.GlassMode
+import com.ipdial.ui.theme.LocalGlassMode
+import com.ipdial.ui.theme.glass
 
 @Composable
 fun CallControls(
@@ -144,9 +147,13 @@ fun CallControlButton(
         animationSpec = infiniteRepeatable(tween(900), RepeatMode.Reverse),
         label = "control_alpha"
     )
-    val glassMode = com.ipdial.ui.theme.LocalGlassMode.current
-    val isGlass = glassMode != com.ipdial.ui.theme.GlassMode.None
-    val applyGlass = isGlass && photoMode
+    val glassMode = LocalGlassMode.current
+    val isGlass = glassMode != GlassMode.None
+    val defaultTint = when {
+        photoMode -> Color.White
+        isGlass -> MaterialTheme.colorScheme.onSurface
+        else -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
     Column(
         modifier = modifier,
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -158,19 +165,20 @@ fun CallControlButton(
                 .clip(CircleShape)
                 .then(if (enabled) Modifier.clickableNoRipple { onClick() } else Modifier)
         ) {
-            if (applyGlass) {
+            if (isGlass) {
                 Box(
                     modifier = Modifier
                         .matchParentSize()
-                        .background(Color.White.copy(alpha = 0.25f))
-                        .blur(16.dp) // Apple-style Glassmorphism (Translucency + Blur)
-                )
-                Box(
-                    modifier = Modifier
-                        .matchParentSize()
-                        .background(com.ipdial.ui.theme.LocalGlassMode.current.let { mode ->
-                            if (mode == com.ipdial.ui.theme.GlassMode.Quartz) Color.White.copy(alpha = 0.35f) else Color(0xFF1C1C1E).copy(alpha = 0.35f)
-                        })
+                        .glass(
+                            shape = CircleShape,
+                            borderWidth = 0.85.dp,
+                            alpha = if (photoMode) 0.42f else 0.58f
+                        )
+                        .then(
+                            if (active && enabled) {
+                                Modifier.background(activeColor.copy(alpha = if (label == "Recording") pulse * 0.35f else 0.20f))
+                            } else Modifier
+                        )
                 )
             } else {
                 Box(
@@ -189,10 +197,9 @@ fun CallControlButton(
                 imageVector = icon,
                 contentDescription = label,
                 tint = when {
-                    applyGlass -> if (active) activeColor else Color.White
                     !enabled -> MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)
                     active   -> activeColor
-                    else     -> MaterialTheme.colorScheme.onSurfaceVariant
+                    else     -> defaultTint
                 },
                 modifier = Modifier.size(24.dp)
             )
@@ -201,8 +208,11 @@ fun CallControlButton(
         Text(
             text = label,
             style = MaterialTheme.typography.labelSmall,
-            color = if (enabled) MaterialTheme.colorScheme.onSurfaceVariant
-                    else MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)
+            color = when {
+                photoMode -> Color.White.copy(alpha = if (enabled) 0.92f else 0.45f)
+                enabled -> MaterialTheme.colorScheme.onSurfaceVariant
+                else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)
+            }
         )
     }
 }

@@ -43,6 +43,11 @@ import com.ipdial.data.model.IncomingCallMode
 import com.ipdial.ui.SipViewModel
 import com.ipdial.ui.theme.EndRed
 import com.ipdial.ui.theme.ForestGreen
+import com.ipdial.ui.theme.GlassMode
+import com.ipdial.ui.theme.LocalGlassMode
+import com.ipdial.ui.theme.glass
+import com.ipdial.ui.theme.glassTopBar
+import com.ipdial.ui.theme.glassTopBarColors
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -52,8 +57,10 @@ fun IncomingCallSettingsScreen(
 ) {
     val incomingCallMode by vm.incomingCallMode.collectAsState()
     val context = androidx.compose.ui.platform.LocalContext.current
+    val isGlass = LocalGlassMode.current != GlassMode.None
 
     Scaffold(
+        containerColor = if (isGlass) Color.Transparent else MaterialTheme.colorScheme.background,
         topBar = {
             TopAppBar(
                 title = { Text("Incoming Call Style") },
@@ -61,7 +68,9 @@ fun IncomingCallSettingsScreen(
                     IconButton(onClick = onBack) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
                     }
-                }
+                },
+                colors = glassTopBarColors(),
+                modifier = Modifier.then(if (isGlass) Modifier.glassTopBar() else Modifier)
             )
         }
     ) { padding ->
@@ -83,13 +92,15 @@ fun IncomingCallSettingsScreen(
             Spacer(Modifier.height(16.dp))
 
             // Preview card
+            val previewShape = RoundedCornerShape(20.dp)
             Card(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 24.dp),
-                shape = RoundedCornerShape(20.dp),
+                    .padding(horizontal = 24.dp)
+                    .then(if (isGlass) Modifier.glass(previewShape) else Modifier),
+                shape = previewShape,
                 colors = CardDefaults.cardColors(
-                    containerColor = MaterialTheme.colorScheme.surface
+                    containerColor = if (isGlass) Color.Transparent else MaterialTheme.colorScheme.surface
                 )
             ) {
                 Column(
@@ -239,14 +250,16 @@ fun IncomingCallSettingsScreen(
             Spacer(Modifier.height(8.dp))
 
             // Slider option
+            val optionShape = RoundedCornerShape(14.dp)
             Card(
                 onClick = { vm.setIncomingCallMode(context, IncomingCallMode.Slider) },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 24.dp, vertical = 4.dp),
-                shape = RoundedCornerShape(12.dp),
+                    .padding(horizontal = 24.dp, vertical = 4.dp)
+                    .then(if (isGlass) Modifier.glass(optionShape) else Modifier),
+                shape = optionShape,
                 colors = CardDefaults.cardColors(
-                    containerColor = MaterialTheme.colorScheme.surface
+                    containerColor = if (isGlass) Color.Transparent else MaterialTheme.colorScheme.surface
                 ),
                 border = if (incomingCallMode == IncomingCallMode.Slider)
                     CardDefaults.outlinedCardBorder().copy(
@@ -283,10 +296,11 @@ fun IncomingCallSettingsScreen(
                 onClick = { vm.setIncomingCallMode(context, IncomingCallMode.Buttons) },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 24.dp, vertical = 4.dp),
-                shape = RoundedCornerShape(12.dp),
+                    .padding(horizontal = 24.dp, vertical = 4.dp)
+                    .then(if (isGlass) Modifier.glass(optionShape) else Modifier),
+                shape = optionShape,
                 colors = CardDefaults.cardColors(
-                    containerColor = MaterialTheme.colorScheme.surface
+                    containerColor = if (isGlass) Color.Transparent else MaterialTheme.colorScheme.surface
                 ),
                 border = if (incomingCallMode == IncomingCallMode.Buttons)
                     CardDefaults.outlinedCardBorder().copy(

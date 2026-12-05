@@ -45,7 +45,7 @@ import com.ipdial.data.model.SipAccount
 import com.ipdial.ui.SipViewModel
 import com.ipdial.ui.theme.GlassMode
 import com.ipdial.ui.theme.LocalGlassMode
-import com.ipdial.ui.theme.glass
+import com.ipdial.ui.theme.glassTopBar
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -65,7 +65,7 @@ fun IPDialTopBar(
         color = containerColor,
         modifier = Modifier
             .fillMaxWidth()
-            .then(if (isGlass) Modifier.glass(RoundedCornerShape(0.dp)) else Modifier),
+            .then(if (isGlass) Modifier.glassTopBar() else Modifier),
         shadowElevation = 0.dp
     ) {
         Box(

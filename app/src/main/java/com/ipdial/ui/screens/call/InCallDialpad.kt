@@ -27,15 +27,20 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.ipdial.ui.SipViewModel
 import com.ipdial.ui.screens.clickableNoRipple
+import com.ipdial.ui.theme.GlassMode
+import com.ipdial.ui.theme.LocalGlassMode
+import com.ipdial.ui.theme.glass
 
 @Composable
 fun InCallDialpad(vm: SipViewModel, onHide: () -> Unit) {
     var dtmfString by remember { mutableStateOf("") }
+    val isGlass = LocalGlassMode.current != GlassMode.None
     val configuration = LocalConfiguration.current
     val isWide = configuration.screenWidthDp > 600
     val isLandscape = configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
@@ -99,13 +104,15 @@ fun InCallDialpad(vm: SipViewModel, onHide: () -> Unit) {
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     row.forEach { digit ->
+                        val shape = RoundedCornerShape(50)
                         Surface(
-                            shape = RoundedCornerShape(50),
-                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            shape = shape,
+                            color = if (isGlass) Color.Transparent else MaterialTheme.colorScheme.surfaceVariant,
                             modifier = Modifier
                                 .weight(1f)
                                 .height(keyHeight)
-                                .clip(RoundedCornerShape(50))
+                                .then(if (isGlass) Modifier.glass(shape, borderWidth = 0.75.dp) else Modifier)
+                                .clip(shape)
                                 .clickableNoRipple {
                                     dtmfString += digit
                                     vm.sendDtmf(digit[0])

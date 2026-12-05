@@ -77,6 +77,9 @@ import com.ipdial.data.model.Transport
 import com.ipdial.ui.components.IPDialTopBar
 import com.ipdial.ui.components.RegStatusIndicator
 import com.ipdial.ui.SipViewModel
+import com.ipdial.ui.theme.GlassMode
+import com.ipdial.ui.theme.LocalGlassMode
+import com.ipdial.ui.theme.glass
 import androidx.compose.ui.platform.LocalUriHandler
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -167,10 +170,21 @@ fun AccountSettingsRow(
     onToggleEnabled: () -> Unit
 ) {
     var showMenu by remember { mutableStateOf(false) }
-    
+    val isGlass = LocalGlassMode.current != GlassMode.None
+    val cardShape = RoundedCornerShape(14.dp)
+
     Surface(
-        color = MaterialTheme.colorScheme.surface,
-        modifier = Modifier.fillMaxWidth()
+        shape = if (isGlass) cardShape else RoundedCornerShape(0.dp),
+        color = if (isGlass) Color.Transparent else MaterialTheme.colorScheme.surface,
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(
+                if (isGlass) {
+                    Modifier
+                        .padding(horizontal = 12.dp, vertical = 4.dp)
+                        .glass(cardShape)
+                } else Modifier
+            )
     ) {
         Row(
             modifier = Modifier
@@ -272,10 +286,12 @@ fun AccountSettingsRow(
                 }
             }
         }
-        HorizontalDivider(
-            color = MaterialTheme.colorScheme.outline.copy(alpha = 0.3f),
-            modifier = Modifier.padding(start = 40.dp)
-        )
+        if (!isGlass) {
+            HorizontalDivider(
+                color = MaterialTheme.colorScheme.outline.copy(alpha = 0.3f),
+                modifier = Modifier.padding(start = 40.dp)
+            )
+        }
     }
 }
 

@@ -43,6 +43,7 @@ import com.ipdial.ui.screens.call.HdAudioBadge
 import com.ipdial.ui.screens.call.PulsingStateLabel
 import com.ipdial.ui.theme.EndRed
 import com.ipdial.ui.theme.ForestGreen
+import com.ipdial.ui.theme.glass
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
@@ -99,7 +100,12 @@ fun IncomingCallScreen(vm: SipViewModel, session: CallSession) {
     val incomingCallMode by vm.incomingCallMode.collectAsState()
     val themeMode by vm.themeMode.collectAsState()
     val fullScreenPhotoEnabled by vm.fullScreenContactPhoto.collectAsState()
-    val isDarkOrObsidian = themeMode == ThemeMode.Dark || themeMode == ThemeMode.Obsidian
+    val glassMode = com.ipdial.ui.theme.LocalGlassMode.current
+    val isGlass = glassMode != com.ipdial.ui.theme.GlassMode.None
+    val systemDark = androidx.compose.foundation.isSystemInDarkTheme()
+    val isDarkOrObsidian = themeMode == ThemeMode.Dark ||
+        glassMode == com.ipdial.ui.theme.GlassMode.Obsidian ||
+        ((themeMode == ThemeMode.System || themeMode == ThemeMode.Dynamic) && systemDark)
 
     // Resolve the caller's hi-res photo for full-screen mode off the main thread.
     // Full-screen shows only when the setting is ON and a photo exists.
@@ -260,8 +266,15 @@ fun IncomingCallScreen(vm: SipViewModel, session: CallSession) {
                         .width(320.dp)
                         .height(80.dp)
                         .clip(RoundedCornerShape(40.dp))
-                        .background(Color.White.copy(alpha = 0.18f))
-                        .border(1.dp, Color.White.copy(alpha = 0.35f), RoundedCornerShape(40.dp)),
+                        .then(
+                            if (isGlass) {
+                                Modifier.glass(RoundedCornerShape(40.dp))
+                            } else {
+                                Modifier
+                                    .background(Color.White.copy(alpha = 0.18f))
+                                    .border(1.dp, Color.White.copy(alpha = 0.35f), RoundedCornerShape(40.dp))
+                            }
+                        ),
                     contentAlignment = Alignment.Center
                 ) {
                     val infiniteTransition = rememberInfiniteTransition(label = "iconScale")

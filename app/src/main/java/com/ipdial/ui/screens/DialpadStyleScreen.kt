@@ -48,6 +48,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.ipdial.data.model.KeypadDesign
 import com.ipdial.ui.SipViewModel
+import com.ipdial.ui.theme.GlassMode
+import com.ipdial.ui.theme.LocalGlassMode
+import com.ipdial.ui.theme.glass
+import com.ipdial.ui.theme.glassTopBar
+import com.ipdial.ui.theme.glassTopBarColors
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -58,8 +63,10 @@ fun DialpadStyleScreen(
 ) {
     val keypadDesign by vm.keypadDesign.collectAsState()
     val context = LocalContext.current
+    val isGlass = LocalGlassMode.current != GlassMode.None
 
     Scaffold(
+        containerColor = if (isGlass) androidx.compose.ui.graphics.Color.Transparent else MaterialTheme.colorScheme.background,
         topBar = {
             TopAppBar(
                 title = { Text("Dialpad Style") },
@@ -70,7 +77,9 @@ fun DialpadStyleScreen(
                     ) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
                     }
-                }
+                },
+                colors = glassTopBarColors(),
+                modifier = Modifier.then(if (isGlass) Modifier.glassTopBar() else Modifier)
             )
         }
     ) { padding ->
@@ -161,28 +170,35 @@ private fun StyleOption(
     testTag: String,
     onClick: () -> Unit
 ) {
+    val isGlass = LocalGlassMode.current != GlassMode.None
     val shape = RoundedCornerShape(16.dp)
     Card(
         onClick = onClick,
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 20.dp, vertical = 5.dp)
-            .border(
-                width = if (selected) 1.5.dp else 1.dp,
-                color = if (selected) {
-                    MaterialTheme.colorScheme.primary
-                } else {
-                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
-                },
-                shape = shape
+            .then(if (isGlass) Modifier.glass(shape) else Modifier)
+            .then(
+                if (selected || !isGlass) {
+                    Modifier.border(
+                        width = if (selected) 1.5.dp else 1.dp,
+                        color = if (selected) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                        },
+                        shape = shape
+                    )
+                } else Modifier
             )
             .testTag(testTag),
         shape = shape,
         colors = CardDefaults.cardColors(
-            containerColor = if (selected) {
-                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.25f)
-            } else {
-                MaterialTheme.colorScheme.surface
+            containerColor = when {
+                isGlass && selected -> MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
+                isGlass -> androidx.compose.ui.graphics.Color.Transparent
+                selected -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.25f)
+                else -> MaterialTheme.colorScheme.surface
             }
         )
     ) {
