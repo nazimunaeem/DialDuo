@@ -25,7 +25,9 @@ import com.ipdial.data.model.ThemeMode
 import com.ipdial.data.model.TurnTransport
 import com.ipdial.data.model.withSanitizedCodecs
 import com.ipdial.data.cirkle.CirkleLineAccount
+import com.ipdial.data.gp.GpLineAccount
 import com.ipdial.data.mybl.MyBlSession
+import com.ipdial.data.robi.RobiLineAccount
 import com.ipdial.data.teletalk.TeletalkLineAccount
 import com.ipdial.data.backup.BackupFrequency
 import com.ipdial.data.backup.BackupOptions
@@ -112,6 +114,8 @@ class AccountRepository(private val context: Context) {
     private val myBlLastFetchedAtMsKey = androidx.datastore.preferences.core.longPreferencesKey("mybl_last_fetched_at_ms")
 
     private val cirkleLinesKey = stringPreferencesKey("cirkle_lines_json")
+    private val gpLinesKey = stringPreferencesKey("gp_lines_json")
+    private val robiLinesKey = stringPreferencesKey("robi_lines_json")
     private val teletalkLinesKey = stringPreferencesKey("teletalk_lines_json")
     private val balanceCardOrderKey = stringPreferencesKey("balance_card_order_json")
 
@@ -410,6 +414,128 @@ class AccountRepository(private val context: Context) {
 
     private fun unsecureTeletalkLine(line: TeletalkLineAccount): TeletalkLineAccount = line.copy(
         password = if (line.password.isBlank()) "" else decryptPassword(line.password),
+        sessionCookie = if (line.sessionCookie.isBlank()) "" else decryptPassword(line.sessionCookie)
+    )
+
+    val gpLines: Flow<List<GpLineAccount>> = context.dataStore.data.map { prefs ->
+        val json = prefs[gpLinesKey] ?: return@map emptyList()
+        val type = object : TypeToken<List<GpLineAccount>>() {}.type
+        val list: List<GpLineAccount> = runCatching { gson.fromJson<List<GpLineAccount>>(json, type) }.getOrNull() ?: emptyList()
+        list.map { unsecureGpLine(it) }
+    }
+
+    suspend fun upsertGpLine(line: GpLineAccount) {
+        val current = gpLines.first().toMutableList()
+        val idx = current.indexOfFirst { it.id == line.id || (line.msisdn.isNotBlank() && it.msisdn == line.msisdn) }
+        val targetId = if (idx >= 0) current[idx].id else line.id.ifBlank { line.msisdn.ifBlank { UUID.randomUUID().toString() } }
+        val updated = line.copy(id = targetId)
+        if (idx >= 0) {
+            current[idx] = updated
+        } else {
+            current.add(updated)
+        }
+        saveGpLines(current)
+    }
+
+    suspend fun updateGpBalanceSnapshot(
+        lineId: String,
+        summaryJson: String,
+        sessionCookie: String,
+        fetchedAtMs: Long
+    ) {
+        val current = gpLines.first().toMutableList()
+        val idx = current.indexOfFirst { it.id == lineId }
+        if (idx >= 0) {
+            current[idx] = current[idx].copy(
+                lastSummaryJson = summaryJson,
+                sessionCookie = sessionCookie.ifBlank { current[idx].sessionCookie },
+                lastFetchedAtMs = fetchedAtMs
+            )
+            saveGpLines(current)
+        }
+    }
+
+    suspend fun removeGpLine(lineId: String) {
+        val current = gpLines.first().filterNot { it.id == lineId }
+        saveGpLines(current)
+    }
+
+    private suspend fun saveGpLines(list: List<GpLineAccount>) {
+        val secured = list.map { secureGpLine(it) }
+        val json = gson.toJson(secured)
+        context.dataStore.edit { prefs ->
+            prefs[gpLinesKey] = json
+        }
+    }
+
+    private fun secureGpLine(line: GpLineAccount): GpLineAccount = line.copy(
+        accessToken = if (line.accessToken.isBlank()) "" else encryptPassword(line.accessToken),
+        sessionCookie = if (line.sessionCookie.isBlank()) "" else encryptPassword(line.sessionCookie)
+    )
+
+    private fun unsecureGpLine(line: GpLineAccount): GpLineAccount = line.copy(
+        accessToken = if (line.accessToken.isBlank()) "" else decryptPassword(line.accessToken),
+        sessionCookie = if (line.sessionCookie.isBlank()) "" else decryptPassword(line.sessionCookie)
+    )
+
+    val robiLines: Flow<List<RobiLineAccount>> = context.dataStore.data.map { prefs ->
+        val json = prefs[robiLinesKey] ?: return@map emptyList()
+        val type = object : TypeToken<List<RobiLineAccount>>() {}.type
+        val list: List<RobiLineAccount> = runCatching { gson.fromJson<List<RobiLineAccount>>(json, type) }.getOrNull() ?: emptyList()
+        list.map { unsecureRobiLine(it) }
+    }
+
+    suspend fun upsertRobiLine(line: RobiLineAccount) {
+        val current = robiLines.first().toMutableList()
+        val idx = current.indexOfFirst { it.id == line.id || (line.msisdn.isNotBlank() && it.msisdn == line.msisdn) }
+        val targetId = if (idx >= 0) current[idx].id else line.id.ifBlank { line.msisdn.ifBlank { UUID.randomUUID().toString() } }
+        val updated = line.copy(id = targetId)
+        if (idx >= 0) {
+            current[idx] = updated
+        } else {
+            current.add(updated)
+        }
+        saveRobiLines(current)
+    }
+
+    suspend fun updateRobiBalanceSnapshot(
+        lineId: String,
+        rawJson: String,
+        fetchedAtMs: Long,
+        updatedSessionCookie: String = ""
+    ) {
+        val current = robiLines.first().toMutableList()
+        val idx = current.indexOfFirst { it.id == lineId }
+        if (idx >= 0) {
+            current[idx] = current[idx].copy(
+                lastDashboardJson = rawJson,
+                lastFetchedAtMs = fetchedAtMs,
+                sessionCookie = updatedSessionCookie.ifBlank { current[idx].sessionCookie }
+            )
+            saveRobiLines(current)
+        }
+    }
+
+    suspend fun removeRobiLine(lineId: String) {
+        val current = robiLines.first().filterNot { it.id == lineId }
+        saveRobiLines(current)
+    }
+
+    private suspend fun saveRobiLines(list: List<RobiLineAccount>) {
+        val secured = list.map { secureRobiLine(it) }
+        val json = gson.toJson(secured)
+        context.dataStore.edit { prefs ->
+            prefs[robiLinesKey] = json
+        }
+    }
+
+    private fun secureRobiLine(line: RobiLineAccount): RobiLineAccount = line.copy(
+        accessToken = if (line.accessToken.isBlank()) "" else encryptPassword(line.accessToken),
+        sessionCookie = if (line.sessionCookie.isBlank()) "" else encryptPassword(line.sessionCookie)
+    )
+
+    private fun unsecureRobiLine(line: RobiLineAccount): RobiLineAccount = line.copy(
+        accessToken = if (line.accessToken.isBlank()) "" else decryptPassword(line.accessToken),
         sessionCookie = if (line.sessionCookie.isBlank()) "" else decryptPassword(line.sessionCookie)
     )
 

@@ -35,6 +35,7 @@ object MyBlApiClient {
     )
 
     private val pendingOtpContexts = ConcurrentHashMap<String, PendingOtpContext>()
+    private val preferWebApiForMsisdn = ConcurrentHashMap<String, Boolean>()
 
     private val OTP_REQUEST_PATHS = listOf(
         "/send-otp",
@@ -150,40 +151,44 @@ object MyBlApiClient {
             addProperty("phone", intl)
         }
 
+        val preferWebApi = preferWebApiForMsisdn.remove(local) == true
         val sessionCookies = LinkedHashMap<String, String>()
         var lastFailure: MyBlApiResult.Failure? = null
-        for (path in OTP_REQUEST_PATHS) {
-            val res = postJson("$BASE_URL$path", body, cookies = sessionCookies)
-            when (res) {
-                is HttpRawResult.Success -> {
-                    val capturedFields = MyBlBalanceParser.extractOtpSendMetadata(res.body)
-                    pendingOtpContexts[local] = PendingOtpContext(
-                        sendPath = path,
-                        extraFields = capturedFields,
-                        cookies = LinkedHashMap(sessionCookies)
-                    )
-                    val msg = MyBlBalanceParser.extractMessage(res.body)
-                        ?: "OTP sent to ${MyBlBalanceParser.formatMsisdnDisplay(local)}"
-                    return@withContext MyBlApiResult.Success(local, msg)
-                }
-                is HttpRawResult.Error -> {
-                    val msg = MyBlBalanceParser.extractMessage(res.body)
-                    lastFailure = MyBlApiResult.Failure(
-                        message = msg ?: "Failed to request OTP (HTTP ${res.code}).",
-                        httpCode = res.code
-                    )
-                    // Only keep probing fallback paths on route-not-found / method errors
-                    if (res.code !in setOf(404, 405)) {
-                        return@withContext lastFailure
+        if (!preferWebApi) {
+            for (path in OTP_REQUEST_PATHS) {
+                val res = postJson("$BASE_URL$path", body, cookies = sessionCookies)
+                when (res) {
+                    is HttpRawResult.Success -> {
+                        val capturedFields = MyBlBalanceParser.extractOtpSendMetadata(res.body)
+                        pendingOtpContexts[local] = PendingOtpContext(
+                            sendPath = path,
+                            extraFields = capturedFields,
+                            cookies = LinkedHashMap(sessionCookies)
+                        )
+                        val msg = MyBlBalanceParser.extractMessage(res.body)
+                            ?: "OTP sent to ${MyBlBalanceParser.formatMsisdnDisplay(local)}"
+                        return@withContext MyBlApiResult.Success(local, msg)
                     }
-                }
-                is HttpRawResult.NetworkError -> {
-                    return@withContext MyBlApiResult.Failure(res.message)
+                    is HttpRawResult.Error -> {
+                        val msg = MyBlBalanceParser.extractMessage(res.body)
+                        lastFailure = MyBlApiResult.Failure(
+                            message = msg ?: "Failed to request OTP (HTTP ${res.code}).",
+                            httpCode = res.code
+                        )
+                        // Only keep probing fallback paths on route-not-found / method errors
+                        if (res.code !in setOf(404, 405)) {
+                            return@withContext lastFailure
+                        }
+                    }
+                    is HttpRawResult.NetworkError -> {
+                        return@withContext MyBlApiResult.Failure(res.message)
+                    }
                 }
             }
         }
 
         // Fallback to web-api.banglalink.net flow if myblapi send-otp endpoints returned 404/405
+        // or if myblapi rejected grant_type on the previous verification attempt.
         val webCookies = LinkedHashMap<String, String>()
         val secretFields = LinkedHashMap<String, String>()
         val secretRes = getJsonRaw(WEB_API_SECRET_TOKEN_URL, cookies = webCookies)
@@ -261,6 +266,14 @@ object MyBlApiClient {
             )
             if (primaryResult is MyBlApiResult.Success) {
                 pendingOtpContexts.remove(local)
+                preferWebApiForMsisdn.remove(local)
+                return@withContext primaryResult
+            }
+            if (primaryResult is MyBlApiResult.Failure && isGrantTypeError(primaryResult.message)) {
+                preferWebApiForMsisdn[local] = true
+                return@withContext primaryResult.copy(
+                    message = "${primaryResult.message} Tap Change & re-send OTP to try Web OTP, or use Password login."
+                )
             }
             primaryResult
         }
@@ -273,17 +286,25 @@ object MyBlApiClient {
                 return@withContext MyBlApiResult.Failure("Enter your MyBL password.")
             }
 
-            val body = JsonObject().apply {
+            val baseBody = JsonObject().apply {
+                addProperty("msisdn", local)
+                addProperty("mobile", local)
+                addProperty("username", local)
+                addProperty("password", password)
+            }
+            val passwordGrantBody = JsonObject().apply {
+                addProperty("grant_type", "password")
                 addProperty("msisdn", local)
                 addProperty("mobile", local)
                 addProperty("username", local)
                 addProperty("password", password)
             }
 
-            executeAuthPost(
+            executeOtpAuthProbe(
                 paths = PASSWORD_LOGIN_PATHS,
-                body = body,
+                bodies = listOf(baseBody, passwordGrantBody),
                 fallbackMsisdn = local,
+                cookies = LinkedHashMap(),
                 defaultError = "Invalid mobile number or password."
             )
         }
@@ -302,7 +323,7 @@ object MyBlApiClient {
         return (listOf(VERIFY_OTP_URL) + preferred + OTP_LOGIN_PATHS + WEB_API_OTP_PERFORM_URL).distinct()
     }
 
-    private fun buildOtpFallbackPayloads(
+    internal fun buildOtpFallbackPayloads(
         local: String,
         intl: String,
         cleanOtp: String,
@@ -313,8 +334,27 @@ object MyBlApiClient {
             block()
             extraFields.forEach { (k, v) -> if (!has(k)) addProperty(k, v) }
         }
+        fun withGrantType(grantType: String, includePasswordAlias: Boolean = false): JsonObject = withExtra {
+            addProperty("grant_type", grantType)
+            addProperty("username", local)
+            addProperty("phone", local)
+            addProperty("msisdn", local)
+            addProperty("otp", cleanOtp)
+            if (includePasswordAlias) {
+                addProperty("password", cleanOtp)
+            }
+            if (!otpToken.isNullOrBlank()) {
+                addProperty("otp_token", otpToken)
+            }
+        }
         return listOf(
-            // Variant B: screenshot fields + any remaining metadata (ref, request_id, secret_token, etc.)
+            // Variant B: OAuth2 OTP grant types expected by Laravel Passport / MyBL v2 endpoints
+            withGrantType("otp"),
+            withGrantType("otp_login"),
+            withGrantType("otp_grant"),
+            withGrantType("mobile_otp"),
+            withGrantType("password", includePasswordAlias = true),
+            // Variant C: screenshot fields + any remaining metadata (ref, request_id, secret_token, etc.)
             withExtra {
                 addProperty("username", local)
                 addProperty("phone", local)
@@ -323,7 +363,7 @@ object MyBlApiClient {
                     addProperty("otp_token", otpToken)
                 }
             },
-            // Variant C: international phone with username
+            // Variant D: international phone with username
             JsonObject().apply {
                 addProperty("username", local)
                 addProperty("phone", intl)
@@ -332,7 +372,7 @@ object MyBlApiClient {
                     addProperty("otp_token", otpToken)
                 }
             },
-            // Variant D: legacy v1 style payload
+            // Variant E: legacy v1 style payload
             withExtra {
                 addProperty("msisdn", local)
                 addProperty("mobile", local)
@@ -343,7 +383,7 @@ object MyBlApiClient {
                     addProperty("otp_token", otpToken)
                 }
             },
-            // Variant E: minimal phone (01...) + otp
+            // Variant F: minimal phone (01...) + otp
             JsonObject().apply {
                 addProperty("phone", local)
                 addProperty("otp", cleanOtp)
@@ -351,7 +391,7 @@ object MyBlApiClient {
                     addProperty("otp_token", otpToken)
                 }
             },
-            // Variant F: minimal msisdn (01...) + otp
+            // Variant G: minimal msisdn (01...) + otp
             JsonObject().apply {
                 addProperty("msisdn", local)
                 addProperty("otp", cleanOtp)
@@ -362,7 +402,15 @@ object MyBlApiClient {
         )
     }
 
-    private fun isTerminalOtpError(httpCode: Int, serverMsg: String?): Boolean {
+    internal fun isGrantTypeError(serverMsg: String?): Boolean {
+        val lower = serverMsg?.lowercase(Locale.US).orEmpty()
+        return lower.contains("grant type") ||
+            lower.contains("grant_type") ||
+            lower.contains("unsupported_grant_type")
+    }
+
+    internal fun isTerminalOtpError(httpCode: Int, serverMsg: String?): Boolean {
+        if (isGrantTypeError(serverMsg)) return false
         if (httpCode in setOf(401, 403, 429)) return true
         val lower = serverMsg?.lowercase(Locale.US).orEmpty()
         return listOf(
@@ -380,7 +428,8 @@ object MyBlApiClient {
         ).any { it in lower }
     }
 
-    private fun isSchemaValidationError(httpCode: Int, serverMsg: String?): Boolean {
+    internal fun isSchemaValidationError(httpCode: Int, serverMsg: String?): Boolean {
+        if (isGrantTypeError(serverMsg)) return true
         if (httpCode in setOf(400, 422)) return !isTerminalOtpError(httpCode, serverMsg)
         val lower = serverMsg?.lowercase(Locale.US).orEmpty()
         return lower.contains("validation failed") ||
@@ -396,6 +445,7 @@ object MyBlApiClient {
         defaultError: String
     ): MyBlApiResult<MyBlAuthTokens> {
         var lastFailure: MyBlApiResult.Failure? = null
+        var firstGrantError: MyBlApiResult.Failure? = null
         val primaryBody = bodies.first()
 
         for (pathOrUrl in paths) {
@@ -418,9 +468,15 @@ object MyBlApiClient {
                             message = serverMsg ?: defaultError,
                             httpCode = res.code
                         )
+                        if (isGrantTypeError(serverMsg) && firstGrantError == null) {
+                            firstGrantError = lastFailure
+                        }
                         if (isSchemaValidationError(res.code, serverMsg) && bodyIndex + 1 < bodies.size) {
                             bodyIndex++
                             continue
+                        }
+                        if (isGrantTypeError(serverMsg)) {
+                            break
                         }
                         return lastFailure
                     }
@@ -431,6 +487,9 @@ object MyBlApiClient {
                             isUnauthorized = res.code == 401 || res.code == 403,
                             httpCode = res.code
                         )
+                        if (isGrantTypeError(serverMsg) && firstGrantError == null) {
+                            firstGrantError = lastFailure
+                        }
                         if (res.code in setOf(404, 405)) {
                             break // try next endpoint path
                         }
@@ -441,7 +500,7 @@ object MyBlApiClient {
                             bodyIndex++
                             continue // try alternate payload schema on same path, then next path
                         }
-                        return lastFailure
+                        return firstGrantError ?: lastFailure
                     }
                     is HttpRawResult.NetworkError -> {
                         return MyBlApiResult.Failure(res.message)
@@ -450,51 +509,15 @@ object MyBlApiClient {
             }
             // If primaryBody wasn't 404/405 and all schema variants on this path still failed with 400/422,
             // continue probing remaining paths cleanly using primaryBody first.
-            if (lastFailure?.httpCode !in setOf(400, 404, 405, 422) && primaryBody === bodies.first()) {
+            if (lastFailure?.httpCode !in setOf(400, 404, 405, 422) &&
+                !isGrantTypeError(lastFailure?.message) &&
+                primaryBody === bodies.first()
+            ) {
                 break
             }
         }
 
-        return lastFailure ?: MyBlApiResult.Failure(defaultError)
-    }
-
-    private fun executeAuthPost(
-        paths: List<String>,
-        body: JsonObject,
-        fallbackMsisdn: String,
-        defaultError: String
-    ): MyBlApiResult<MyBlAuthTokens> {
-        var lastFailure: MyBlApiResult.Failure? = null
-        for (path in paths) {
-            when (val res = postJson("$BASE_URL$path", body)) {
-                is HttpRawResult.Success -> {
-                    val tokens = MyBlBalanceParser.extractAuthTokens(res.body, fallbackMsisdn)
-                    if (tokens != null) {
-                        return MyBlApiResult.Success(tokens, tokens.message)
-                    }
-                    val serverMsg = MyBlBalanceParser.extractMessage(res.body)
-                    return MyBlApiResult.Failure(
-                        message = serverMsg ?: defaultError,
-                        httpCode = res.code
-                    )
-                }
-                is HttpRawResult.Error -> {
-                    val serverMsg = MyBlBalanceParser.extractMessage(res.body)
-                    lastFailure = MyBlApiResult.Failure(
-                        message = serverMsg ?: "$defaultError (HTTP ${res.code})",
-                        isUnauthorized = res.code == 401 || res.code == 403,
-                        httpCode = res.code
-                    )
-                    if (res.code !in setOf(404, 405)) {
-                        return lastFailure
-                    }
-                }
-                is HttpRawResult.NetworkError -> {
-                    return MyBlApiResult.Failure(res.message)
-                }
-            }
-        }
-        return lastFailure ?: MyBlApiResult.Failure(defaultError)
+        return firstGrantError ?: lastFailure ?: MyBlApiResult.Failure(defaultError)
     }
 
     private sealed interface HttpRawResult {

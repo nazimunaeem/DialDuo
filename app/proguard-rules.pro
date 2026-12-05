@@ -20,6 +20,13 @@
 # Keep data models & Room entities for Gson / Room
 -keep class com.ipdial.data.model.** { *; }
 -keep class com.ipdial.data.local.** { *; }
+-keep class com.ipdial.data.backup.** { *; }
+-keep class com.ipdial.data.scheduler.** { *; }
+-keep class com.ipdial.data.cirkle.** { *; }
+-keep class com.ipdial.data.gp.** { *; }
+-keep class com.ipdial.data.mybl.** { *; }
+-keep class com.ipdial.data.robi.** { *; }
+-keep class com.ipdial.data.teletalk.** { *; }
 
 # Room
 -keep class androidx.room.** { *; }

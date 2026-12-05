@@ -53,12 +53,22 @@ import com.ipdial.data.cirkle.CirkleBalanceParser
 import com.ipdial.data.cirkle.CirkleLineAccount
 import com.ipdial.data.cirkle.CirkleLineUiState
 import com.ipdial.data.cirkle.DEFAULT_CIRKLE_BASE_URL
+import com.ipdial.data.gp.GpApiClient
+import com.ipdial.data.gp.GpApiResult
+import com.ipdial.data.gp.GpDashboardParser
+import com.ipdial.data.gp.GpLineAccount
+import com.ipdial.data.gp.GpLineUiState
 import com.ipdial.data.mybl.MyBlApiClient
 import com.ipdial.data.mybl.MyBlApiResult
 import com.ipdial.data.mybl.MyBlBalanceParser
 import com.ipdial.data.mybl.MyBlBalanceSummary
 import com.ipdial.data.mybl.MyBlSession
 import com.ipdial.data.mybl.SipAccountBalanceState
+import com.ipdial.data.robi.DEFAULT_ROBI_BASE_URL
+import com.ipdial.data.robi.RobiApiClient
+import com.ipdial.data.robi.RobiApiResult
+import com.ipdial.data.robi.RobiLineAccount
+import com.ipdial.data.robi.RobiLineUiState
 import com.ipdial.data.teletalk.TeletalkApiClient
 import com.ipdial.data.teletalk.TeletalkApiResult
 import com.ipdial.data.teletalk.TeletalkHtmlParser
@@ -181,6 +191,48 @@ class SipViewModel @JvmOverloads constructor(
 
     private val _teletalkStatusMessage = MutableStateFlow<String?>(null)
     val teletalkStatusMessage: StateFlow<String?> = _teletalkStatusMessage.asStateFlow()
+
+    val gpLines: StateFlow<List<GpLineAccount>> = repo.gpLines
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    private val _gpStates = MutableStateFlow<Map<String, GpLineUiState>>(emptyMap())
+    val gpStates: StateFlow<Map<String, GpLineUiState>> = _gpStates.asStateFlow()
+
+    private val _gpSendingOtp = MutableStateFlow(false)
+    val gpSendingOtp: StateFlow<Boolean> = _gpSendingOtp.asStateFlow()
+
+    private val _gpVerifyingOtp = MutableStateFlow(false)
+    val gpVerifyingOtp: StateFlow<Boolean> = _gpVerifyingOtp.asStateFlow()
+
+    private val _gpOtpPendingMsisdn = MutableStateFlow<String?>(null)
+    val gpOtpPendingMsisdn: StateFlow<String?> = _gpOtpPendingMsisdn.asStateFlow()
+
+    private val _gpError = MutableStateFlow<String?>(null)
+    val gpError: StateFlow<String?> = _gpError.asStateFlow()
+
+    private val _gpStatusMessage = MutableStateFlow<String?>(null)
+    val gpStatusMessage: StateFlow<String?> = _gpStatusMessage.asStateFlow()
+
+    val robiLines: StateFlow<List<RobiLineAccount>> = repo.robiLines
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    private val _robiStates = MutableStateFlow<Map<String, RobiLineUiState>>(emptyMap())
+    val robiStates: StateFlow<Map<String, RobiLineUiState>> = _robiStates.asStateFlow()
+
+    private val _robiSendingOtp = MutableStateFlow(false)
+    val robiSendingOtp: StateFlow<Boolean> = _robiSendingOtp.asStateFlow()
+
+    private val _robiVerifyingOtp = MutableStateFlow(false)
+    val robiVerifyingOtp: StateFlow<Boolean> = _robiVerifyingOtp.asStateFlow()
+
+    private val _robiOtpPendingMsisdn = MutableStateFlow<String?>(null)
+    val robiOtpPendingMsisdn: StateFlow<String?> = _robiOtpPendingMsisdn.asStateFlow()
+
+    private val _robiError = MutableStateFlow<String?>(null)
+    val robiError: StateFlow<String?> = _robiError.asStateFlow()
+
+    private val _robiStatusMessage = MutableStateFlow<String?>(null)
+    val robiStatusMessage: StateFlow<String?> = _robiStatusMessage.asStateFlow()
 
     val balanceCardOrder: StateFlow<List<String>> = repo.balanceCardOrder
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
@@ -970,6 +1022,74 @@ class SipViewModel @JvmOverloads constructor(
                     }
                 }
             }
+            viewModelScope.launch {
+                val autoRefreshedGpIds = mutableSetOf<String>()
+                repo.gpLines.collect { lines ->
+                    val activeIds = lines.map { it.id }.toSet()
+                    _gpStates.update { curr ->
+                        val next = curr.filterKeys { it in activeIds }.toMutableMap()
+                        for (line in lines) {
+                            val existing = next[line.id]
+                            if (existing?.summary == null && line.lastSummaryJson.isNotBlank()) {
+                                val cachedSummary = GpDashboardParser.summaryFromJson(
+                                    rawJson = line.lastSummaryJson,
+                                    fallbackFetchedAtMs = line.lastFetchedAtMs
+                                )
+                                if (cachedSummary != null) {
+                                    next[line.id] = GpLineUiState(
+                                        lineId = line.id,
+                                        isLoading = existing?.isLoading ?: false,
+                                        summary = cachedSummary,
+                                        errorMessage = existing?.errorMessage,
+                                        requiresReauth = existing?.requiresReauth ?: false
+                                    )
+                                }
+                            }
+                        }
+                        next
+                    }
+                    lines.forEach { line ->
+                        val hasCredentials = line.accessToken.isNotBlank()
+                        if (hasCredentials && autoRefreshedGpIds.add(line.id)) {
+                            refreshGpLine(line.id)
+                        }
+                    }
+                }
+            }
+            viewModelScope.launch {
+                val autoRefreshedRobiIds = mutableSetOf<String>()
+                repo.robiLines.collect { lines ->
+                    val activeIds = lines.map { it.id }.toSet()
+                    _robiStates.update { curr ->
+                        val next = curr.filterKeys { it in activeIds }.toMutableMap()
+                        for (line in lines) {
+                            val existing = next[line.id]
+                            if (existing?.summary == null && line.lastDashboardJson.isNotBlank()) {
+                                val cachedSummary = CirkleBalanceParser.parseDashboard(
+                                    jsonBody = line.lastDashboardJson,
+                                    fetchedAtMs = line.lastFetchedAtMs.takeIf { it > 0L } ?: System.currentTimeMillis()
+                                )
+                                if (cachedSummary != null) {
+                                    next[line.id] = RobiLineUiState(
+                                        lineId = line.id,
+                                        isLoading = existing?.isLoading ?: false,
+                                        summary = cachedSummary,
+                                        errorMessage = existing?.errorMessage,
+                                        requiresReauth = existing?.requiresReauth ?: false
+                                    )
+                                }
+                            }
+                        }
+                        next
+                    }
+                    lines.forEach { line ->
+                        val hasCredentials = line.accessToken.isNotBlank() || line.sessionCookie.isNotBlank()
+                        if (hasCredentials && autoRefreshedRobiIds.add(line.id)) {
+                            refreshRobiLine(line.id)
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -1735,6 +1855,18 @@ class SipViewModel @JvmOverloads constructor(
         }
     }
 
+    fun refreshAllGpLines() {
+        gpLines.value.forEach { line ->
+            refreshGpLine(line.id)
+        }
+    }
+
+    fun refreshAllRobiLines() {
+        robiLines.value.forEach { line ->
+            refreshRobiLine(line.id)
+        }
+    }
+
     fun refreshAllBalances() {
         refreshAllSipBalances()
         if (myBlSession.value.isSignedIn) {
@@ -1742,6 +1874,8 @@ class SipViewModel @JvmOverloads constructor(
         }
         refreshAllCirkleLines()
         refreshAllTeletalkLines()
+        refreshAllGpLines()
+        refreshAllRobiLines()
     }
 
     fun saveBalanceCardOrder(order: List<String>) {
@@ -2086,6 +2220,375 @@ class SipViewModel @JvmOverloads constructor(
         _teletalkStates.update { it - lineId }
         viewModelScope.launch {
             repo.removeTeletalkLine(lineId)
+        }
+    }
+
+    fun clearGpFeedback() {
+        _gpError.value = null
+        _gpStatusMessage.value = null
+    }
+
+    fun resetGpOtpFlow() {
+        _gpOtpPendingMsisdn.value = null
+        clearGpFeedback()
+    }
+
+    fun sendGpOtp(msisdn: String) {
+        clearGpFeedback()
+        _gpSendingOtp.value = true
+        viewModelScope.launch {
+            try {
+                when (val result = GpApiClient.sendOtp(msisdn)) {
+                    is GpApiResult.Success -> {
+                        _gpOtpPendingMsisdn.value = result.data
+                        _gpStatusMessage.value = result.message.ifBlank {
+                            "OTP sent to ${GpDashboardParser.formatMsisdnDisplay(result.data)}"
+                        }
+                    }
+                    is GpApiResult.Failure -> {
+                        _gpError.value = result.message
+                    }
+                }
+            } finally {
+                _gpSendingOtp.value = false
+            }
+        }
+    }
+
+    fun verifyGpOtp(
+        msisdn: String,
+        otp: String,
+        label: String = "",
+        onSuccess: () -> Unit = {}
+    ) {
+        clearGpFeedback()
+        _gpVerifyingOtp.value = true
+        viewModelScope.launch {
+            try {
+                when (val result = GpApiClient.verifyOtpAndFetchDashboard(msisdn, otp)) {
+                    is GpApiResult.Success -> {
+                        val auth = result.data
+                        val lineId = auth.normalizedMsisdn
+                        val existing = gpLines.value.firstOrNull {
+                            it.id == lineId || it.msisdn == auth.normalizedMsisdn
+                        }
+                        val summaryJson = GpDashboardParser.summaryToJson(auth.summary)
+                        val savedLine = GpLineAccount(
+                            id = existing?.id ?: lineId,
+                            msisdn = auth.normalizedMsisdn,
+                            label = label.trim().ifBlank { existing?.label.orEmpty() },
+                            accessToken = auth.accessToken,
+                            sessionCookie = auth.sessionCookie,
+                            lastSummaryJson = summaryJson,
+                            lastFetchedAtMs = auth.summary.fetchedAtMs
+                        )
+                        repo.upsertGpLine(savedLine)
+                        _gpOtpPendingMsisdn.value = null
+                        _gpStatusMessage.value = null
+                        _gpStates.update { curr ->
+                            curr + (savedLine.id to GpLineUiState(
+                                lineId = savedLine.id,
+                                isLoading = false,
+                                summary = auth.summary,
+                                errorMessage = null,
+                                requiresReauth = false
+                            ))
+                        }
+                        onSuccess()
+                    }
+                    is GpApiResult.Failure -> {
+                        _gpError.value = result.message
+                    }
+                }
+            } finally {
+                _gpVerifyingOtp.value = false
+            }
+        }
+    }
+
+    fun refreshGpLine(lineId: String) {
+        val line = gpLines.value.firstOrNull { it.id == lineId } ?: return
+        viewModelScope.launch {
+            refreshGpLineInternal(line)
+        }
+    }
+
+    private suspend fun refreshGpLineInternal(line: GpLineAccount) {
+        _gpStates.update { curr ->
+            val prev = curr[line.id]
+            curr + (line.id to GpLineUiState(
+                lineId = line.id,
+                isLoading = true,
+                summary = prev?.summary ?: GpDashboardParser.summaryFromJson(
+                    rawJson = line.lastSummaryJson,
+                    fallbackFetchedAtMs = line.lastFetchedAtMs
+                ),
+                errorMessage = null,
+                requiresReauth = false
+            ))
+        }
+
+        when (val result = GpApiClient.refreshLine(line)) {
+            is GpApiResult.Success -> {
+                val auth = result.data
+                val summaryJson = GpDashboardParser.summaryToJson(auth.summary)
+                repo.updateGpBalanceSnapshot(
+                    lineId = line.id,
+                    summaryJson = summaryJson,
+                    sessionCookie = auth.sessionCookie,
+                    fetchedAtMs = auth.summary.fetchedAtMs
+                )
+                _gpStates.update { curr ->
+                    curr + (line.id to GpLineUiState(
+                        lineId = line.id,
+                        isLoading = false,
+                        summary = auth.summary,
+                        errorMessage = null,
+                        requiresReauth = false
+                    ))
+                }
+            }
+            is GpApiResult.Failure -> {
+                _gpStates.update { curr ->
+                    val prev = curr[line.id]
+                    curr + (line.id to GpLineUiState(
+                        lineId = line.id,
+                        isLoading = false,
+                        summary = prev?.summary,
+                        errorMessage = result.message,
+                        requiresReauth = result.isUnauthorized
+                    ))
+                }
+            }
+        }
+    }
+
+    fun removeGpLine(lineId: String) {
+        clearGpFeedback()
+        _gpStates.update { it - lineId }
+        viewModelScope.launch {
+            repo.removeGpLine(lineId)
+        }
+    }
+
+    fun clearRobiFeedback() {
+        _robiError.value = null
+        _robiStatusMessage.value = null
+    }
+
+    fun resetRobiOtpFlow() {
+        _robiOtpPendingMsisdn.value = null
+        clearRobiFeedback()
+    }
+
+    fun sendRobiOtp(msisdn: String, baseUrl: String = DEFAULT_ROBI_BASE_URL) {
+        clearRobiFeedback()
+        _robiSendingOtp.value = true
+        viewModelScope.launch {
+            try {
+                when (val result = RobiApiClient.sendOtp(msisdn, baseUrl)) {
+                    is RobiApiResult.Success -> {
+                        _robiOtpPendingMsisdn.value = result.data
+                        _robiStatusMessage.value = result.message.ifBlank {
+                            "6-digit OTP sent to ${CirkleBalanceParser.formatMsisdnDisplay(result.data)}"
+                        }
+                    }
+                    is RobiApiResult.Failure -> {
+                        _robiError.value = result.message
+                    }
+                }
+            } finally {
+                _robiSendingOtp.value = false
+            }
+        }
+    }
+
+    fun verifyRobiOtp(
+        msisdn: String,
+        otp: String,
+        baseUrl: String = DEFAULT_ROBI_BASE_URL,
+        label: String = "",
+        onSuccess: () -> Unit = {}
+    ) {
+        clearRobiFeedback()
+        _robiVerifyingOtp.value = true
+        viewModelScope.launch {
+            try {
+                when (val result = RobiApiClient.verifyOtpAndFetchDashboard(msisdn, otp, baseUrl)) {
+                    is RobiApiResult.Success -> {
+                        val auth = result.data
+                        val lineId = auth.normalizedMsisdn
+                        val existing = robiLines.value.firstOrNull {
+                            it.id == lineId || it.msisdn == auth.normalizedMsisdn
+                        }
+                        val summary = auth.summary
+                        val savedLine = RobiLineAccount(
+                            id = existing?.id ?: lineId,
+                            msisdn = auth.normalizedMsisdn,
+                            label = label.trim().ifBlank { existing?.label.orEmpty() },
+                            baseUrl = RobiApiClient.normalizeRobiDisplayBaseUrl(baseUrl),
+                            accessToken = auth.accessToken.ifBlank { existing?.accessToken.orEmpty() },
+                            sessionCookie = auth.sessionCookie.ifBlank { existing?.sessionCookie.orEmpty() },
+                            lastDashboardJson = summary?.rawJson ?: existing?.lastDashboardJson.orEmpty(),
+                            lastFetchedAtMs = summary?.fetchedAtMs ?: existing?.lastFetchedAtMs ?: 0L
+                        )
+                        repo.upsertRobiLine(savedLine)
+                        _robiOtpPendingMsisdn.value = null
+                        _robiStatusMessage.value = null
+                        if (summary != null) {
+                            _robiStates.update { curr ->
+                                curr + (savedLine.id to RobiLineUiState(
+                                    lineId = savedLine.id,
+                                    isLoading = false,
+                                    summary = summary,
+                                    errorMessage = null,
+                                    requiresReauth = false
+                                ))
+                            }
+                        } else {
+                            refreshRobiLine(savedLine.id)
+                        }
+                        onSuccess()
+                    }
+                    is RobiApiResult.Failure -> {
+                        _robiError.value = result.message
+                    }
+                }
+            } finally {
+                _robiVerifyingOtp.value = false
+            }
+        }
+    }
+
+    fun saveRobiSession(
+        msisdn: String,
+        accessToken: String,
+        sessionCookie: String,
+        dashboardJson: String = "",
+        baseUrl: String = DEFAULT_ROBI_BASE_URL,
+        onSuccess: () -> Unit = {}
+    ) {
+        clearRobiFeedback()
+        val normalized = CirkleBalanceParser.normalizeMsisdn(msisdn)
+        if (normalized == null) {
+            _robiError.value = "Enter a valid 11-digit mobile number (e.g. 018XXXXXXXX)."
+            return
+        }
+        val cleanToken = accessToken.trim()
+            .removePrefix("Bearer ")
+            .removePrefix("bearer ")
+            .trim()
+        val cleanCookie = sessionCookie.trim()
+        val parsedSummary = if (dashboardJson.isNotBlank()) {
+            CirkleBalanceParser.parseDashboard(dashboardJson)
+                ?: run {
+                    _robiError.value = "Invalid Robi dashboard JSON."
+                    return
+                }
+        } else {
+            null
+        }
+        if (cleanToken.isBlank() && cleanCookie.isBlank() && parsedSummary == null) {
+            _robiError.value = "Provide a Bearer token, session cookie, or dashboard JSON."
+            return
+        }
+
+        _robiVerifyingOtp.value = true
+        viewModelScope.launch {
+            try {
+                val existing = robiLines.value.firstOrNull {
+                    it.id == normalized || it.msisdn == normalized
+                }
+                val savedLine = RobiLineAccount(
+                    id = existing?.id ?: normalized,
+                    msisdn = normalized,
+                    label = existing?.label.orEmpty(),
+                    baseUrl = RobiApiClient.normalizeRobiDisplayBaseUrl(baseUrl),
+                    accessToken = cleanToken.ifBlank { existing?.accessToken.orEmpty() },
+                    sessionCookie = cleanCookie.ifBlank { existing?.sessionCookie.orEmpty() },
+                    lastDashboardJson = parsedSummary?.rawJson ?: existing?.lastDashboardJson.orEmpty(),
+                    lastFetchedAtMs = parsedSummary?.fetchedAtMs ?: existing?.lastFetchedAtMs ?: 0L
+                )
+                repo.upsertRobiLine(savedLine)
+                _robiOtpPendingMsisdn.value = null
+                if (parsedSummary != null) {
+                    _robiStates.update { curr ->
+                        curr + (savedLine.id to RobiLineUiState(
+                            lineId = savedLine.id,
+                            isLoading = false,
+                            summary = parsedSummary
+                        ))
+                    }
+                }
+                if (savedLine.accessToken.isNotBlank() || savedLine.sessionCookie.isNotBlank()) {
+                    refreshRobiLineInternal(savedLine)
+                }
+                onSuccess()
+            } finally {
+                _robiVerifyingOtp.value = false
+            }
+        }
+    }
+
+    fun refreshRobiLine(lineId: String) {
+        val line = robiLines.value.firstOrNull { it.id == lineId } ?: return
+        viewModelScope.launch {
+            refreshRobiLineInternal(line)
+        }
+    }
+
+    private suspend fun refreshRobiLineInternal(line: RobiLineAccount) {
+        _robiStates.update { curr ->
+            val prev = curr[line.id]
+            curr + (line.id to RobiLineUiState(
+                lineId = line.id,
+                isLoading = true,
+                summary = prev?.summary ?: line.lastDashboardJson.takeIf { it.isNotBlank() }?.let {
+                    CirkleBalanceParser.parseDashboard(it, line.lastFetchedAtMs)
+                },
+                errorMessage = null,
+                requiresReauth = false
+            ))
+        }
+
+        when (val result = RobiApiClient.fetchDashboard(line)) {
+            is RobiApiResult.Success -> {
+                repo.updateRobiBalanceSnapshot(
+                    lineId = line.id,
+                    rawJson = result.data.rawJson,
+                    fetchedAtMs = result.data.fetchedAtMs,
+                    updatedSessionCookie = result.updatedSessionCookie
+                )
+                _robiStates.update { curr ->
+                    curr + (line.id to RobiLineUiState(
+                        lineId = line.id,
+                        isLoading = false,
+                        summary = result.data,
+                        errorMessage = null,
+                        requiresReauth = false
+                    ))
+                }
+            }
+            is RobiApiResult.Failure -> {
+                _robiStates.update { curr ->
+                    val prev = curr[line.id]
+                    curr + (line.id to RobiLineUiState(
+                        lineId = line.id,
+                        isLoading = false,
+                        summary = prev?.summary,
+                        errorMessage = result.message,
+                        requiresReauth = result.isUnauthorized
+                    ))
+                }
+            }
+        }
+    }
+
+    fun removeRobiLine(lineId: String) {
+        clearRobiFeedback()
+        _robiStates.update { it - lineId }
+        viewModelScope.launch {
+            repo.removeRobiLine(lineId)
         }
     }
 

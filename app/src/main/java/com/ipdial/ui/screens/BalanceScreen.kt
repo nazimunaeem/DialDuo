@@ -60,12 +60,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ipdial.data.cirkle.CirkleLineAccount
+import com.ipdial.data.gp.GpLineAccount
 import com.ipdial.data.model.RegStatus
 import com.ipdial.data.model.SipAccount
 import com.ipdial.data.mybl.MyBlBalanceParser
 import com.ipdial.data.mybl.MyBlBalanceSummary
 import com.ipdial.data.mybl.MyBlSession
 import com.ipdial.data.mybl.SipAccountBalanceState
+import com.ipdial.data.robi.RobiLineAccount
 import com.ipdial.data.teletalk.TeletalkLineAccount
 import com.ipdial.ui.SipViewModel
 import com.ipdial.ui.components.DotAmber
@@ -78,6 +80,8 @@ import com.ipdial.ui.screens.balance.BalanceLineDetailSheet
 import com.ipdial.ui.screens.balance.BalanceTwoColumnDragGrid
 import com.ipdial.ui.screens.balance.CirkleAccent
 import com.ipdial.ui.screens.balance.CirkleLineBalanceCard
+import com.ipdial.ui.screens.balance.GpLineBalanceCard
+import com.ipdial.ui.screens.balance.RobiLineBalanceCard
 import com.ipdial.ui.screens.balance.TeletalkLineBalanceCard
 import com.ipdial.ui.screens.balance.mergeBalanceCardOrder
 import com.ipdial.ui.theme.GlassMode
@@ -99,6 +103,14 @@ private sealed interface SimOperatorCardEntry {
 
     data class Teletalk(val line: TeletalkLineAccount) : SimOperatorCardEntry {
         override val key: String = "teletalk:${line.id}"
+    }
+
+    data class Grameenphone(val line: GpLineAccount) : SimOperatorCardEntry {
+        override val key: String = "gp:${line.id}"
+    }
+
+    data class Robi(val line: RobiLineAccount) : SimOperatorCardEntry {
+        override val key: String = "robi:${line.id}"
     }
 }
 
@@ -123,15 +135,23 @@ fun BalanceScreen(
     val teletalkLines by vm.teletalkLines.collectAsState()
     val teletalkStates by vm.teletalkStates.collectAsState()
 
+    val gpLines by vm.gpLines.collectAsState()
+    val gpStates by vm.gpStates.collectAsState()
+
+    val robiLines by vm.robiLines.collectAsState()
+    val robiStates by vm.robiStates.collectAsState()
+
     val savedOrder by vm.balanceCardOrder.collectAsState()
 
     var activeDetailTarget by remember { mutableStateOf<BalanceDetailTarget?>(null) }
 
-    val rawOperatorEntries = remember(cirkleLines, myBlSession, teletalkLines) {
+    val rawOperatorEntries = remember(cirkleLines, myBlSession, teletalkLines, gpLines, robiLines) {
         buildList {
             cirkleLines.forEach { add(SimOperatorCardEntry.Cirkle(it)) }
             if (myBlSession.isSignedIn) add(SimOperatorCardEntry.Banglalink(myBlSession))
             teletalkLines.forEach { add(SimOperatorCardEntry.Teletalk(it)) }
+            gpLines.forEach { add(SimOperatorCardEntry.Grameenphone(it)) }
+            robiLines.forEach { add(SimOperatorCardEntry.Robi(it)) }
         }
     }
 
@@ -281,7 +301,7 @@ fun BalanceScreen(
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
-                                text = "Tap Add SIM above to connect Cirkle, Banglalink, or Teletalk and keep your balance always visible.",
+                                text = "Tap Add SIM above to connect Cirkle, Banglalink, Teletalk, Grameenphone, or Robi and keep your balance always visible.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 textAlign = TextAlign.Center
@@ -342,6 +362,30 @@ fun BalanceScreen(
                                     onReload = { vm.refreshTeletalkLine(entry.line.id) },
                                     onRelogin = { onOpenOperatorLogin("teletalk", entry.line.msisdn) },
                                     onOpenDetails = { activeDetailTarget = BalanceDetailTarget.Teletalk(entry.line.id) }
+                                )
+                            }
+                            is SimOperatorCardEntry.Grameenphone -> {
+                                GpLineBalanceCard(
+                                    line = entry.line,
+                                    uiState = gpStates[entry.line.id],
+                                    isGlass = isGlass,
+                                    modifier = cardModifier,
+                                    isDragging = isDragging,
+                                    onReload = { vm.refreshGpLine(entry.line.id) },
+                                    onReverify = { onOpenOperatorLogin("grameenphone", entry.line.msisdn) },
+                                    onOpenDetails = { activeDetailTarget = BalanceDetailTarget.Grameenphone(entry.line.id) }
+                                )
+                            }
+                            is SimOperatorCardEntry.Robi -> {
+                                RobiLineBalanceCard(
+                                    line = entry.line,
+                                    uiState = robiStates[entry.line.id],
+                                    isGlass = isGlass,
+                                    modifier = cardModifier,
+                                    isDragging = isDragging,
+                                    onReload = { vm.refreshRobiLine(entry.line.id) },
+                                    onReverify = { onOpenOperatorLogin("robi", entry.line.msisdn) },
+                                    onOpenDetails = { activeDetailTarget = BalanceDetailTarget.Robi(entry.line.id) }
                                 )
                             }
                         }
@@ -406,6 +450,10 @@ fun BalanceScreen(
             myBlError = myBlError,
             teletalkLine = (target as? BalanceDetailTarget.Teletalk)?.let { t -> teletalkLines.firstOrNull { it.id == t.lineId } },
             teletalkState = (target as? BalanceDetailTarget.Teletalk)?.let { t -> teletalkStates[t.lineId] },
+            gpLine = (target as? BalanceDetailTarget.Grameenphone)?.let { t -> gpLines.firstOrNull { it.id == t.lineId } },
+            gpState = (target as? BalanceDetailTarget.Grameenphone)?.let { t -> gpStates[t.lineId] },
+            robiLine = (target as? BalanceDetailTarget.Robi)?.let { t -> robiLines.firstOrNull { it.id == t.lineId } },
+            robiState = (target as? BalanceDetailTarget.Robi)?.let { t -> robiStates[t.lineId] },
             onDismiss = { activeDetailTarget = null },
             onReloadCirkle = { vm.refreshCirkleLine(it) },
             onReverifyCirkle = { msisdn -> onOpenOperatorLogin("cirkle", msisdn) },
@@ -415,7 +463,13 @@ fun BalanceScreen(
             onLogoutBanglalink = { vm.logoutMyBl() },
             onReloadTeletalk = { vm.refreshTeletalkLine(it) },
             onReloginTeletalk = { msisdn -> onOpenOperatorLogin("teletalk", msisdn) },
-            onRemoveTeletalk = { vm.removeTeletalkLine(it) }
+            onRemoveTeletalk = { vm.removeTeletalkLine(it) },
+            onReloadGp = { vm.refreshGpLine(it) },
+            onReverifyGp = { msisdn -> onOpenOperatorLogin("grameenphone", msisdn) },
+            onRemoveGp = { vm.removeGpLine(it) },
+            onReloadRobi = { vm.refreshRobiLine(it) },
+            onReverifyRobi = { msisdn -> onOpenOperatorLogin("robi", msisdn) },
+            onRemoveRobi = { vm.removeRobiLine(it) }
         )
     }
 }

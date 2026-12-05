@@ -38,7 +38,6 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PhoneAndroid
-import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.SimCard
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
@@ -87,6 +86,10 @@ import com.ipdial.ui.SipViewModel
 import com.ipdial.ui.components.IPDialTopBar
 import com.ipdial.ui.screens.balance.CirkleAccent
 import com.ipdial.ui.screens.balance.CirkleVerificationCard
+import com.ipdial.ui.screens.balance.GpAccent
+import com.ipdial.ui.screens.balance.GpVerificationCard
+import com.ipdial.ui.screens.balance.RobiAccent
+import com.ipdial.ui.screens.balance.RobiVerificationCard
 import com.ipdial.ui.screens.balance.TeletalkAccent
 import com.ipdial.ui.screens.balance.TeletalkLoginCard
 import com.ipdial.ui.theme.GlassMode
@@ -129,17 +132,17 @@ enum class SimOperatorOption(
         id = "grameenphone",
         displayName = "Grameenphone",
         shortSubtitle = "017 / 013",
-        subtitle = "017 / 013 • MyGP balance sync",
-        brandColor = Color(0xFF0078D4),
-        isSupportedNow = false
+        subtitle = "017 / 013 • MyGP OTP balance sync",
+        brandColor = GpAccent,
+        isSupportedNow = true
     ),
     ROBI(
         id = "robi",
         displayName = "Robi",
-        shortSubtitle = "018",
-        subtitle = "018 • MyRobi balance sync",
-        brandColor = Color(0xFFD92D20),
-        isSupportedNow = false
+        shortSubtitle = "018 • OTP",
+        subtitle = "018 • One-time 6-digit OTP & Robi balance",
+        brandColor = RobiAccent,
+        isSupportedNow = true
     );
 
     companion object {
@@ -180,6 +183,18 @@ fun OperatorLoginScreen(
     val teletalkLoading by vm.teletalkLoading.collectAsState()
     val teletalkError by vm.teletalkError.collectAsState()
     val teletalkStatusMessage by vm.teletalkStatusMessage.collectAsState()
+
+    val gpSendingOtp by vm.gpSendingOtp.collectAsState()
+    val gpVerifyingOtp by vm.gpVerifyingOtp.collectAsState()
+    val gpOtpPendingMsisdn by vm.gpOtpPendingMsisdn.collectAsState()
+    val gpError by vm.gpError.collectAsState()
+    val gpStatusMessage by vm.gpStatusMessage.collectAsState()
+
+    val robiSendingOtp by vm.robiSendingOtp.collectAsState()
+    val robiVerifyingOtp by vm.robiVerifyingOtp.collectAsState()
+    val robiOtpPendingMsisdn by vm.robiOtpPendingMsisdn.collectAsState()
+    val robiError by vm.robiError.collectAsState()
+    val robiStatusMessage by vm.robiStatusMessage.collectAsState()
 
     // Navigate back cleanly if Banglalink login succeeds while Banglalink is selected
     var startedWithBlSignedIn by rememberSaveable { mutableStateOf(myBlSession.isSignedIn) }
@@ -266,6 +281,8 @@ fun OperatorLoginScreen(
                                 vm.clearCirkleFeedback()
                                 vm.clearMyBlFeedback()
                                 vm.clearTeletalkFeedback()
+                                vm.clearGpFeedback()
+                                vm.clearRobiFeedback()
                             }
                         )
                     }
@@ -329,11 +346,47 @@ fun OperatorLoginScreen(
                         )
                     }
 
-                    SimOperatorOption.GRAMEENPHONE,
+                    SimOperatorOption.GRAMEENPHONE -> {
+                        GpVerificationCard(
+                            initialMsisdn = initialMsisdn,
+                            isSendingOtp = gpSendingOtp,
+                            isVerifying = gpVerifyingOtp,
+                            otpPendingMsisdn = gpOtpPendingMsisdn,
+                            statusMessage = gpStatusMessage,
+                            errorMessage = gpError,
+                            isGlass = isGlass,
+                            onSendOtp = { msisdn -> vm.sendGpOtp(msisdn) },
+                            onVerifyOtp = { msisdn, otp ->
+                                vm.verifyGpOtp(msisdn, otp) {
+                                    onBack()
+                                }
+                            },
+                            onResetOtpFlow = { vm.resetGpOtpFlow() }
+                        )
+                    }
+
                     SimOperatorOption.ROBI -> {
-                        ComingSoonOperatorCard(
-                            operator = selectedOperator,
-                            isGlass = isGlass
+                        RobiVerificationCard(
+                            initialMsisdn = initialMsisdn,
+                            isSendingOtp = robiSendingOtp,
+                            isVerifying = robiVerifyingOtp,
+                            otpPendingMsisdn = robiOtpPendingMsisdn,
+                            statusMessage = robiStatusMessage,
+                            errorMessage = robiError,
+                            isGlass = isGlass,
+                            onSendOtp = { msisdn, baseUrl -> vm.sendRobiOtp(msisdn, baseUrl) },
+                            onVerifyOtp = { msisdn, otp, baseUrl ->
+                                vm.verifyRobiOtp(msisdn, otp, baseUrl) {
+                                    onBack()
+                                }
+                            },
+                            onSaveSession = { msisdn, token, cookie, json, baseUrl ->
+                                vm.saveRobiSession(msisdn, token, cookie, json, baseUrl) {
+                                    onBack()
+                                }
+                            },
+                            onResetOtpFlow = { vm.resetRobiOtpFlow() },
+                            onClearFeedback = { vm.clearRobiFeedback() }
                         )
                     }
                 }
@@ -461,59 +514,6 @@ private fun OperatorGridTile(
                     overflow = TextOverflow.Ellipsis
                 )
             }
-        }
-    }
-}
-
-@Composable
-private fun ComingSoonOperatorCard(
-    operator: SimOperatorOption,
-    isGlass: Boolean
-) {
-    val cardShape = RoundedCornerShape(20.dp)
-    Surface(
-        shape = cardShape,
-        color = if (isGlass) Color.Transparent else MaterialTheme.colorScheme.surface,
-        tonalElevation = if (isGlass) 0.dp else 1.dp,
-        modifier = Modifier
-            .fillMaxWidth()
-            .then(
-                if (isGlass) Modifier.glass(cardShape)
-                else Modifier.border(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f), cardShape)
-            )
-            .testTag("operator_coming_soon_card_${operator.id}")
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(20.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(44.dp)
-                    .clip(CircleShape)
-                    .background(operator.brandColor.copy(alpha = 0.14f)),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = Icons.Default.Schedule,
-                    contentDescription = null,
-                    tint = operator.brandColor,
-                    modifier = Modifier.size(22.dp)
-                )
-            }
-            Text(
-                text = "${operator.displayName} Login Coming Soon",
-                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                color = MaterialTheme.colorScheme.onSurface
-            )
-            Text(
-                text = "Other operators including ${operator.displayName} will be added in a future update. Right now you can connect Cirkle, Banglalink, and Teletalk.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
         }
     }
 }

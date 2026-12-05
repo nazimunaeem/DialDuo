@@ -53,11 +53,16 @@ import androidx.compose.ui.unit.sp
 import com.ipdial.data.cirkle.CirkleBalanceParser
 import com.ipdial.data.cirkle.CirkleLineAccount
 import com.ipdial.data.cirkle.CirkleLineUiState
+import com.ipdial.data.gp.GpDashboardParser
+import com.ipdial.data.gp.GpLineAccount
+import com.ipdial.data.gp.GpLineUiState
 import com.ipdial.data.mybl.MyBlBalanceCategory
 import com.ipdial.data.mybl.MyBlBalancePack
 import com.ipdial.data.mybl.MyBlBalanceParser
 import com.ipdial.data.mybl.MyBlBalanceSummary
 import com.ipdial.data.mybl.MyBlSession
+import com.ipdial.data.robi.RobiLineAccount
+import com.ipdial.data.robi.RobiLineUiState
 import com.ipdial.data.teletalk.TeletalkHtmlParser
 import com.ipdial.data.teletalk.TeletalkLineAccount
 import com.ipdial.data.teletalk.TeletalkLineUiState
@@ -68,6 +73,8 @@ sealed interface BalanceDetailTarget {
     data class Cirkle(val lineId: String) : BalanceDetailTarget
     data object Banglalink : BalanceDetailTarget
     data class Teletalk(val lineId: String) : BalanceDetailTarget
+    data class Grameenphone(val lineId: String) : BalanceDetailTarget
+    data class Robi(val lineId: String) : BalanceDetailTarget
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -82,6 +89,10 @@ fun BalanceLineDetailSheet(
     myBlError: String?,
     teletalkLine: TeletalkLineAccount?,
     teletalkState: TeletalkLineUiState?,
+    gpLine: GpLineAccount?,
+    gpState: GpLineUiState?,
+    robiLine: RobiLineAccount?,
+    robiState: RobiLineUiState?,
     onDismiss: () -> Unit,
     onReloadCirkle: (String) -> Unit,
     onReverifyCirkle: (String) -> Unit,
@@ -91,7 +102,13 @@ fun BalanceLineDetailSheet(
     onLogoutBanglalink: () -> Unit,
     onReloadTeletalk: (String) -> Unit,
     onReloginTeletalk: (String) -> Unit,
-    onRemoveTeletalk: (String) -> Unit
+    onRemoveTeletalk: (String) -> Unit,
+    onReloadGp: (String) -> Unit,
+    onReverifyGp: (String) -> Unit,
+    onRemoveGp: (String) -> Unit,
+    onReloadRobi: (String) -> Unit,
+    onReverifyRobi: (String) -> Unit,
+    onRemoveRobi: (String) -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
@@ -361,6 +378,166 @@ fun BalanceLineDetailSheet(
                             },
                             onRemove = {
                                 onRemoveTeletalk(line.id)
+                                onDismiss()
+                            }
+                        )
+                    }
+                }
+
+                is BalanceDetailTarget.Grameenphone -> {
+                    val line = gpLine
+                    if (line == null) {
+                        Text("Line removed", style = MaterialTheme.typography.bodyMedium)
+                    } else {
+                        val summary = gpState?.summary
+                        val displayNumber = GpDashboardParser.formatMsisdnDisplay(line.msisdn)
+                        val metaSubtitle = listOfNotNull(
+                            summary?.accountTitle?.takeIf { it.isNotBlank() },
+                            summary?.connectionType?.takeIf { it.isNotBlank() }
+                        ).joinToString(" • ").ifBlank {
+                            if (line.label.isNotBlank()) displayNumber else "Grameenphone MyGP"
+                        }
+                        SheetHeader(
+                            badgeText = "Grameenphone",
+                            badgeColor = GpAccent,
+                            title = line.label.ifBlank { displayNumber },
+                            subtitle = metaSubtitle,
+                            fetchedAtMs = summary?.fetchedAtMs ?: line.lastFetchedAtMs
+                        )
+                        SheetHeroBalance(
+                            balance = summary?.mainBalanceText ?: "—",
+                            secondary = null
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            DetailMetricTile(
+                                modifier = Modifier.weight(1f),
+                                icon = Icons.Default.DataUsage,
+                                label = "Internet",
+                                value = summary?.internetAvailable ?: "—",
+                                accent = Color(0xFF0284C7)
+                            )
+                            DetailMetricTile(
+                                modifier = Modifier.weight(1f),
+                                icon = Icons.Default.Call,
+                                label = "Voice",
+                                value = summary?.voiceDisplay ?: "—",
+                                accent = Color(0xFF059669)
+                            )
+                            DetailMetricTile(
+                                modifier = Modifier.weight(1f),
+                                icon = Icons.Default.Sms,
+                                label = "SMS",
+                                value = summary?.smsDisplay ?: "—",
+                                accent = Color(0xFF7C3AED)
+                            )
+                        }
+                        gpState?.errorMessage?.takeIf { it.isNotBlank() }?.let { err ->
+                            SheetErrorBanner(message = err)
+                        }
+                        SheetActionRow(
+                            accent = GpAccent,
+                            isLoading = gpState?.isLoading == true,
+                            reauthLabel = "Re-verify",
+                            removeLabel = "Remove",
+                            removeIcon = Icons.Default.DeleteOutline,
+                            onReload = { onReloadGp(line.id) },
+                            onReauth = {
+                                onDismiss()
+                                onReverifyGp(line.msisdn)
+                            },
+                            onRemove = {
+                                onRemoveGp(line.id)
+                                onDismiss()
+                            }
+                        )
+                    }
+                }
+
+                is BalanceDetailTarget.Robi -> {
+                    val line = robiLine
+                    if (line == null) {
+                        Text("Line removed", style = MaterialTheme.typography.bodyMedium)
+                    } else {
+                        val summary = robiState?.summary
+                        val displayNumber = CirkleBalanceParser.formatMsisdnDisplay(line.msisdn)
+                        SheetHeader(
+                            badgeText = "Robi",
+                            badgeColor = RobiAccent,
+                            title = line.label.ifBlank { displayNumber },
+                            subtitle = if (line.label.isNotBlank()) displayNumber else "Robi Digital",
+                            fetchedAtMs = summary?.fetchedAtMs ?: line.lastFetchedAtMs
+                        )
+                        SheetHeroBalance(
+                            balance = summary?.mainBalanceDisplay ?: "—",
+                            secondary = summary?.balanceValidity?.takeIf { it.isNotBlank() }?.let { "Valid until $it" }
+                        )
+                        val loyalty = summary?.loyaltyCategory.orEmpty()
+                        val pts = summary?.points
+                        if (loyalty.isNotBlank() || pts != null) {
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.7f)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(Icons.Default.Star, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    val label = buildString {
+                                        if (pts != null) append("$pts Points")
+                                        if (pts != null && loyalty.isNotBlank()) append(" • ")
+                                        if (loyalty.isNotBlank()) append(loyalty)
+                                    }
+                                    Text(label, style = MaterialTheme.typography.labelLarge)
+                                }
+                            }
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            DetailMetricTile(
+                                modifier = Modifier.weight(1f),
+                                icon = Icons.Default.DataUsage,
+                                label = "Internet",
+                                value = summary?.internetBalanceDisplay ?: "—",
+                                accent = Color(0xFF0284C7)
+                            )
+                            DetailMetricTile(
+                                modifier = Modifier.weight(1f),
+                                icon = Icons.Default.Call,
+                                label = "Voice",
+                                value = summary?.voiceBalanceDisplay ?: "—",
+                                accent = Color(0xFF059669)
+                            )
+                            DetailMetricTile(
+                                modifier = Modifier.weight(1f),
+                                icon = Icons.Default.Sms,
+                                label = "SMS",
+                                value = summary?.smsBalanceDisplay ?: "—",
+                                accent = Color(0xFF7C3AED)
+                            )
+                        }
+                        robiState?.errorMessage?.takeIf { it.isNotBlank() }?.let { err ->
+                            SheetErrorBanner(message = err)
+                        }
+                        SheetActionRow(
+                            accent = RobiAccent,
+                            isLoading = robiState?.isLoading == true,
+                            reauthLabel = "Re-verify",
+                            removeLabel = "Remove",
+                            removeIcon = Icons.Default.DeleteOutline,
+                            onReload = { onReloadRobi(line.id) },
+                            onReauth = {
+                                onDismiss()
+                                onReverifyRobi(line.msisdn)
+                            },
+                            onRemove = {
+                                onRemoveRobi(line.id)
                                 onDismiss()
                             }
                         )
