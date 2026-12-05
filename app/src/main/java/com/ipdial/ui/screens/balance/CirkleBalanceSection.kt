@@ -4,11 +4,13 @@ import android.text.format.DateUtils
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -74,87 +76,72 @@ fun CirkleLineBalanceCard(
     line: CirkleLineAccount,
     uiState: CirkleLineUiState?,
     isGlass: Boolean,
+    modifier: Modifier = Modifier,
+    isDragging: Boolean = false,
     onReload: () -> Unit,
     onReverify: () -> Unit,
-    onRemove: () -> Unit
+    onOpenDetails: () -> Unit = {}
 ) {
     val summary = uiState?.summary
     val isLoading = uiState?.isLoading == true
-    val cardShape = RoundedCornerShape(18.dp)
+    val cardShape = RoundedCornerShape(16.dp)
     val displayNumber = CirkleBalanceParser.formatMsisdnDisplay(line.msisdn)
+    val borderColor = if (isDragging) CirkleAccent else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
+    val borderWidth = if (isDragging) 2.dp else 0.75.dp
 
     Surface(
         shape = cardShape,
         color = if (isGlass) Color.Transparent else MaterialTheme.colorScheme.surface,
-        tonalElevation = if (isGlass) 0.dp else 1.5.dp,
-        modifier = Modifier
+        tonalElevation = if (isGlass) 0.dp else if (isDragging) 6.dp else 1.5.dp,
+        shadowElevation = if (isDragging) 8.dp else 0.dp,
+        modifier = modifier
             .fillMaxWidth()
             .then(
-                if (isGlass) Modifier.glass(cardShape)
-                else Modifier.border(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f), cardShape)
+                if (isGlass) Modifier.glass(cardShape).border(if (isDragging) 2.dp else 0.dp, if (isDragging) CirkleAccent else Color.Transparent, cardShape)
+                else Modifier.border(borderWidth, borderColor, cardShape)
             )
+            .clip(cardShape)
+            .clickable(onClick = onOpenDetails)
             .testTag("cirkle_line_card_${line.id}")
     ) {
         Column(
             modifier = Modifier
-                .fillMaxWidth()
+                .fillMaxSize()
                 .background(
                     Brush.linearGradient(
                         listOf(
-                            CirkleAccent.copy(alpha = 0.11f),
+                            CirkleAccent.copy(alpha = if (isDragging) 0.18f else 0.11f),
                             Color.Transparent
                         )
                     )
                 )
-                .padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+                .padding(horizontal = 11.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.SpaceBetween
         ) {
-            // Top Line Identity + Small Per-Line Reload Button
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Row(
+                    modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.weight(1f)
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    CirkleBadge(
-                        text = "Cirkle",
-                        containerColor = CirkleAccent.copy(alpha = 0.16f),
-                        contentColor = CirkleAccent
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Column {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Text(
-                                text = line.label.ifBlank { displayNumber },
-                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                                color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Icon(
-                                imageVector = Icons.Default.Verified,
-                                contentDescription = "Verified one-time session",
-                                tint = Color(0xFF10B981),
-                                modifier = Modifier.size(14.dp)
-                            )
-                        }
-                        if (line.label.isNotBlank()) {
-                            Text(
-                                text = displayNumber,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        CirkleBadge(
+                            text = "Circle",
+                            containerColor = CirkleAccent.copy(alpha = 0.16f),
+                            contentColor = CirkleAccent
+                        )
+                        Icon(
+                            imageVector = Icons.Default.Verified,
+                            contentDescription = "Verified one-time session",
+                            tint = Color(0xFF10B981),
+                            modifier = Modifier.size(12.dp)
+                        )
                     }
-                }
 
-                Row(verticalAlignment = Alignment.CenterVertically) {
                     if (isLoading) {
                         Box(
                             modifier = Modifier
@@ -165,7 +152,7 @@ fun CirkleLineBalanceCard(
                             CircularProgressIndicator(
                                 color = CirkleAccent,
                                 strokeWidth = 2.dp,
-                                modifier = Modifier.size(16.dp)
+                                modifier = Modifier.size(15.dp)
                             )
                         }
                     } else {
@@ -179,179 +166,126 @@ fun CirkleLineBalanceCard(
                                 imageVector = Icons.Default.Refresh,
                                 contentDescription = "Reload Cirkle line $displayNumber",
                                 tint = CirkleAccent,
-                                modifier = Modifier.size(18.dp)
+                                modifier = Modifier.size(16.dp)
                             )
                         }
                     }
-
-                    IconButton(
-                        onClick = onRemove,
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .testTag("cirkle_remove_${line.id}")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Close,
-                            contentDescription = "Remove Cirkle line $displayNumber",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
-                            modifier = Modifier.size(16.dp)
-                        )
-                    }
-                }
-            }
-
-            if (isLoading) {
-                LinearProgressIndicator(
-                    color = CirkleAccent,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(4.dp))
-                )
-            }
-
-            // Main Balance + Loyalty + Validity
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.Bottom,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Column {
-                    Text(
-                        text = "Main Balance",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Text(
-                        text = summary?.mainBalanceDisplay ?: "—",
-                        style = MaterialTheme.typography.headlineMedium.copy(
-                            fontWeight = FontWeight.ExtraBold,
-                            fontSize = 28.sp
-                        ),
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
                 }
 
-                Column(horizontalAlignment = Alignment.End) {
-                    val loyaltyText = summary?.loyaltyCategory.orEmpty()
-                    val pointsVal = summary?.points
-                    if (loyaltyText.isNotBlank() || pointsVal != null) {
-                        Surface(
-                            shape = RoundedCornerShape(8.dp),
-                            color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.75f)
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Star,
-                                    contentDescription = "Loyalty points",
-                                    tint = MaterialTheme.colorScheme.onTertiaryContainer,
-                                    modifier = Modifier.size(12.dp)
-                                )
-                                val chipLabel = buildString {
-                                    if (pointsVal != null) append("$pointsVal pts")
-                                    if (pointsVal != null && loyaltyText.isNotBlank()) append(" • ")
-                                    if (loyaltyText.isNotBlank()) append(loyaltyText)
-                                }
-                                Text(
-                                    text = chipLabel,
-                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                                    color = MaterialTheme.colorScheme.onTertiaryContainer,
-                                    maxLines = 1
-                                )
-                            }
-                        }
-                    }
-
-                    val validity = summary?.balanceValidity.orEmpty()
-                    if (validity.isNotBlank()) {
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            text = "Valid until $validity",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-            }
-
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
-
-            // 3 Compact Line Metrics: Internet, Voice, SMS
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                CirkleQuotaPill(
-                    modifier = Modifier.weight(1f),
-                    icon = Icons.Default.DataUsage,
-                    label = "Internet",
-                    value = summary?.internetBalanceDisplay ?: "—",
-                    accent = Color(0xFF0284C7)
-                )
-                CirkleQuotaPill(
-                    modifier = Modifier.weight(1f),
-                    icon = Icons.Default.Call,
-                    label = "Voice",
-                    value = summary?.voiceBalanceDisplay ?: "—",
-                    accent = Color(0xFF059669)
-                )
-                CirkleQuotaPill(
-                    modifier = Modifier.weight(1f),
-                    icon = Icons.Default.Sms,
-                    label = "SMS",
-                    value = summary?.smsBalanceDisplay ?: "—",
-                    accent = Color(0xFF7C3AED)
-                )
-            }
-
-            val fetchedAt = summary?.fetchedAtMs ?: line.lastFetchedAtMs
-            if (fetchedAt > 0L) {
-                val rel = DateUtils.getRelativeTimeSpanString(
-                    fetchedAt,
-                    System.currentTimeMillis(),
-                    DateUtils.MINUTE_IN_MILLIS
-                )
-                Text(
-                    text = "Updated $rel",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f)
-                )
-            }
-
-            if (!uiState?.errorMessage.isNullOrBlank()) {
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.85f),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
+                if (isLoading) {
+                    LinearProgressIndicator(
+                        color = CirkleAccent,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 10.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text(
-                            text = uiState?.errorMessage.orEmpty(),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onErrorContainer,
-                            modifier = Modifier.weight(1f)
-                        )
-                        if (uiState?.requiresReauth == true) {
-                            TextButton(
-                                onClick = onReverify,
-                                modifier = Modifier.testTag("cirkle_reverify_${line.id}")
-                            ) {
-                                Text("Re-verify")
-                            }
-                        }
+                            .height(2.dp)
+                            .clip(RoundedCornerShape(4.dp))
+                    )
+                }
+
+                Text(
+                    text = line.label.ifBlank { displayNumber },
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+
+                Text(
+                    text = summary?.mainBalanceDisplay ?: "—",
+                    style = MaterialTheme.typography.titleLarge.copy(
+                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = 21.sp
+                    ),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Spacer(Modifier.height(2.dp))
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    CompactCardStat(
+                        modifier = Modifier.weight(1f),
+                        label = "Internet",
+                        value = summary?.internetBalanceDisplay ?: "—",
+                        accent = Color(0xFF0284C7)
+                    )
+                    CompactCardStat(
+                        modifier = Modifier.weight(1f),
+                        label = "Voice",
+                        value = summary?.voiceBalanceDisplay ?: "—",
+                        accent = Color(0xFF059669)
+                    )
+                }
+
+                if (!uiState?.errorMessage.isNullOrBlank()) {
+                    Text(
+                        text = if (uiState?.requiresReauth == true) "Session expired • Tap to re-verify" else uiState?.errorMessage.orEmpty(),
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                        color = MaterialTheme.colorScheme.error,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .clickable(enabled = uiState?.requiresReauth == true) { onReverify() }
+                            .testTag("cirkle_reverify_${line.id}")
+                    )
+                } else {
+                    val footer = listOfNotNull(
+                        summary?.smsBalance?.let { "$it SMS" },
+                        summary?.points?.let { "$it pts" }
+                    ).joinToString(" • ").ifBlank {
+                        val fetchedAt = summary?.fetchedAtMs ?: line.lastFetchedAtMs
+                        if (fetchedAt > 0L) {
+                            "Updated " + DateUtils.getRelativeTimeSpanString(
+                                fetchedAt,
+                                System.currentTimeMillis(),
+                                DateUtils.MINUTE_IN_MILLIS
+                            )
+                        } else "Tap for details"
                     }
+                    Text(
+                        text = footer,
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun CompactCardStat(
+    modifier: Modifier = Modifier,
+    label: String,
+    value: String,
+    accent: Color
+) {
+    Column(modifier = modifier) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1
+        )
+        Text(
+            text = value,
+            style = MaterialTheme.typography.labelLarge.copy(
+                fontWeight = FontWeight.Bold,
+                fontSize = 12.sp
+            ),
+            color = accent,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
 

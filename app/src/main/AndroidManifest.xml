@@ -126,7 +126,7 @@
             android:theme="@style/Theme.IPDial.Call"
             android:showWhenLocked="true"
             android:turnScreenOn="true"
-            android:windowSoftInputMode="adjustResize"
+            android:windowSoftInputMode="stateAlwaysHidden|adjustResize"
             tools:targetApi="o_mr1">
             <intent-filter>
                 <action android:name="com.ipdial.ACTION_INCOMING_CALL" />

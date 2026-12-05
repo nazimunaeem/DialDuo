@@ -26,6 +26,7 @@ import com.ipdial.data.model.TurnTransport
 import com.ipdial.data.model.withSanitizedCodecs
 import com.ipdial.data.cirkle.CirkleLineAccount
 import com.ipdial.data.mybl.MyBlSession
+import com.ipdial.data.teletalk.TeletalkLineAccount
 import com.ipdial.data.backup.BackupFrequency
 import com.ipdial.data.backup.BackupOptions
 import com.ipdial.data.backup.BackupSettings
@@ -111,6 +112,8 @@ class AccountRepository(private val context: Context) {
     private val myBlLastFetchedAtMsKey = androidx.datastore.preferences.core.longPreferencesKey("mybl_last_fetched_at_ms")
 
     private val cirkleLinesKey = stringPreferencesKey("cirkle_lines_json")
+    private val teletalkLinesKey = stringPreferencesKey("teletalk_lines_json")
+    private val balanceCardOrderKey = stringPreferencesKey("balance_card_order_json")
 
     val savedLabels: Flow<List<String>> = context.dataStore.data.map { prefs ->
         val json = prefs[savedLabelsKey] ?: "[]"
@@ -342,6 +345,81 @@ class AccountRepository(private val context: Context) {
         accessToken = if (line.accessToken.isBlank()) "" else decryptPassword(line.accessToken),
         sessionCookie = if (line.sessionCookie.isBlank()) "" else decryptPassword(line.sessionCookie)
     )
+
+    val teletalkLines: Flow<List<TeletalkLineAccount>> = context.dataStore.data.map { prefs ->
+        val json = prefs[teletalkLinesKey] ?: return@map emptyList()
+        val type = object : TypeToken<List<TeletalkLineAccount>>() {}.type
+        val list: List<TeletalkLineAccount> = runCatching { gson.fromJson<List<TeletalkLineAccount>>(json, type) }.getOrNull() ?: emptyList()
+        list.map { unsecureTeletalkLine(it) }
+    }
+
+    suspend fun upsertTeletalkLine(line: TeletalkLineAccount) {
+        val current = teletalkLines.first().toMutableList()
+        val idx = current.indexOfFirst { it.id == line.id || (line.msisdn.isNotBlank() && it.msisdn == line.msisdn) }
+        val targetId = if (idx >= 0) current[idx].id else line.id.ifBlank { line.msisdn.ifBlank { UUID.randomUUID().toString() } }
+        val updated = line.copy(id = targetId)
+        if (idx >= 0) {
+            current[idx] = updated
+        } else {
+            current.add(updated)
+        }
+        saveTeletalkLines(current)
+    }
+
+    suspend fun updateTeletalkBalanceSnapshot(
+        lineId: String,
+        summaryJson: String,
+        sessionCookie: String,
+        fetchedAtMs: Long
+    ) {
+        val current = teletalkLines.first().toMutableList()
+        val idx = current.indexOfFirst { it.id == lineId }
+        if (idx >= 0) {
+            current[idx] = current[idx].copy(
+                lastSummaryJson = summaryJson,
+                sessionCookie = sessionCookie.ifBlank { current[idx].sessionCookie },
+                lastFetchedAtMs = fetchedAtMs
+            )
+            saveTeletalkLines(current)
+        }
+    }
+
+    suspend fun removeTeletalkLine(lineId: String) {
+        val current = teletalkLines.first().filterNot { it.id == lineId }
+        saveTeletalkLines(current)
+    }
+
+    private suspend fun saveTeletalkLines(list: List<TeletalkLineAccount>) {
+        val secured = list.map { secureTeletalkLine(it) }
+        val json = gson.toJson(secured)
+        context.dataStore.edit { prefs ->
+            prefs[teletalkLinesKey] = json
+        }
+    }
+
+    private fun secureTeletalkLine(line: TeletalkLineAccount): TeletalkLineAccount = line.copy(
+        password = if (line.password.isBlank()) "" else encryptPassword(line.password),
+        sessionCookie = if (line.sessionCookie.isBlank()) "" else encryptPassword(line.sessionCookie)
+    )
+
+    private fun unsecureTeletalkLine(line: TeletalkLineAccount): TeletalkLineAccount = line.copy(
+        password = if (line.password.isBlank()) "" else decryptPassword(line.password),
+        sessionCookie = if (line.sessionCookie.isBlank()) "" else decryptPassword(line.sessionCookie)
+    )
+
+    val balanceCardOrder: Flow<List<String>> = context.dataStore.data.map { prefs ->
+        val json = prefs[balanceCardOrderKey] ?: return@map emptyList()
+        val type = object : TypeToken<List<String>>() {}.type
+        runCatching { gson.fromJson<List<String>>(json, type) }.getOrNull() ?: emptyList()
+    }
+
+    suspend fun saveBalanceCardOrder(order: List<String>) {
+        val cleaned = order.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        val json = gson.toJson(cleaned)
+        context.dataStore.edit { prefs ->
+            prefs[balanceCardOrderKey] = json
+        }
+    }
 
     suspend fun getOrCreateDeviceId(): String {
         val current = context.dataStore.data.map { it[deviceIdKey] }.first()

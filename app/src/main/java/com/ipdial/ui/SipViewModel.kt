@@ -59,6 +59,11 @@ import com.ipdial.data.mybl.MyBlBalanceParser
 import com.ipdial.data.mybl.MyBlBalanceSummary
 import com.ipdial.data.mybl.MyBlSession
 import com.ipdial.data.mybl.SipAccountBalanceState
+import com.ipdial.data.teletalk.TeletalkApiClient
+import com.ipdial.data.teletalk.TeletalkApiResult
+import com.ipdial.data.teletalk.TeletalkHtmlParser
+import com.ipdial.data.teletalk.TeletalkLineAccount
+import com.ipdial.data.teletalk.TeletalkLineUiState
 import com.ipdial.data.repository.AccountRepository
 import com.ipdial.data.repository.CallLogRepository
 import com.ipdial.data.repository.ContactsRepository
@@ -161,6 +166,24 @@ class SipViewModel @JvmOverloads constructor(
 
     private val _cirkleStatusMessage = MutableStateFlow<String?>(null)
     val cirkleStatusMessage: StateFlow<String?> = _cirkleStatusMessage.asStateFlow()
+
+    val teletalkLines: StateFlow<List<TeletalkLineAccount>> = repo.teletalkLines
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    private val _teletalkStates = MutableStateFlow<Map<String, TeletalkLineUiState>>(emptyMap())
+    val teletalkStates: StateFlow<Map<String, TeletalkLineUiState>> = _teletalkStates.asStateFlow()
+
+    private val _teletalkLoading = MutableStateFlow(false)
+    val teletalkLoading: StateFlow<Boolean> = _teletalkLoading.asStateFlow()
+
+    private val _teletalkError = MutableStateFlow<String?>(null)
+    val teletalkError: StateFlow<String?> = _teletalkError.asStateFlow()
+
+    private val _teletalkStatusMessage = MutableStateFlow<String?>(null)
+    val teletalkStatusMessage: StateFlow<String?> = _teletalkStatusMessage.asStateFlow()
+
+    val balanceCardOrder: StateFlow<List<String>> = repo.balanceCardOrder
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     // Audio device state (SIP side; combined with SimCallManager below)
     private val _sipAudioDeviceMode = MutableStateFlow(AudioDeviceMode.EARPIECE)
@@ -909,6 +932,40 @@ class SipViewModel @JvmOverloads constructor(
                         val hasCredentials = line.accessToken.isNotBlank() || line.sessionCookie.isNotBlank()
                         if (hasCredentials && autoRefreshedIds.add(line.id)) {
                             refreshCirkleLine(line.id)
+                        }
+                    }
+                }
+            }
+            viewModelScope.launch {
+                val autoRefreshedTeletalkIds = mutableSetOf<String>()
+                repo.teletalkLines.collect { lines ->
+                    val activeIds = lines.map { it.id }.toSet()
+                    _teletalkStates.update { curr ->
+                        val next = curr.filterKeys { it in activeIds }.toMutableMap()
+                        for (line in lines) {
+                            val existing = next[line.id]
+                            if (existing?.summary == null && line.lastSummaryJson.isNotBlank()) {
+                                val cachedSummary = TeletalkHtmlParser.summaryFromJson(
+                                    rawJson = line.lastSummaryJson,
+                                    fallbackFetchedAtMs = line.lastFetchedAtMs
+                                )
+                                if (cachedSummary != null) {
+                                    next[line.id] = TeletalkLineUiState(
+                                        lineId = line.id,
+                                        isLoading = existing?.isLoading ?: false,
+                                        summary = cachedSummary,
+                                        errorMessage = existing?.errorMessage,
+                                        requiresReauth = existing?.requiresReauth ?: false
+                                    )
+                                }
+                            }
+                        }
+                        next
+                    }
+                    lines.forEach { line ->
+                        val hasCredentials = line.sessionCookie.isNotBlank() || line.password.isNotBlank()
+                        if (hasCredentials && autoRefreshedTeletalkIds.add(line.id)) {
+                            refreshTeletalkLine(line.id)
                         }
                     }
                 }
@@ -1672,12 +1729,25 @@ class SipViewModel @JvmOverloads constructor(
         }
     }
 
+    fun refreshAllTeletalkLines() {
+        teletalkLines.value.forEach { line ->
+            refreshTeletalkLine(line.id)
+        }
+    }
+
     fun refreshAllBalances() {
         refreshAllSipBalances()
         if (myBlSession.value.isSignedIn) {
             fetchMyBlBalance()
         }
         refreshAllCirkleLines()
+        refreshAllTeletalkLines()
+    }
+
+    fun saveBalanceCardOrder(order: List<String>) {
+        viewModelScope.launch {
+            repo.saveBalanceCardOrder(order)
+        }
     }
 
     fun clearCirkleFeedback() {
@@ -1893,6 +1963,124 @@ class SipViewModel @JvmOverloads constructor(
         _cirkleStates.update { it - lineId }
         viewModelScope.launch {
             repo.removeCirkleLine(lineId)
+        }
+    }
+
+    fun clearTeletalkFeedback() {
+        _teletalkError.value = null
+        _teletalkStatusMessage.value = null
+    }
+
+    fun loginTeletalk(
+        msisdn: String,
+        password: String,
+        onSuccess: () -> Unit = {}
+    ) {
+        clearTeletalkFeedback()
+        _teletalkLoading.value = true
+        viewModelScope.launch {
+            try {
+                when (val result = TeletalkApiClient.loginAndFetch(msisdn, password)) {
+                    is TeletalkApiResult.Success -> {
+                        val auth = result.data
+                        val lineId = auth.normalizedMsisdn
+                        val existing = teletalkLines.value.firstOrNull {
+                            it.id == lineId || it.msisdn == auth.normalizedMsisdn
+                        }
+                        val summaryJson = TeletalkHtmlParser.summaryToJson(auth.summary)
+                        val savedLine = TeletalkLineAccount(
+                            id = existing?.id ?: lineId,
+                            msisdn = auth.normalizedMsisdn,
+                            password = password,
+                            sessionCookie = auth.sessionCookie,
+                            lastSummaryJson = summaryJson,
+                            lastFetchedAtMs = auth.summary.fetchedAtMs
+                        )
+                        repo.upsertTeletalkLine(savedLine)
+                        _teletalkStates.update { curr ->
+                            curr + (savedLine.id to TeletalkLineUiState(
+                                lineId = savedLine.id,
+                                isLoading = false,
+                                summary = auth.summary,
+                                errorMessage = auth.warningMessage,
+                                requiresReauth = false
+                            ))
+                        }
+                        _teletalkStatusMessage.value = auth.warningMessage ?: "Teletalk balance loaded"
+                        onSuccess()
+                    }
+                    is TeletalkApiResult.Failure -> {
+                        _teletalkError.value = result.message
+                    }
+                }
+            } finally {
+                _teletalkLoading.value = false
+            }
+        }
+    }
+
+    fun refreshTeletalkLine(lineId: String) {
+        val line = teletalkLines.value.firstOrNull { it.id == lineId } ?: return
+        viewModelScope.launch {
+            refreshTeletalkLineInternal(line)
+        }
+    }
+
+    private suspend fun refreshTeletalkLineInternal(line: TeletalkLineAccount) {
+        _teletalkStates.update { curr ->
+            val prev = curr[line.id]
+            curr + (line.id to TeletalkLineUiState(
+                lineId = line.id,
+                isLoading = true,
+                summary = prev?.summary ?: TeletalkHtmlParser.summaryFromJson(
+                    rawJson = line.lastSummaryJson,
+                    fallbackFetchedAtMs = line.lastFetchedAtMs
+                ),
+                errorMessage = null,
+                requiresReauth = false
+            ))
+        }
+
+        when (val result = TeletalkApiClient.refreshLine(line)) {
+            is TeletalkApiResult.Success -> {
+                val auth = result.data
+                val summaryJson = TeletalkHtmlParser.summaryToJson(auth.summary)
+                repo.updateTeletalkBalanceSnapshot(
+                    lineId = line.id,
+                    summaryJson = summaryJson,
+                    sessionCookie = auth.sessionCookie,
+                    fetchedAtMs = auth.summary.fetchedAtMs
+                )
+                _teletalkStates.update { curr ->
+                    curr + (line.id to TeletalkLineUiState(
+                        lineId = line.id,
+                        isLoading = false,
+                        summary = auth.summary,
+                        errorMessage = auth.warningMessage,
+                        requiresReauth = false
+                    ))
+                }
+            }
+            is TeletalkApiResult.Failure -> {
+                _teletalkStates.update { curr ->
+                    val prev = curr[line.id]
+                    curr + (line.id to TeletalkLineUiState(
+                        lineId = line.id,
+                        isLoading = false,
+                        summary = prev?.summary,
+                        errorMessage = result.message,
+                        requiresReauth = result.isUnauthorized
+                    ))
+                }
+            }
+        }
+    }
+
+    fun removeTeletalkLine(lineId: String) {
+        clearTeletalkFeedback()
+        _teletalkStates.update { it - lineId }
+        viewModelScope.launch {
+            repo.removeTeletalkLine(lineId)
         }
     }
 

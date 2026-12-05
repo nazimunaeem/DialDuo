@@ -1057,6 +1057,21 @@ fun IPDialApp(
 
         val pendingSimSelection by com.ipdial.service.sim.SimCallManager.pendingAccountSelection.collectAsState()
         val overlaySession = if (showingInAppOverlay) callSession else lastHostedSession
+        val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
+        val keyboardController = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
+        val view = androidx.compose.ui.platform.LocalView.current
+
+        LaunchedEffect(
+            showingInAppOverlay,
+            showAccountSelection,
+            pendingSimSelection,
+            callSession?.callId,
+            callSession?.state
+        ) {
+            if (showingInAppOverlay || showAccountSelection || pendingSimSelection != null || isCallScreenVisible(callSession)) {
+                com.ipdial.ui.screens.hideSoftKeyboard(context, view, focusManager, keyboardController)
+            }
+        }
 
         AnimatedVisibility(
             visible = showingInAppOverlay,

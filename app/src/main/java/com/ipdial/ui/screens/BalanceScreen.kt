@@ -3,6 +3,7 @@ package com.ipdial.ui.screens
 import android.text.format.DateUtils
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,21 +18,16 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Login
-import androidx.compose.material.icons.automirrored.filled.Logout
-import androidx.compose.material.icons.filled.Call
-import androidx.compose.material.icons.filled.DataUsage
+import androidx.compose.material.icons.filled.DragIndicator
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.SimCard
-import androidx.compose.material.icons.filled.Sms
+import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material.icons.filled.WifiCalling3
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
@@ -46,7 +42,9 @@ import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -60,26 +58,47 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.ipdial.data.cirkle.CirkleLineAccount
 import com.ipdial.data.model.RegStatus
 import com.ipdial.data.model.SipAccount
-import com.ipdial.data.mybl.MyBlBalanceCategory
-import com.ipdial.data.mybl.MyBlBalancePack
 import com.ipdial.data.mybl.MyBlBalanceParser
 import com.ipdial.data.mybl.MyBlBalanceSummary
 import com.ipdial.data.mybl.MyBlSession
 import com.ipdial.data.mybl.SipAccountBalanceState
+import com.ipdial.data.teletalk.TeletalkLineAccount
 import com.ipdial.ui.SipViewModel
 import com.ipdial.ui.components.DotAmber
 import com.ipdial.ui.components.DotGreen
 import com.ipdial.ui.components.DotGrey
 import com.ipdial.ui.components.DotRed
+import com.ipdial.ui.screens.balance.BalanceDetailTarget
+import com.ipdial.ui.screens.balance.BalanceLineDetailSheet
+import com.ipdial.ui.screens.balance.BalanceTwoColumnDragGrid
 import com.ipdial.ui.screens.balance.CirkleAccent
 import com.ipdial.ui.screens.balance.CirkleLineBalanceCard
+import com.ipdial.ui.screens.balance.TeletalkLineBalanceCard
+import com.ipdial.ui.screens.balance.mergeBalanceCardOrder
 import com.ipdial.ui.theme.GlassMode
 import com.ipdial.ui.theme.LocalGlassMode
 import com.ipdial.ui.theme.glass
 
 private val BanglalinkAccent = Color(0xFFEA580C)
+
+private sealed interface SimOperatorCardEntry {
+    val key: String
+
+    data class Circle(val line: CirkleLineAccount) : SimOperatorCardEntry {
+        override val key: String = "cirkle:${line.id}"
+    }
+
+    data class Banglalink(val session: MyBlSession) : SimOperatorCardEntry {
+        override val key: String = "banglalink"
+    }
+
+    data class Teletalk(val line: TeletalkLineAccount) : SimOperatorCardEntry {
+        override val key: String = "teletalk:${line.id}"
+    }
+}
 
 @Composable
 fun BalanceScreen(
@@ -99,6 +118,27 @@ fun BalanceScreen(
     val myBlLoading by vm.myBlLoading.collectAsState()
     val myBlError by vm.myBlError.collectAsState()
 
+    val teletalkLines by vm.teletalkLines.collectAsState()
+    val teletalkStates by vm.teletalkStates.collectAsState()
+
+    val savedOrder by vm.balanceCardOrder.collectAsState()
+
+    var activeDetailTarget by remember { mutableStateOf<BalanceDetailTarget?>(null) }
+
+    val rawOperatorEntries = remember(cirkleLines, myBlSession, teletalkLines) {
+        buildList {
+            cirkleLines.forEach { add(SimOperatorCardEntry.Circle(it)) }
+            if (myBlSession.isSignedIn) add(SimOperatorCardEntry.Banglalink(myBlSession))
+            teletalkLines.forEach { add(SimOperatorCardEntry.Teletalk(it)) }
+        }
+    }
+
+    val orderedOperatorEntries = remember(rawOperatorEntries, savedOrder) {
+        val byKey = rawOperatorEntries.associateBy { it.key }
+        val orderedKeys = mergeBalanceCardOrder(rawOperatorEntries.map { it.key }, savedOrder)
+        orderedKeys.mapNotNull { byKey[it] }
+    }
+
     val sortedAccounts = remember(accounts) {
         accounts.sortedWith(
             compareByDescending<SipAccount> { it.isDefault }
@@ -107,7 +147,13 @@ fun BalanceScreen(
         )
     }
 
-    val connectedOperatorCount = cirkleLines.size + if (myBlSession.isSignedIn) 1 else 0
+    val orderedSipAccounts = remember(sortedAccounts, savedOrder) {
+        val byKey = sortedAccounts.associateBy { "sip:${it.id}" }
+        val orderedKeys = mergeBalanceCardOrder(sortedAccounts.map { "sip:${it.id}" }, savedOrder)
+        orderedKeys.mapNotNull { byKey[it] }
+    }
+
+    val connectedOperatorCount = rawOperatorEntries.size
     val isGlass = LocalGlassMode.current != GlassMode.None
 
     Box(
@@ -178,7 +224,7 @@ fun BalanceScreen(
                 }
             }
 
-            // ── Section 1: SIM Operators (Circle, Banglalink, etc.) ─────────
+            // ── Section 1: SIM Operators (2 cards per row + long-press drag) ─
             item(key = "sim_operators_header") {
                 SectionHeaderRow(
                     icon = Icons.Default.SimCard,
@@ -230,7 +276,7 @@ fun BalanceScreen(
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
-                                text = "Verify once for Circle or Banglalink to keep your balance always visible with quick per-line reload.",
+                                text = "Verify once for Circle, Banglalink, or Teletalk to keep your balance always visible with quick per-line reload.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 textAlign = TextAlign.Center
@@ -250,55 +296,146 @@ fun BalanceScreen(
                     }
                 }
             } else {
-                items(cirkleLines, key = { "cirkle_${it.id}" }) { line ->
-                    CirkleLineBalanceCard(
-                        line = line,
-                        uiState = cirkleStates[line.id],
-                        isGlass = isGlass,
-                        onReload = { vm.refreshCirkleLine(line.id) },
-                        onReverify = { onOpenOperatorLogin("circle", line.msisdn) },
-                        onRemove = { vm.removeCirkleLine(line.id) }
-                    )
+                if (connectedOperatorCount > 1) {
+                    item(key = "drag_hint_operators") {
+                        DragHintStrip()
+                    }
                 }
 
-                if (myBlSession.isSignedIn) {
-                    item(key = "mybl_dashboard_card") {
-                        MyBlSignedInDashboard(
-                            session = myBlSession,
-                            summary = myBlBalance,
-                            isLoading = myBlLoading,
-                            errorMessage = myBlError,
-                            isGlass = isGlass,
-                            onRefresh = { vm.fetchMyBlBalance() },
-                            onRelogin = { onOpenOperatorLogin("banglalink", myBlSession.msisdn) },
-                            onLogout = { vm.logoutMyBl() }
-                        )
+                item(key = "sim_operators_grid") {
+                    BalanceTwoColumnDragGrid(
+                        items = orderedOperatorEntries,
+                        keyOf = { it.key },
+                        onOrderCommitted = { newOperatorOrder ->
+                            val sipKeys = orderedSipAccounts.map { "sip:${it.id}" }
+                            vm.saveBalanceCardOrder(newOperatorOrder + sipKeys)
+                        }
+                    ) { entry, isDragging, cardModifier ->
+                        when (entry) {
+                            is SimOperatorCardEntry.Circle -> {
+                                CirkleLineBalanceCard(
+                                    line = entry.line,
+                                    uiState = cirkleStates[entry.line.id],
+                                    isGlass = isGlass,
+                                    modifier = cardModifier,
+                                    isDragging = isDragging,
+                                    onReload = { vm.refreshCirkleLine(entry.line.id) },
+                                    onReverify = { onOpenOperatorLogin("circle", entry.line.msisdn) },
+                                    onOpenDetails = { activeDetailTarget = BalanceDetailTarget.Circle(entry.line.id) }
+                                )
+                            }
+                            is SimOperatorCardEntry.Banglalink -> {
+                                MyBlCompactCard(
+                                    session = entry.session,
+                                    summary = myBlBalance,
+                                    isLoading = myBlLoading,
+                                    errorMessage = myBlError,
+                                    isGlass = isGlass,
+                                    modifier = cardModifier,
+                                    isDragging = isDragging,
+                                    onRefresh = { vm.fetchMyBlBalance() },
+                                    onRelogin = { onOpenOperatorLogin("banglalink", entry.session.msisdn) },
+                                    onOpenDetails = { activeDetailTarget = BalanceDetailTarget.Banglalink }
+                                )
+                            }
+                            is SimOperatorCardEntry.Teletalk -> {
+                                TeletalkLineBalanceCard(
+                                    line = entry.line,
+                                    uiState = teletalkStates[entry.line.id],
+                                    isGlass = isGlass,
+                                    modifier = cardModifier,
+                                    isDragging = isDragging,
+                                    onReload = { vm.refreshTeletalkLine(entry.line.id) },
+                                    onRelogin = { onOpenOperatorLogin("teletalk", entry.line.msisdn) },
+                                    onOpenDetails = { activeDetailTarget = BalanceDetailTarget.Teletalk(entry.line.id) }
+                                )
+                            }
+                        }
                     }
                 }
             }
 
-            // ── Section 2: SIP Accounts (shown only when configured) ────────
-            if (sortedAccounts.isNotEmpty()) {
+            // ── Section 2: SIP Accounts (2 per row, shown only when configured) ─
+            if (orderedSipAccounts.isNotEmpty()) {
                 item(key = "sip_section_header") {
                     Spacer(Modifier.height(2.dp))
                     SectionHeaderRow(
                         icon = Icons.Default.WifiCalling3,
-                        title = "SIP Accounts (${sortedAccounts.size})",
+                        title = "SIP Accounts (${orderedSipAccounts.size})",
                         tint = MaterialTheme.colorScheme.primary
                     )
                 }
 
-                items(sortedAccounts, key = { "sip_${it.id}" }) { account ->
-                    SipAccountBalanceCard(
-                        account = account,
-                        state = sipBalanceStates[account.id],
-                        fallbackBalance = balances[account.id] ?: balances[account.username.trim()],
-                        isGlass = isGlass,
-                        onRefresh = { vm.fetchBalance(account, context) }
-                    )
+                item(key = "sip_accounts_grid") {
+                    BalanceTwoColumnDragGrid(
+                        items = orderedSipAccounts,
+                        keyOf = { "sip:${it.id}" },
+                        onOrderCommitted = { newSipOrder ->
+                            val operatorKeys = orderedOperatorEntries.map { it.key }
+                            vm.saveBalanceCardOrder(operatorKeys + newSipOrder)
+                        }
+                    ) { account, isDragging, cardModifier ->
+                        SipAccountBalanceCard(
+                            account = account,
+                            state = sipBalanceStates[account.id],
+                            fallbackBalance = balances[account.id] ?: balances[account.username.trim()],
+                            isGlass = isGlass,
+                            isDragging = isDragging,
+                            modifier = cardModifier,
+                            onRefresh = { vm.fetchBalance(account, context) }
+                        )
+                    }
                 }
             }
         }
+    }
+
+    val target = activeDetailTarget
+    if (target != null) {
+        BalanceLineDetailSheet(
+            target = target,
+            cirkleLine = (target as? BalanceDetailTarget.Circle)?.let { t -> cirkleLines.firstOrNull { it.id == t.lineId } },
+            cirkleState = (target as? BalanceDetailTarget.Circle)?.let { t -> cirkleStates[t.lineId] },
+            myBlSession = myBlSession,
+            myBlSummary = myBlBalance,
+            myBlLoading = myBlLoading,
+            myBlError = myBlError,
+            teletalkLine = (target as? BalanceDetailTarget.Teletalk)?.let { t -> teletalkLines.firstOrNull { it.id == t.lineId } },
+            teletalkState = (target as? BalanceDetailTarget.Teletalk)?.let { t -> teletalkStates[t.lineId] },
+            onDismiss = { activeDetailTarget = null },
+            onReloadCirkle = { vm.refreshCirkleLine(it) },
+            onReverifyCirkle = { msisdn -> onOpenOperatorLogin("circle", msisdn) },
+            onRemoveCirkle = { vm.removeCirkleLine(it) },
+            onReloadBanglalink = { vm.fetchMyBlBalance() },
+            onReloginBanglalink = { msisdn -> onOpenOperatorLogin("banglalink", msisdn) },
+            onLogoutBanglalink = { vm.logoutMyBl() },
+            onReloadTeletalk = { vm.refreshTeletalkLine(it) },
+            onReloginTeletalk = { msisdn -> onOpenOperatorLogin("teletalk", msisdn) },
+            onRemoveTeletalk = { vm.removeTeletalkLine(it) }
+        )
+    }
+}
+
+@Composable
+private fun DragHintStrip() {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+        modifier = Modifier.padding(horizontal = 2.dp)
+    ) {
+        Icon(
+            imageVector = Icons.Default.DragIndicator,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+            modifier = Modifier.size(14.dp)
+        )
+        Text(
+            text = "Hold and drag any card to rearrange • Tap a card for full details",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
 
@@ -352,11 +489,233 @@ private fun SectionHeaderRow(
 }
 
 @Composable
+private fun MyBlCompactCard(
+    session: MyBlSession,
+    summary: MyBlBalanceSummary?,
+    isLoading: Boolean,
+    errorMessage: String?,
+    isGlass: Boolean,
+    modifier: Modifier = Modifier,
+    isDragging: Boolean = false,
+    onRefresh: () -> Unit,
+    onRelogin: () -> Unit,
+    onOpenDetails: () -> Unit
+) {
+    val cardShape = RoundedCornerShape(16.dp)
+    val displayNumber = if (session.msisdn.isNotBlank()) {
+        MyBlBalanceParser.formatMsisdnDisplay(session.msisdn)
+    } else {
+        "MyBL Session"
+    }
+    val borderColor = if (isDragging) BanglalinkAccent else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
+    val borderWidth = if (isDragging) 2.dp else 0.75.dp
+
+    Surface(
+        shape = cardShape,
+        color = if (isGlass) Color.Transparent else MaterialTheme.colorScheme.surface,
+        tonalElevation = if (isGlass) 0.dp else if (isDragging) 6.dp else 1.5.dp,
+        shadowElevation = if (isDragging) 8.dp else 0.dp,
+        modifier = modifier
+            .fillMaxWidth()
+            .then(
+                if (isGlass) Modifier.glass(cardShape).border(if (isDragging) 2.dp else 0.dp, if (isDragging) BanglalinkAccent else Color.Transparent, cardShape)
+                else Modifier.border(borderWidth, borderColor, cardShape)
+            )
+            .clip(cardShape)
+            .clickable(onClick = onOpenDetails)
+            .testTag("mybl_dashboard_card")
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.linearGradient(
+                        listOf(
+                            BanglalinkAccent.copy(alpha = if (isDragging) 0.2f else 0.13f),
+                            Color.Transparent
+                        )
+                    )
+                )
+                .padding(horizontal = 11.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        StatusBadge(
+                            text = "Banglalink",
+                            containerColor = BanglalinkAccent.copy(alpha = 0.18f),
+                            contentColor = BanglalinkAccent
+                        )
+                        Icon(
+                            imageVector = Icons.Default.Verified,
+                            contentDescription = "Connected MyBL session",
+                            tint = Color(0xFF10B981),
+                            modifier = Modifier.size(12.dp)
+                        )
+                    }
+
+                    if (isLoading) {
+                        Box(
+                            modifier = Modifier.minimumInteractiveComponentSize(),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            CircularProgressIndicator(
+                                color = BanglalinkAccent,
+                                strokeWidth = 2.dp,
+                                modifier = Modifier.size(15.dp)
+                            )
+                        }
+                    } else {
+                        IconButton(
+                            onClick = onRefresh,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("mybl_card_refresh_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Refresh,
+                                contentDescription = "Reload Banglalink balance",
+                                tint = BanglalinkAccent,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+                }
+
+                if (isLoading) {
+                    LinearProgressIndicator(
+                        color = BanglalinkAccent,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(2.dp)
+                            .clip(RoundedCornerShape(4.dp))
+                    )
+                }
+
+                Text(
+                    text = displayNumber,
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+
+                Text(
+                    text = summary?.mainBalanceText ?: if (isLoading) "Loading..." else "—",
+                    style = MaterialTheme.typography.titleLarge.copy(
+                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = 21.sp
+                    ),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Spacer(Modifier.height(2.dp))
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Internet",
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1
+                        )
+                        Text(
+                            text = summary?.internetTotalText?.ifBlank { "0 MB" } ?: "—",
+                            style = MaterialTheme.typography.labelLarge.copy(
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 12.sp
+                            ),
+                            color = Color(0xFF0284C7),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Minutes",
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1
+                        )
+                        Text(
+                            text = summary?.voiceTotalText?.ifBlank { "0 Min" } ?: "—",
+                            style = MaterialTheme.typography.labelLarge.copy(
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 12.sp
+                            ),
+                            color = Color(0xFF059669),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                if (!errorMessage.isNullOrBlank()) {
+                    Text(
+                        text = "$errorMessage • Tap to re-login",
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                        color = MaterialTheme.colorScheme.error,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.clickable(onClick = onRelogin)
+                    )
+                } else {
+                    val footer = buildString {
+                        val sms = summary?.smsTotalText.orEmpty()
+                        if (sms.isNotBlank()) append(sms)
+                        val packCount = summary?.packs?.size ?: 0
+                        if (packCount > 0) {
+                            if (isNotEmpty()) append(" • ")
+                            append("$packCount packs")
+                        }
+                    }.ifBlank {
+                        val fetchedAt = summary?.fetchedAtMs ?: session.lastFetchedAtMs
+                        if (fetchedAt > 0L) {
+                            "Updated " + DateUtils.getRelativeTimeSpanString(
+                                fetchedAt,
+                                System.currentTimeMillis(),
+                                DateUtils.MINUTE_IN_MILLIS
+                            )
+                        } else "Tap for details"
+                    }
+                    Text(
+                        text = footer,
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun SipAccountBalanceCard(
     account: SipAccount,
     state: SipAccountBalanceState?,
     fallbackBalance: String?,
     isGlass: Boolean,
+    isDragging: Boolean = false,
+    modifier: Modifier = Modifier,
     onRefresh: () -> Unit
 ) {
     val dotColor = when {
@@ -368,11 +727,11 @@ private fun SipAccountBalanceCard(
     }
 
     val statusText = when {
-        !account.isEnabled -> "Disabled"
+        !account.isEnabled -> "Off"
         account.regStatus == RegStatus.REGISTERED -> "Registered"
-        account.regStatus == RegStatus.REGISTERING -> "Registering..."
-        account.regStatus == RegStatus.ERROR -> account.regStatusText.ifBlank { "Error" }
-        else -> "Unregistered"
+        account.regStatus == RegStatus.REGISTERING -> "Connecting"
+        account.regStatus == RegStatus.ERROR -> "Error"
+        else -> "Offline"
     }
 
     val balanceRaw = state?.balanceText ?: fallbackBalance
@@ -383,106 +742,111 @@ private fun SipAccountBalanceCard(
         ?.takeIf { it.isNotEmpty() }
 
     val cardShape = RoundedCornerShape(16.dp)
+    val accent = MaterialTheme.colorScheme.primary
+    val borderColor = if (isDragging) accent else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
+    val borderWidth = if (isDragging) 2.dp else 0.75.dp
 
     Surface(
         shape = cardShape,
         color = if (isGlass) Color.Transparent else MaterialTheme.colorScheme.surface,
-        tonalElevation = if (isGlass) 0.dp else 1.dp,
-        modifier = Modifier
+        tonalElevation = if (isGlass) 0.dp else if (isDragging) 6.dp else 1.dp,
+        shadowElevation = if (isDragging) 8.dp else 0.dp,
+        modifier = modifier
             .fillMaxWidth()
             .then(
-                if (isGlass) Modifier.glass(cardShape)
-                else Modifier.border(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f), cardShape)
+                if (isGlass) Modifier.glass(cardShape).border(if (isDragging) 2.dp else 0.dp, if (isDragging) accent else Color.Transparent, cardShape)
+                else Modifier.border(borderWidth, borderColor, cardShape)
             )
             .testTag("sip_balance_card_${account.id}")
     ) {
-        Row(
+        Column(
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically
+                .fillMaxSize()
+                .padding(horizontal = 11.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.SpaceBetween
         ) {
-            Box(
-                modifier = Modifier.size(16.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(12.dp)
-                        .clip(CircleShape)
-                        .background(dotColor.copy(alpha = 0.25f))
-                )
-                Box(
-                    modifier = Modifier
-                        .size(7.dp)
-                        .clip(CircleShape)
-                        .background(dotColor)
-                )
-            }
-
-            Spacer(Modifier.width(10.dp))
-
-            Column(modifier = Modifier.weight(1f)) {
+            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Row(
+                    modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Text(
-                        text = account.displayName,
-                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    if (account.isDefault) {
-                        StatusBadge(
-                            text = "Default",
-                            containerColor = MaterialTheme.colorScheme.primaryContainer,
-                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Box(
+                            modifier = Modifier.size(12.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(10.dp)
+                                    .clip(CircleShape)
+                                    .background(dotColor.copy(alpha = 0.25f))
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .size(6.dp)
+                                    .clip(CircleShape)
+                                    .background(dotColor)
+                            )
+                        }
+                        Text(
+                            text = account.displayName,
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
-                    if (!account.isEnabled) {
-                        StatusBadge(
-                            text = "Off",
-                            containerColor = MaterialTheme.colorScheme.surfaceVariant,
-                            contentColor = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+
+                    if (state?.isLoading == true) {
+                        Box(
+                            modifier = Modifier.minimumInteractiveComponentSize(),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            CircularProgressIndicator(
+                                strokeWidth = 2.dp,
+                                modifier = Modifier.size(15.dp)
+                            )
+                        }
+                    } else {
+                        IconButton(
+                            onClick = onRefresh,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("sip_balance_refresh_${account.id}")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Refresh,
+                                contentDescription = "Reload balance for ${account.displayName}",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
                     }
                 }
 
-                Spacer(Modifier.height(2.dp))
-
                 Text(
-                    text = "${account.username}@${account.domain} • $statusText",
-                    style = MaterialTheme.typography.bodySmall,
+                    text = "${account.username}@${account.domain}",
+                    style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-
-                if (cleanBalance == null && state?.isLoading != true && !state?.errorMessage.isNullOrBlank()) {
-                    Text(
-                        text = state?.errorMessage.orEmpty(),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
             }
 
-            Spacer(Modifier.width(8.dp))
+            Spacer(Modifier.height(6.dp))
 
-            if (state?.isLoading == true) {
-                CircularProgressIndicator(
-                    modifier = Modifier
-                        .padding(end = 6.dp)
-                        .size(18.dp),
-                    strokeWidth = 2.dp
-                )
-            } else {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
                 Surface(
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(10.dp),
                     color = if (cleanBalance != null) {
                         MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
                     } else {
@@ -501,396 +865,25 @@ private fun SipAccountBalanceCard(
                             MaterialTheme.colorScheme.onSurfaceVariant
                         },
                         maxLines = 1,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                     )
                 }
-            }
 
-            IconButton(
-                onClick = onRefresh,
-                enabled = state?.isLoading != true,
-                modifier = Modifier
-                    .minimumInteractiveComponentSize()
-                    .testTag("sip_balance_refresh_${account.id}")
-            ) {
-                Icon(
-                    imageVector = Icons.Default.Refresh,
-                    contentDescription = "Reload balance for ${account.displayName}",
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(18.dp)
+                StatusBadge(
+                    text = if (account.isDefault) "Default" else statusText,
+                    containerColor = if (account.isDefault) {
+                        MaterialTheme.colorScheme.primaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.surfaceVariant
+                    },
+                    contentColor = if (account.isDefault) {
+                        MaterialTheme.colorScheme.onPrimaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    }
                 )
             }
         }
-    }
-}
-
-@Composable
-private fun MyBlSignedInDashboard(
-    session: MyBlSession,
-    summary: MyBlBalanceSummary?,
-    isLoading: Boolean,
-    errorMessage: String?,
-    isGlass: Boolean,
-    onRefresh: () -> Unit,
-    onRelogin: () -> Unit,
-    onLogout: () -> Unit
-) {
-    val cardShape = RoundedCornerShape(20.dp)
-    val displayNumber = if (session.msisdn.isNotBlank()) {
-        MyBlBalanceParser.formatMsisdnDisplay(session.msisdn)
-    } else {
-        "MyBL Session"
-    }
-
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Surface(
-            shape = cardShape,
-            color = if (isGlass) Color.Transparent else MaterialTheme.colorScheme.surface,
-            tonalElevation = if (isGlass) 0.dp else 1.5.dp,
-            modifier = Modifier
-                .fillMaxWidth()
-                .then(
-                    if (isGlass) Modifier.glass(cardShape)
-                    else Modifier.border(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f), cardShape)
-                )
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(
-                        Brush.linearGradient(
-                            listOf(
-                                BanglalinkAccent.copy(alpha = 0.14f),
-                                Color.Transparent
-                            )
-                        )
-                    )
-                    .padding(14.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        StatusBadge(
-                            text = "Banglalink",
-                            containerColor = BanglalinkAccent.copy(alpha = 0.18f),
-                            contentColor = BanglalinkAccent
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            text = displayNumber,
-                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        IconButton(
-                            onClick = onRefresh,
-                            enabled = !isLoading,
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .testTag("mybl_card_refresh_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Refresh,
-                                contentDescription = "Reload Banglalink balance",
-                                tint = BanglalinkAccent,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                        IconButton(
-                            onClick = onLogout,
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .testTag("mybl_logout_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.Logout,
-                                contentDescription = "Sign out from Banglalink",
-                                tint = MaterialTheme.colorScheme.error,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                    }
-                }
-
-                if (isLoading) {
-                    Spacer(Modifier.height(4.dp))
-                    LinearProgressIndicator(
-                        color = BanglalinkAccent,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(4.dp))
-                    )
-                }
-
-                Spacer(Modifier.height(8.dp))
-
-                Text(
-                    text = "Main Balance",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-
-                Text(
-                    text = summary?.mainBalanceText ?: if (isLoading) "Loading..." else "—",
-                    style = MaterialTheme.typography.headlineMedium.copy(
-                        fontWeight = FontWeight.ExtraBold,
-                        fontSize = 30.sp
-                    ),
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-
-                Spacer(Modifier.height(6.dp))
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    if (!summary?.connectionType.isNullOrBlank()) {
-                        StatusBadge(
-                            text = summary!!.connectionType,
-                            containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                            contentColor = MaterialTheme.colorScheme.onSecondaryContainer
-                        )
-                    }
-                    if (!summary?.expiryText.isNullOrBlank()) {
-                        Text(
-                            text = "Valid till ${summary!!.expiryText}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-
-                if (!summary?.loanBalanceText.isNullOrBlank()) {
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        text = "Emergency Loan Due: ${summary!!.loanBalanceText}",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.error
-                    )
-                }
-
-                val fetchedAt = summary?.fetchedAtMs ?: session.lastFetchedAtMs
-                if (fetchedAt > 0L) {
-                    Spacer(Modifier.height(4.dp))
-                    val relTime = DateUtils.getRelativeTimeSpanString(
-                        fetchedAt,
-                        System.currentTimeMillis(),
-                        DateUtils.MINUTE_IN_MILLIS
-                    )
-                    Text(
-                        text = "Updated $relTime",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f)
-                    )
-                }
-            }
-        }
-
-        if (!errorMessage.isNullOrBlank()) {
-            Surface(
-                shape = RoundedCornerShape(12.dp),
-                color = MaterialTheme.colorScheme.errorContainer,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text(
-                        text = errorMessage,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onErrorContainer,
-                        modifier = Modifier.weight(1f)
-                    )
-                    TextButton(onClick = onRelogin) {
-                        Text("Re-login")
-                    }
-                }
-            }
-        }
-
-        if (summary != null) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                QuotaKpiTile(
-                    modifier = Modifier.weight(1f),
-                    icon = Icons.Default.DataUsage,
-                    label = "Internet",
-                    value = summary.internetTotalText.ifBlank { "0 MB" },
-                    accent = Color(0xFF0284C7),
-                    isGlass = isGlass
-                )
-                QuotaKpiTile(
-                    modifier = Modifier.weight(1f),
-                    icon = Icons.Default.Call,
-                    label = "Minutes",
-                    value = summary.voiceTotalText.ifBlank { "0 Min" },
-                    accent = Color(0xFF059669),
-                    isGlass = isGlass
-                )
-                QuotaKpiTile(
-                    modifier = Modifier.weight(1f),
-                    icon = Icons.Default.Sms,
-                    label = "SMS",
-                    value = summary.smsTotalText.ifBlank { "0 SMS" },
-                    accent = Color(0xFF7C3AED),
-                    isGlass = isGlass
-                )
-            }
-
-            if (summary.packs.isNotEmpty()) {
-                Card(
-                    shape = RoundedCornerShape(18.dp),
-                    colors = CardDefaults.cardColors(
-                        containerColor = if (isGlass) Color.Transparent else MaterialTheme.colorScheme.surface
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .then(
-                            if (isGlass) Modifier.glass(RoundedCornerShape(18.dp))
-                            else Modifier.border(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f), RoundedCornerShape(18.dp))
-                        )
-                ) {
-                    Column(modifier = Modifier.fillMaxWidth()) {
-                        Text(
-                            text = "Active Packs & Balance Details",
-                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                            color = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 4.dp)
-                        )
-                        summary.packs.forEachIndexed { index, pack ->
-                            MyBlPackRow(pack)
-                            if (index < summary.packs.lastIndex) {
-                                HorizontalDivider(
-                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
-                                    modifier = Modifier.padding(horizontal = 16.dp)
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun QuotaKpiTile(
-    modifier: Modifier = Modifier,
-    icon: ImageVector,
-    label: String,
-    value: String,
-    accent: Color,
-    isGlass: Boolean
-) {
-    val shape = RoundedCornerShape(16.dp)
-    Surface(
-        shape = shape,
-        color = if (isGlass) Color.Transparent else MaterialTheme.colorScheme.surface,
-        tonalElevation = if (isGlass) 0.dp else 1.dp,
-        modifier = modifier.then(
-            if (isGlass) Modifier.glass(shape)
-            else Modifier.border(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f), shape)
-        )
-    ) {
-        Column(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(26.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(accent.copy(alpha = 0.14f)),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = label,
-                    tint = accent,
-                    modifier = Modifier.size(15.dp)
-                )
-            }
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1
-            )
-            Text(
-                text = value,
-                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-    }
-}
-
-@Composable
-private fun MyBlPackRow(pack: MyBlBalancePack) {
-    val accent = when (pack.category) {
-        MyBlBalanceCategory.MAIN -> BanglalinkAccent
-        MyBlBalanceCategory.INTERNET -> Color(0xFF0284C7)
-        MyBlBalanceCategory.VOICE -> Color(0xFF059669)
-        MyBlBalanceCategory.SMS -> Color(0xFF7C3AED)
-        MyBlBalanceCategory.LOAN -> MaterialTheme.colorScheme.error
-        MyBlBalanceCategory.OTHER -> MaterialTheme.colorScheme.primary
-    }
-
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween
-    ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = pack.title,
-                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            val meta = listOfNotNull(
-                pack.subtitle.takeIf { it.isNotBlank() },
-                pack.expiryText.takeIf { it.isNotBlank() }?.let { "Exp: $it" }
-            ).joinToString(" • ")
-            if (meta.isNotBlank()) {
-                Text(
-                    text = meta,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-        }
-        Spacer(Modifier.width(12.dp))
-        Text(
-            text = pack.amountText,
-            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-            color = accent,
-            maxLines = 1
-        )
     }
 }
 

@@ -68,6 +68,8 @@ import com.ipdial.ui.SipViewModel
 import com.ipdial.ui.components.IPDialTopBar
 import com.ipdial.ui.screens.balance.CirkleAccent
 import com.ipdial.ui.screens.balance.CirkleVerificationCard
+import com.ipdial.ui.screens.balance.TeletalkAccent
+import com.ipdial.ui.screens.balance.TeletalkLoginCard
 import com.ipdial.ui.theme.GlassMode
 import com.ipdial.ui.theme.LocalGlassMode
 import com.ipdial.ui.theme.glass
@@ -110,9 +112,9 @@ enum class SimOperatorOption(
     TELETALK(
         id = "teletalk",
         displayName = "Teletalk",
-        subtitle = "015 • MyTeletalk balance sync",
-        brandColor = Color(0xFF15803D),
-        isSupportedNow = false
+        subtitle = "015 • Teletalk e-Selfcare login",
+        brandColor = TeletalkAccent,
+        isSupportedNow = true
     );
 
     companion object {
@@ -146,6 +148,10 @@ fun OperatorLoginScreen(
     val myBlOtpSentToMsisdn by vm.myBlOtpSentToMsisdn.collectAsState()
     val myBlError by vm.myBlError.collectAsState()
     val myBlStatusMessage by vm.myBlStatusMessage.collectAsState()
+
+    val teletalkLoading by vm.teletalkLoading.collectAsState()
+    val teletalkError by vm.teletalkError.collectAsState()
+    val teletalkStatusMessage by vm.teletalkStatusMessage.collectAsState()
 
     // Navigate back cleanly if Banglalink login succeeds while Banglalink is selected
     var startedWithBlSignedIn by rememberSaveable { mutableStateOf(myBlSession.isSignedIn) }
@@ -206,6 +212,7 @@ fun OperatorLoginScreen(
                                     selectedOperator = operator
                                     vm.clearCirkleFeedback()
                                     vm.clearMyBlFeedback()
+                                    vm.clearTeletalkFeedback()
                                 }
                             )
                         }
@@ -257,9 +264,23 @@ fun OperatorLoginScreen(
                             )
                         }
 
-                        SimOperatorOption.GRAMEENPHONE,
-                        SimOperatorOption.ROBI,
                         SimOperatorOption.TELETALK -> {
+                            TeletalkLoginCard(
+                                initialMsisdn = initialMsisdn,
+                                isLoading = teletalkLoading,
+                                statusMessage = teletalkStatusMessage,
+                                errorMessage = teletalkError,
+                                isGlass = isGlass,
+                                onLogin = { msisdn, pwd ->
+                                    vm.loginTeletalk(msisdn, pwd) {
+                                        onBack()
+                                    }
+                                }
+                            )
+                        }
+
+                        SimOperatorOption.GRAMEENPHONE,
+                        SimOperatorOption.ROBI -> {
                             ComingSoonOperatorCard(
                                 operator = selectedOperator,
                                 isGlass = isGlass
@@ -437,7 +458,7 @@ private fun ComingSoonOperatorCard(
                 color = MaterialTheme.colorScheme.onSurface
             )
             Text(
-                text = "Other operators including ${operator.displayName} will be added in a future update. Right now you can connect Circle and Banglalink.",
+                text = "Other operators including ${operator.displayName} will be added in a future update. Right now you can connect Circle, Banglalink, and Teletalk.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )

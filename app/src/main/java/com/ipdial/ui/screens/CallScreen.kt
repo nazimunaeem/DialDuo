@@ -51,6 +51,9 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -139,7 +142,14 @@ fun CallScreen(
     }
     val showFullScreenPhoto = fullScreenPhotoEnabled && fullScreenPhotoUri != null
 
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val view = LocalView.current
+
     var showDialpad by remember(activeSession.callId) { mutableStateOf(initialShowDialpad) }
+    LaunchedEffect(activeSession.callId, activeSession.state, showDialpad) {
+        hideSoftKeyboard(context, view, focusManager, keyboardController)
+    }
     LaunchedEffect(dialpadRequestTick) {
         if (dialpadRequestTick > 0) {
             showDialpad = true

@@ -215,3 +215,20 @@ class PhoneNumberTransformation : VisualTransformation {
         return TransformedText(AnnotatedString(formatted), offsetMapping)
     }
 }
+
+fun hideSoftKeyboard(
+    context: android.content.Context,
+    view: android.view.View,
+    focusManager: androidx.compose.ui.focus.FocusManager,
+    keyboardController: androidx.compose.ui.platform.SoftwareKeyboardController?
+) {
+    runCatching { focusManager.clearFocus(force = true) }
+    runCatching { keyboardController?.hide() }
+    runCatching { view.clearFocus() }
+    runCatching {
+        val imm = context.getSystemService(android.content.Context.INPUT_METHOD_SERVICE)
+            as? android.view.inputmethod.InputMethodManager
+        imm?.hideSoftInputFromWindow(view.windowToken, 0)
+    }
+}
+

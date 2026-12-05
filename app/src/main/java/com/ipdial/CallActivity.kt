@@ -7,6 +7,7 @@ import android.os.Bundle
 import android.util.Log
 import android.view.KeyEvent
 import android.view.WindowManager
+import android.view.inputmethod.InputMethodManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -40,9 +41,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
+import com.ipdial.ui.screens.hideSoftKeyboard
 import androidx.lifecycle.lifecycleScope
 import com.ipdial.data.model.CallDirection
 import com.ipdial.data.model.CallSession
@@ -155,6 +161,13 @@ class CallActivity : ComponentActivity() {
             ) {
                 val pendingSimSelection by SimCallManager.pendingAccountSelection.collectAsState()
                 val active = liveSession
+                val composeContext = LocalContext.current
+                val composeView = LocalView.current
+                val focusManager = LocalFocusManager.current
+                val keyboardController = LocalSoftwareKeyboardController.current
+                LaunchedEffect(active?.callId, active?.state, pendingSimSelection) {
+                    hideSoftKeyboard(composeContext, composeView, focusManager, keyboardController)
+                }
                 when {
                     active != null && active.state != CallState.DISCONNECTED && active.state != CallState.IDLE -> {
                         if (active.direction == CallDirection.INCOMING &&
@@ -206,6 +219,7 @@ class CallActivity : ComponentActivity() {
         AppState.isCallActivityForeground = true
         AppState.currentActivityRef = java.lang.ref.WeakReference(this)
         applyCallWindowFlags(turnScreenOn = false)
+        hideSystemKeyboard()
         val live = currentLiveSession()
         if (!isSessionLive(live)) {
             closeCallUiAndRestoreOrigin()
@@ -266,11 +280,21 @@ class CallActivity : ComponentActivity() {
     }
 
     private fun handleCallIntent(intent: Intent?) {
+        hideSystemKeyboard()
         if (intent?.getBooleanExtra(CallPresentationPolicy.EXTRA_SHOW_DIALPAD, false) == true) {
             initialShowDialpad = true
             showDialpadSignal.intValue += 1
         }
         currentLiveSession()?.let { CallPresentationTracker.markUiLaunchedForCall(it) }
+    }
+
+    private fun hideSystemKeyboard() {
+        runCatching {
+            val target = currentFocus ?: window.decorView
+            target.clearFocus()
+            val imm = getSystemService(INPUT_METHOD_SERVICE) as? InputMethodManager
+            imm?.hideSoftInputFromWindow(target.windowToken, 0)
+        }
     }
 
     private fun applyCallWindowFlags(turnScreenOn: Boolean = false) {
@@ -285,6 +309,7 @@ class CallActivity : ComponentActivity() {
             WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON or
             if (turnScreenOn) WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON else 0
         window.addFlags(flags)
+        window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN)
     }
 
     private fun updateVolumeControlStream(session: CallSession?) {

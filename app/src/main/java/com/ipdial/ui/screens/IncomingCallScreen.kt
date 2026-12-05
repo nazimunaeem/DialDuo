@@ -27,6 +27,9 @@ import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -110,6 +113,12 @@ fun IncomingCallScreen(vm: SipViewModel, session: CallSession) {
     // Resolve the caller's hi-res photo for full-screen mode off the main thread.
     // Full-screen shows only when the setting is ON and a photo exists.
     val context = LocalContext.current
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val view = LocalView.current
+    LaunchedEffect(effectiveSession.callId, effectiveSession.state) {
+        hideSoftKeyboard(context, view, focusManager, keyboardController)
+    }
     var fullScreenPhotoUri by remember { mutableStateOf<android.net.Uri?>(null) }
     LaunchedEffect(resolvedContact?.id, resolvedContact?.photoUri, fullScreenPhotoEnabled) {
         fullScreenPhotoUri = if (resolvedContact != null && fullScreenPhotoEnabled) {
