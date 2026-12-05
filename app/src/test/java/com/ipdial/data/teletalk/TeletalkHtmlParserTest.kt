@@ -99,4 +99,46 @@ class TeletalkHtmlParserTest {
         assertEquals("1.50 GB", TeletalkHtmlParser.toGigabytes("1536 MB"))
         assertEquals("N/A", TeletalkHtmlParser.formatValidity("N/A"))
     }
+
+    @Test
+    fun extractLoginForm_ignoresHtmlCommentsAndHandlesPackedAttributes() {
+        val html = """
+            <html>
+              <body>
+                <!--
+                <form id="login-form" action="/en/old-login">
+                  <input type="hidden" name="_token" value="stale_token" />
+                </form>
+                -->
+                <form method="POST"action="/en/login"id="login-form">
+                  <input type="hidden"name="_token"value="fresh_token_456"/>
+                  <input type="text" name="mobile" placeholder="Enter > number" />
+                  <input type="password" name="password" />
+                </form>
+              </body>
+            </html>
+        """.trimIndent()
+
+        val form = TeletalkHtmlParser.extractLoginForm(html, "https://teletalk.com.bd/en/login")
+        assertNotNull(form)
+        assertEquals("https://teletalk.com.bd/en/login", form!!.actionUrl)
+        assertEquals("fresh_token_456", form.inputs["_token"])
+        assertEquals("", form.inputs["mobile"])
+    }
+
+    @Test
+    fun applySetCookieHeader_handlesValidDeletedAndLowercaseMaxAgeCookies() {
+        val cookies = LinkedHashMap<String, String>()
+        TeletalkApiClient.applySetCookieHeader("october_session=abc123; path=/; HttpOnly", cookies)
+        TeletalkApiClient.applySetCookieHeader("XSRF-TOKEN=tok_xyz; max-age=3600; path=/", cookies)
+        assertEquals("abc123", cookies["october_session"])
+        assertEquals("tok_xyz", cookies["XSRF-TOKEN"])
+
+        TeletalkApiClient.applySetCookieHeader("XSRF-TOKEN=deleted; Expires=Thu, 01-Jan-1970 00:00:01 GMT; path=/", cookies)
+        assertFalse(cookies.containsKey("XSRF-TOKEN"))
+        assertEquals("abc123", cookies["october_session"])
+
+        TeletalkApiClient.applySetCookieHeader("october_session=gone; Max-Age=0; path=/", cookies)
+        assertFalse(cookies.containsKey("october_session"))
+    }
 }

@@ -29,7 +29,6 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.SimCard
 import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material.icons.filled.WifiCalling3
-import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
@@ -238,10 +237,7 @@ fun BalanceScreen(
                 SectionHeaderRow(
                     icon = Icons.Default.SimCard,
                     title = if (connectedOperatorCount == 0) "SIM Operators" else "SIM Operators ($connectedOperatorCount)",
-                    tint = CirkleAccent,
-                    actionLabel = if (connectedOperatorCount > 0) "+ Add SIM" else null,
-                    onAction = { onOpenOperatorLogin("", "") },
-                    actionTag = "balance_add_operator_button"
+                    tint = CirkleAccent
                 )
             }
 
@@ -285,22 +281,11 @@ fun BalanceScreen(
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
-                                text = "Verify once for Cirkle, Banglalink, or Teletalk to keep your balance always visible with quick per-line reload.",
+                                text = "Tap Add SIM above to connect Cirkle, Banglalink, or Teletalk and keep your balance always visible.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 textAlign = TextAlign.Center
                             )
-                            Spacer(Modifier.height(2.dp))
-                            Button(
-                                onClick = { onOpenOperatorLogin("", "") },
-                                modifier = Modifier
-                                    .minimumInteractiveComponentSize()
-                                    .testTag("balance_connect_operator_button")
-                            ) {
-                                Icon(Icons.AutoMirrored.Filled.Login, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(8.dp))
-                                Text("Add SIM")
-                            }
                         }
                     }
                 }

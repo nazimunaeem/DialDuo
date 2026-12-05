@@ -10,18 +10,29 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Key
@@ -41,6 +52,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.ScaffoldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
@@ -49,20 +61,27 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusEvent
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.launch
 import com.ipdial.data.mybl.MyBlLoginMethod
 import com.ipdial.ui.SipViewModel
 import com.ipdial.ui.components.IPDialTopBar
@@ -77,34 +96,23 @@ import com.ipdial.ui.theme.glass
 enum class SimOperatorOption(
     val id: String,
     val displayName: String,
+    val shortSubtitle: String,
     val subtitle: String,
     val brandColor: Color,
     val isSupportedNow: Boolean
 ) {
-    GRAMEENPHONE(
-        id = "grameenphone",
-        displayName = "Grameenphone",
-        subtitle = "017 / 013 • MyGP balance sync",
-        brandColor = Color(0xFF0078D4),
-        isSupportedNow = false
-    ),
     CIRKLE(
         id = "cirkle",
         displayName = "Cirkle",
+        shortSubtitle = "Airtel • OTP",
         subtitle = "Airtel • One-time 6-digit OTP & Cirkle balance",
         brandColor = CirkleAccent,
         isSupportedNow = true
     ),
-    ROBI(
-        id = "robi",
-        displayName = "Robi",
-        subtitle = "018 • MyRobi balance sync",
-        brandColor = Color(0xFFD92D20),
-        isSupportedNow = false
-    ),
     BANGLALINK(
         id = "banglalink",
         displayName = "Banglalink",
+        shortSubtitle = "019 / 014",
         subtitle = "019 / 014 • MyBL OTP or password",
         brandColor = Color(0xFFEA580C),
         isSupportedNow = true
@@ -112,9 +120,26 @@ enum class SimOperatorOption(
     TELETALK(
         id = "teletalk",
         displayName = "Teletalk",
+        shortSubtitle = "015",
         subtitle = "015 • Teletalk e-Selfcare login",
         brandColor = TeletalkAccent,
         isSupportedNow = true
+    ),
+    GRAMEENPHONE(
+        id = "grameenphone",
+        displayName = "Grameenphone",
+        shortSubtitle = "017 / 013",
+        subtitle = "017 / 013 • MyGP balance sync",
+        brandColor = Color(0xFF0078D4),
+        isSupportedNow = false
+    ),
+    ROBI(
+        id = "robi",
+        displayName = "Robi",
+        shortSubtitle = "018",
+        subtitle = "018 • MyRobi balance sync",
+        brandColor = Color(0xFFD92D20),
+        isSupportedNow = false
     );
 
     companion object {
@@ -164,8 +189,22 @@ fun OperatorLoginScreen(
         }
     }
 
+    val scrollState = rememberScrollState()
+    val operatorRowState = rememberLazyListState()
+    val operators = SimOperatorOption.entries
+    val density = LocalDensity.current
+    val isImeVisible = WindowInsets.ime.getBottom(density) > 0
+
+    LaunchedEffect(selectedOperator) {
+        val idx = operators.indexOf(selectedOperator)
+        if (idx >= 0) {
+            operatorRowState.animateScrollToItem(idx)
+        }
+    }
+
     Scaffold(
         containerColor = if (isGlass) Color.Transparent else MaterialTheme.colorScheme.background,
+        contentWindowInsets = ScaffoldDefaults.contentWindowInsets.union(WindowInsets.ime),
         topBar = {
             IPDialTopBar(
                 accounts = accounts,
@@ -181,144 +220,155 @@ fun OperatorLoginScreen(
                 .padding(padding),
             contentAlignment = Alignment.TopCenter
         ) {
-            LazyColumn(
+            Column(
                 modifier = Modifier
-                    .fillMaxSize()
-                    .navigationBarsPadding()
-                    .widthIn(max = 640.dp),
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                    .fillMaxHeight()
+                    .widthIn(max = 640.dp)
+                    .fillMaxWidth()
+                    .verticalScroll(scrollState)
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                item(key = "operator_picker_header") {
-                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = "Select SIM Operator",
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.onBackground
+                    )
+                    if (!isImeVisible) {
                         Text(
-                            text = "Add SIM",
-                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                            color = MaterialTheme.colorScheme.onBackground
-                        )
-                        Text(
-                            text = "Choose your mobile operator to verify once and keep your live balance visible.",
-                            style = MaterialTheme.typography.bodySmall,
+                            text = "Tap a SIM below",
+                            style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 }
 
-                item(key = "operator_selector_list") {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        SimOperatorOption.entries.forEach { operator ->
-                            OperatorChoiceTile(
-                                operator = operator,
-                                isSelected = selectedOperator == operator,
-                                isGlass = isGlass,
-                                onClick = {
-                                    selectedOperator = operator
-                                    vm.clearCirkleFeedback()
-                                    vm.clearMyBlFeedback()
-                                    vm.clearTeletalkFeedback()
-                                }
-                            )
-                        }
+                LazyRow(
+                    state = operatorRowState,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("operator_selector_grid"),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    contentPadding = PaddingValues(end = 4.dp)
+                ) {
+                    itemsIndexed(operators, key = { _, op -> op.id }) { _, operator ->
+                        OperatorGridTile(
+                            operator = operator,
+                            isSelected = selectedOperator == operator,
+                            isGlass = isGlass,
+                            onClick = {
+                                selectedOperator = operator
+                                vm.clearCirkleFeedback()
+                                vm.clearMyBlFeedback()
+                                vm.clearTeletalkFeedback()
+                            }
+                        )
                     }
                 }
 
-                item(key = "operator_login_form") {
-                    Spacer(Modifier.height(4.dp))
-                    when (selectedOperator) {
-                        SimOperatorOption.CIRKLE -> {
-                            CirkleVerificationCard(
-                                initialMsisdn = initialMsisdn,
-                                isSendingOtp = cirkleSendingOtp,
-                                isVerifying = cirkleVerifyingOtp,
-                                otpPendingMsisdn = cirkleOtpPendingMsisdn,
-                                statusMessage = cirkleStatusMessage,
-                                errorMessage = cirkleError,
-                                isGlass = isGlass,
-                                onSendOtp = { msisdn, baseUrl -> vm.sendCirkleOtp(msisdn, baseUrl) },
-                                onVerifyOtp = { msisdn, otp, baseUrl ->
-                                    vm.verifyCirkleOtp(msisdn, otp, baseUrl) {
-                                        onBack()
-                                    }
-                                },
-                                onSaveSession = { msisdn, token, cookie, json, baseUrl ->
-                                    vm.saveCirkleSession(msisdn, token, cookie, json, baseUrl) {
-                                        onBack()
-                                    }
-                                },
-                                onResetOtpFlow = { vm.resetCirkleOtpFlow() },
-                                onClearFeedback = { vm.clearCirkleFeedback() }
-                            )
-                        }
-
-                        SimOperatorOption.BANGLALINK -> {
-                            BanglalinkLoginCard(
-                                savedMsisdn = initialMsisdn.ifBlank { myBlSession.msisdn },
-                                isLoading = myBlLoading,
-                                isSendingOtp = myBlSendingOtp,
-                                otpSentToMsisdn = myBlOtpSentToMsisdn,
-                                statusMessage = myBlStatusMessage,
-                                errorMessage = myBlError,
-                                isGlass = isGlass,
-                                onSendOtp = { msisdn -> vm.sendMyBlOtp(msisdn) },
-                                onLoginWithOtp = { msisdn, otp -> vm.loginMyBlWithOtp(msisdn, otp) },
-                                onLoginWithPassword = { msisdn, pwd -> vm.loginMyBlWithPassword(msisdn, pwd) },
-                                onResetOtpFlow = { vm.resetMyBlOtpFlow() },
-                                onClearFeedback = { vm.clearMyBlFeedback() }
-                            )
-                        }
-
-                        SimOperatorOption.TELETALK -> {
-                            TeletalkLoginCard(
-                                initialMsisdn = initialMsisdn,
-                                isLoading = teletalkLoading,
-                                statusMessage = teletalkStatusMessage,
-                                errorMessage = teletalkError,
-                                isGlass = isGlass,
-                                onLogin = { msisdn, pwd ->
-                                    vm.loginTeletalk(msisdn, pwd) {
-                                        onBack()
-                                    }
+                when (selectedOperator) {
+                    SimOperatorOption.CIRKLE -> {
+                        CirkleVerificationCard(
+                            initialMsisdn = initialMsisdn,
+                            isSendingOtp = cirkleSendingOtp,
+                            isVerifying = cirkleVerifyingOtp,
+                            otpPendingMsisdn = cirkleOtpPendingMsisdn,
+                            statusMessage = cirkleStatusMessage,
+                            errorMessage = cirkleError,
+                            isGlass = isGlass,
+                            onSendOtp = { msisdn, baseUrl -> vm.sendCirkleOtp(msisdn, baseUrl) },
+                            onVerifyOtp = { msisdn, otp, baseUrl ->
+                                vm.verifyCirkleOtp(msisdn, otp, baseUrl) {
+                                    onBack()
                                 }
-                            )
-                        }
+                            },
+                            onSaveSession = { msisdn, token, cookie, json, baseUrl ->
+                                vm.saveCirkleSession(msisdn, token, cookie, json, baseUrl) {
+                                    onBack()
+                                }
+                            },
+                            onResetOtpFlow = { vm.resetCirkleOtpFlow() },
+                            onClearFeedback = { vm.clearCirkleFeedback() }
+                        )
+                    }
 
-                        SimOperatorOption.GRAMEENPHONE,
-                        SimOperatorOption.ROBI -> {
-                            ComingSoonOperatorCard(
-                                operator = selectedOperator,
-                                isGlass = isGlass
-                            )
-                        }
+                    SimOperatorOption.BANGLALINK -> {
+                        BanglalinkLoginCard(
+                            savedMsisdn = initialMsisdn.ifBlank { myBlSession.msisdn },
+                            isLoading = myBlLoading,
+                            isSendingOtp = myBlSendingOtp,
+                            otpSentToMsisdn = myBlOtpSentToMsisdn,
+                            statusMessage = myBlStatusMessage,
+                            errorMessage = myBlError,
+                            isGlass = isGlass,
+                            onSendOtp = { msisdn -> vm.sendMyBlOtp(msisdn) },
+                            onLoginWithOtp = { msisdn, otp -> vm.loginMyBlWithOtp(msisdn, otp) },
+                            onLoginWithPassword = { msisdn, pwd -> vm.loginMyBlWithPassword(msisdn, pwd) },
+                            onResetOtpFlow = { vm.resetMyBlOtpFlow() },
+                            onClearFeedback = { vm.clearMyBlFeedback() }
+                        )
+                    }
+
+                    SimOperatorOption.TELETALK -> {
+                        TeletalkLoginCard(
+                            initialMsisdn = initialMsisdn,
+                            isLoading = teletalkLoading,
+                            statusMessage = teletalkStatusMessage,
+                            errorMessage = teletalkError,
+                            isGlass = isGlass,
+                            onLogin = { msisdn, pwd ->
+                                vm.loginTeletalk(msisdn, pwd) {
+                                    onBack()
+                                }
+                            }
+                        )
+                    }
+
+                    SimOperatorOption.GRAMEENPHONE,
+                    SimOperatorOption.ROBI -> {
+                        ComingSoonOperatorCard(
+                            operator = selectedOperator,
+                            isGlass = isGlass
+                        )
                     }
                 }
+
+                Spacer(Modifier.height(12.dp))
             }
         }
     }
 }
 
 @Composable
-private fun OperatorChoiceTile(
+private fun OperatorGridTile(
     operator: SimOperatorOption,
     isSelected: Boolean,
     isGlass: Boolean,
     onClick: () -> Unit
 ) {
-    val shape = RoundedCornerShape(16.dp)
-    val borderColor = when {
-        isSelected -> operator.brandColor
-        else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
+    val shape = RoundedCornerShape(14.dp)
+    val borderColor = if (isSelected) {
+        operator.brandColor
+    } else {
+        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
     }
 
     Surface(
         shape = shape,
         color = when {
             isGlass -> Color.Transparent
-            isSelected -> operator.brandColor.copy(alpha = 0.08f)
+            isSelected -> operator.brandColor.copy(alpha = 0.10f)
             else -> MaterialTheme.colorScheme.surface
         },
         tonalElevation = if (isGlass) 0.dp else if (isSelected) 2.dp else 1.dp,
         modifier = Modifier
-            .fillMaxWidth()
+            .width(102.dp)
+            .heightIn(min = 78.dp)
             .then(if (isGlass) Modifier.glass(shape) else Modifier)
             .border(
                 width = if (isSelected) 1.5.dp else 0.75.dp,
@@ -330,87 +380,86 @@ private fun OperatorChoiceTile(
             .minimumInteractiveComponentSize()
             .testTag("operator_option_${operator.id}")
     ) {
-        Row(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically
+                .padding(horizontal = 10.dp, vertical = 9.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            Box(
-                modifier = Modifier
-                    .size(38.dp)
-                    .clip(CircleShape)
-                    .background(operator.brandColor.copy(alpha = 0.14f)),
-                contentAlignment = Alignment.Center
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(
-                    imageVector = Icons.Default.SimCard,
-                    contentDescription = operator.displayName,
-                    tint = operator.brandColor,
-                    modifier = Modifier.size(20.dp)
-                )
+                Box(
+                    modifier = Modifier
+                        .size(28.dp)
+                        .clip(CircleShape)
+                        .background(operator.brandColor.copy(alpha = 0.14f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.SimCard,
+                        contentDescription = operator.displayName,
+                        tint = operator.brandColor,
+                        modifier = Modifier.size(15.dp)
+                    )
+                }
+
+                when {
+                    isSelected && operator.isSupportedNow -> {
+                        Icon(
+                            imageVector = Icons.Default.CheckCircle,
+                            contentDescription = "Selected",
+                            tint = operator.brandColor,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                    !operator.isSupportedNow -> {
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant
+                        ) {
+                            Text(
+                                text = "Soon",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontWeight = FontWeight.Medium,
+                                    fontSize = 9.sp
+                                ),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+                    else -> {
+                        Box(
+                            modifier = Modifier
+                                .size(7.dp)
+                                .clip(CircleShape)
+                                .background(operator.brandColor.copy(alpha = 0.55f))
+                        )
+                    }
+                }
             }
 
-            Spacer(Modifier.width(12.dp))
-
-            Column(modifier = Modifier.weight(1f)) {
+            Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
                 Text(
                     text = operator.displayName,
-                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                    style = MaterialTheme.typography.labelLarge.copy(
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 12.sp
+                    ),
                     color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = operator.subtitle,
-                    style = MaterialTheme.typography.bodySmall,
+                    text = operator.shortSubtitle,
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-            }
-
-            Spacer(Modifier.width(8.dp))
-
-            if (operator.isSupportedNow) {
-                if (isSelected) {
-                    Icon(
-                        imageVector = Icons.Default.CheckCircle,
-                        contentDescription = "Selected",
-                        tint = operator.brandColor,
-                        modifier = Modifier.size(22.dp)
-                    )
-                } else {
-                    Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = operator.brandColor.copy(alpha = 0.12f)
-                    ) {
-                        Text(
-                            text = "Available",
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontWeight = FontWeight.SemiBold,
-                                fontSize = 10.sp
-                            ),
-                            color = operator.brandColor,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                        )
-                    }
-                }
-            } else {
-                Surface(
-                    shape = RoundedCornerShape(8.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant
-                ) {
-                    Text(
-                        text = "Later",
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontWeight = FontWeight.Medium,
-                            fontSize = 10.sp
-                        ),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                    )
-                }
             }
         }
     }
@@ -492,6 +541,11 @@ private fun BanglalinkLoginCard(
 
     val blColor = SimOperatorOption.BANGLALINK.brandColor
     val cardShape = RoundedCornerShape(20.dp)
+    val focusManager = LocalFocusManager.current
+    val coroutineScope = rememberCoroutineScope()
+    val msisdnSubmitBringIntoView = remember { BringIntoViewRequester() }
+    val otpBringIntoView = remember { BringIntoViewRequester() }
+    val passwordBringIntoView = remember { BringIntoViewRequester() }
 
     Surface(
         shape = cardShape,
@@ -566,17 +620,36 @@ private fun BanglalinkLoginCard(
                     )
                 },
                 singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = KeyboardType.Phone,
+                    imeAction = if (method == MyBlLoginMethod.PASSWORD) ImeAction.Next else ImeAction.Done
+                ),
+                keyboardActions = KeyboardActions(
+                    onDone = {
+                        focusManager.clearFocus()
+                        if (method == MyBlLoginMethod.OTP && otpSentToMsisdn == null && !isSendingOtp && !isLoading && msisdn.isNotBlank()) {
+                            onSendOtp(msisdn)
+                        }
+                    }
+                ),
                 enabled = !isLoading && !isSendingOtp && (method != MyBlLoginMethod.OTP || otpSentToMsisdn == null),
                 modifier = Modifier
                     .fillMaxWidth()
+                    .onFocusEvent { state ->
+                        if (state.isFocused) {
+                            coroutineScope.launch { msisdnSubmitBringIntoView.bringIntoView() }
+                        }
+                    }
                     .testTag("mybl_msisdn_input")
             )
 
             when (method) {
                 MyBlLoginMethod.OTP -> {
                     AnimatedVisibility(visible = otpSentToMsisdn != null) {
-                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.bringIntoViewRequester(otpBringIntoView)
+                        ) {
                             OutlinedTextField(
                                 value = otpCode,
                                 onValueChange = { otpCode = it.filter { ch -> ch.isDigit() }.take(8) },
@@ -584,10 +657,26 @@ private fun BanglalinkLoginCard(
                                 placeholder = { Text("Enter SMS verification code") },
                                 leadingIcon = { Icon(Icons.Default.Key, contentDescription = null) },
                                 singleLine = true,
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                keyboardOptions = KeyboardOptions(
+                                    keyboardType = KeyboardType.Number,
+                                    imeAction = ImeAction.Done
+                                ),
+                                keyboardActions = KeyboardActions(
+                                    onDone = {
+                                        focusManager.clearFocus()
+                                        if (!isLoading && otpCode.trim().length >= 4) {
+                                            onLoginWithOtp(msisdn, otpCode)
+                                        }
+                                    }
+                                ),
                                 enabled = !isLoading,
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .onFocusEvent { state ->
+                                        if (state.isFocused) {
+                                            coroutineScope.launch { otpBringIntoView.bringIntoView() }
+                                        }
+                                    }
                                     .testTag("mybl_otp_input")
                             )
 
@@ -637,6 +726,7 @@ private fun BanglalinkLoginCard(
                             colors = ButtonDefaults.buttonColors(containerColor = blColor),
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .bringIntoViewRequester(msisdnSubmitBringIntoView)
                                 .minimumInteractiveComponentSize()
                                 .testTag("mybl_send_otp_button")
                         ) {
@@ -656,49 +746,70 @@ private fun BanglalinkLoginCard(
                 }
 
                 MyBlLoginMethod.PASSWORD -> {
-                    OutlinedTextField(
-                        value = password,
-                        onValueChange = { password = it },
-                        label = { Text("MyBL Password") },
-                        leadingIcon = { Icon(Icons.Default.Lock, contentDescription = null) },
-                        trailingIcon = {
-                            IconButton(
-                                onClick = { passwordVisible = !passwordVisible },
-                                modifier = Modifier.testTag("mybl_password_visibility_toggle")
-                            ) {
-                                Icon(
-                                    imageVector = if (passwordVisible) Icons.Default.VisibilityOff else Icons.Default.Visibility,
-                                    contentDescription = if (passwordVisible) "Hide password" else "Show password"
-                                )
-                            }
-                        },
-                        visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                        enabled = !isLoading,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("mybl_password_input")
-                    )
-
-                    Button(
-                        onClick = { onLoginWithPassword(msisdn, password) },
-                        enabled = !isLoading && msisdn.isNotBlank() && password.isNotBlank(),
-                        colors = ButtonDefaults.buttonColors(containerColor = blColor),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .minimumInteractiveComponentSize()
-                            .testTag("mybl_password_login_button")
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.bringIntoViewRequester(passwordBringIntoView)
                     ) {
-                        if (isLoading) {
-                            CircularProgressIndicator(
-                                color = Color.White,
-                                strokeWidth = 2.dp,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(Modifier.width(8.dp))
+                        OutlinedTextField(
+                            value = password,
+                            onValueChange = { password = it },
+                            label = { Text("MyBL Password") },
+                            leadingIcon = { Icon(Icons.Default.Lock, contentDescription = null) },
+                            trailingIcon = {
+                                IconButton(
+                                    onClick = { passwordVisible = !passwordVisible },
+                                    modifier = Modifier.testTag("mybl_password_visibility_toggle")
+                                ) {
+                                    Icon(
+                                        imageVector = if (passwordVisible) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                        contentDescription = if (passwordVisible) "Hide password" else "Show password"
+                                    )
+                                }
+                            },
+                            visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(
+                                keyboardType = KeyboardType.Password,
+                                imeAction = ImeAction.Done
+                            ),
+                            keyboardActions = KeyboardActions(
+                                onDone = {
+                                    focusManager.clearFocus()
+                                    if (!isLoading && msisdn.isNotBlank() && password.isNotBlank()) {
+                                        onLoginWithPassword(msisdn, password)
+                                    }
+                                }
+                            ),
+                            enabled = !isLoading,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .onFocusEvent { state ->
+                                    if (state.isFocused) {
+                                        coroutineScope.launch { passwordBringIntoView.bringIntoView() }
+                                    }
+                                }
+                                .testTag("mybl_password_input")
+                        )
+
+                        Button(
+                            onClick = { onLoginWithPassword(msisdn, password) },
+                            enabled = !isLoading && msisdn.isNotBlank() && password.isNotBlank(),
+                            colors = ButtonDefaults.buttonColors(containerColor = blColor),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .minimumInteractiveComponentSize()
+                                .testTag("mybl_password_login_button")
+                        ) {
+                            if (isLoading) {
+                                CircularProgressIndicator(
+                                    color = Color.White,
+                                    strokeWidth = 2.dp,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(Modifier.width(8.dp))
+                            }
+                            Text("Sign In to MyBL")
                         }
-                        Text("Sign In to MyBL")
                     }
                 }
             }

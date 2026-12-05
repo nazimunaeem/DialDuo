@@ -18,6 +18,7 @@ object TeletalkHtmlParser {
         "link", "meta", "param", "source", "track", "wbr"
     )
 
+    private val htmlCommentRegex = Regex("(?s)<!--.*?-->")
     private val scriptStyleRegex = Regex("(?is)<(script|style)\\b[^>]*>.*?</\\1>")
     private val tagRegex = Regex("(?is)<[^>]+>")
     private val numericEntityRegex = Regex("&#(\\d+);")
@@ -48,8 +49,9 @@ object TeletalkHtmlParser {
     }
 
     fun extractLoginForm(html: String, baseUrl: String): TeletalkLoginForm? {
-        val formRegex = Regex("(?is)<form\\b([^>]*)>(.*?)</form>")
-        val allForms = formRegex.findAll(html).toList()
+        val cleanHtml = htmlCommentRegex.replace(html, "")
+        val formRegex = Regex("(?is)<form\\b((?:[^>\"']|\"[^\"]*\"|'[^']*')*)>(.*?)</form>")
+        val allForms = formRegex.findAll(cleanHtml).toList()
         val matched = allForms.firstOrNull { match ->
             hasAttrValue(match.groupValues[1], "id", "login-form")
         } ?: allForms.firstOrNull { match ->
@@ -63,7 +65,7 @@ object TeletalkHtmlParser {
         val actionUrl = resolveUrl(baseUrl, rawAction.ifBlank { baseUrl })
 
         val inputs = LinkedHashMap<String, String>()
-        val inputTagRegex = Regex("(?is)<input\\b([^>]*)>")
+        val inputTagRegex = Regex("(?is)<input\\b((?:[^>\"']|\"[^\"]*\"|'[^']*')*)>")
         for (inputMatch in inputTagRegex.findAll(innerHtml)) {
             val inputAttrs = inputMatch.groupValues[1]
             val name = extractAttrValue(inputAttrs, "name")?.takeIf { it.isNotBlank() } ?: continue
@@ -74,8 +76,9 @@ object TeletalkHtmlParser {
     }
 
     fun hasLoginForm(html: String): Boolean {
-        val formOpenRegex = Regex("(?is)<form\\b([^>]*)>")
-        return formOpenRegex.findAll(html).any { match ->
+        val cleanHtml = htmlCommentRegex.replace(html, "")
+        val formOpenRegex = Regex("(?is)<form\\b((?:[^>\"']|\"[^\"]*\"|'[^']*')*)>")
+        return formOpenRegex.findAll(cleanHtml).any { match ->
             hasAttrValue(match.groupValues[1], "id", "login-form")
         }
     }
@@ -291,13 +294,14 @@ object TeletalkHtmlParser {
     }
 
     private fun extractAttrValue(attrs: String, attrName: String): String? {
-        val quotedRegex = Regex("(?is)(?:^|\\s)${Regex.escape(attrName)}\\s*=\\s*\"([^\"]*)\"")
+        val boundary = "(?<![A-Za-z0-9_:-])"
+        val quotedRegex = Regex("(?is)$boundary${Regex.escape(attrName)}\\s*=\\s*\"([^\"]*)\"")
         quotedRegex.find(attrs)?.let { return decodeHtmlEntities(it.groupValues[1]) }
 
-        val singleQuotedRegex = Regex("(?is)(?:^|\\s)${Regex.escape(attrName)}\\s*=\\s*'([^']*)'")
+        val singleQuotedRegex = Regex("(?is)$boundary${Regex.escape(attrName)}\\s*=\\s*'([^']*)'")
         singleQuotedRegex.find(attrs)?.let { return decodeHtmlEntities(it.groupValues[1]) }
 
-        val unquotedRegex = Regex("(?is)(?:^|\\s)${Regex.escape(attrName)}\\s*=\\s*([^\\s\"'=<>`]+)")
+        val unquotedRegex = Regex("(?is)$boundary${Regex.escape(attrName)}\\s*=\\s*([^\\s\"'=<>`]+)")
         unquotedRegex.find(attrs)?.let { return decodeHtmlEntities(it.groupValues[1]) }
 
         return null

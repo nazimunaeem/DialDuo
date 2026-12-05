@@ -69,10 +69,87 @@ object MyBlBalanceParser {
 
     fun extractMessage(jsonBody: String): String? {
         val root = parseObject(jsonBody) ?: return null
-        return findFirstStringDeep(
+        val primary = findFirstStringDeep(
             root,
             listOf("message", "error_description", "error", "msg", "detail", "status_message", "title")
         )?.takeIf { it.isNotBlank() }
+
+        val details = extractValidationErrors(root)
+        return when {
+            !primary.isNullOrBlank() && details.isNotEmpty() -> {
+                val joined = details.joinToString("; ")
+                if (primary.contains(joined, ignoreCase = true)) primary else "$primary: $joined"
+            }
+            !primary.isNullOrBlank() -> primary
+            details.isNotEmpty() -> details.joinToString("; ")
+            else -> null
+        }
+    }
+
+    fun extractOtpSendMetadata(jsonBody: String): Map<String, String> {
+        val root = parseObject(jsonBody) ?: return emptyMap()
+        val candidateKeys = listOf(
+            "otp_token",
+            "otpToken",
+            "token",
+            "token_key",
+            "hash",
+            "ref",
+            "reference",
+            "otp_id",
+            "otpId",
+            "request_id",
+            "requestId",
+            "session_id",
+            "sessionId",
+            "verification_id",
+            "verificationId",
+            "key",
+            "secret"
+        )
+        val captured = LinkedHashMap<String, String>()
+        for (key in candidateKeys) {
+            val found = findFirstStringDeep(root, listOf(key))
+            if (!found.isNullOrBlank()) {
+                captured[key] = found
+            }
+        }
+        return captured
+    }
+
+    private fun extractValidationErrors(root: JsonObject): List<String> {
+        val errorsElem = findElement(root, "errors") ?: return emptyList()
+        val messages = LinkedHashSet<String>()
+        when {
+            errorsElem.isJsonObject -> {
+                for ((_, value) in errorsElem.asJsonObject.entrySet()) {
+                    when {
+                        value.isJsonArray -> value.asJsonArray.forEach { item ->
+                            if (item.isJsonPrimitive) {
+                                item.asString.trim().takeIf { it.isNotEmpty() }?.let { messages.add(it) }
+                            }
+                        }
+                        value.isJsonPrimitive -> {
+                            value.asString.trim().takeIf { it.isNotEmpty() }?.let { messages.add(it) }
+                        }
+                    }
+                }
+            }
+            errorsElem.isJsonArray -> {
+                errorsElem.asJsonArray.forEach { item ->
+                    if (item.isJsonPrimitive) {
+                        item.asString.trim().takeIf { it.isNotEmpty() }?.let { messages.add(it) }
+                    } else if (item.isJsonObject) {
+                        findFirstStringShallow(item.asJsonObject, listOf("message", "msg", "detail"))
+                            ?.let { messages.add(it) }
+                    }
+                }
+            }
+            errorsElem.isJsonPrimitive -> {
+                errorsElem.asString.trim().takeIf { it.isNotEmpty() }?.let { messages.add(it) }
+            }
+        }
+        return messages.toList()
     }
 
     fun parseBalanceDetails(

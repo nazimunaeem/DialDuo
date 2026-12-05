@@ -46,7 +46,7 @@ object TeletalkApiClient {
         val loginSuccess = loginPage as HttpFetchResult.HttpResponse
         if (loginSuccess.code !in 200..299) {
             return@withContext TeletalkApiResult.Failure(
-                message = "Unable to load Teletalk login page (HTTP ${loginSuccess.code}).",
+                message = formatHttpError("Unable to load Teletalk login page", loginSuccess),
                 httpCode = loginSuccess.code
             )
         }
@@ -68,9 +68,17 @@ object TeletalkApiClient {
 
         // Step 2: Submit login form
         val formBody = encodeFormUrlEncoded(payload)
+        val loginOrigin = runCatching {
+            val u = URI(loginSuccess.finalUrl)
+            if (!u.scheme.isNullOrBlank() && !u.authority.isNullOrBlank()) {
+                "${u.scheme}://${u.authority}"
+            } else {
+                DEFAULT_TELETALK_BASE_URL
+            }
+        }.getOrDefault(DEFAULT_TELETALK_BASE_URL)
         val postHeaders = mapOf(
             "Referer" to loginSuccess.finalUrl,
-            "Origin" to DEFAULT_TELETALK_BASE_URL,
+            "Origin" to loginOrigin,
             "Content-Type" to "application/x-www-form-urlencoded"
         )
 
@@ -87,7 +95,7 @@ object TeletalkApiClient {
         val postResponse = postResult as HttpFetchResult.HttpResponse
         if (postResponse.code !in 200..299) {
             return@withContext TeletalkApiResult.Failure(
-                message = "Login submission failed (HTTP ${postResponse.code}).",
+                message = formatHttpError("Login submission failed", postResponse),
                 isUnauthorized = postResponse.code == 401 || postResponse.code == 403,
                 httpCode = postResponse.code
             )
@@ -105,6 +113,16 @@ object TeletalkApiClient {
                 },
                 isUnauthorized = true,
                 httpCode = postResponse.code
+            )
+        }
+
+        if (postResponse.finalUrl.contains("/e-selfcare", ignoreCase = true) &&
+            TeletalkHtmlParser.hasDashboardTabs(postResponse.body)
+        ) {
+            return@withContext parseDashboardAndFetchLiveBalance(
+                normalizedMsisdn = localMsisdn,
+                dashResponse = postResponse,
+                cookies = cookies
             )
         }
 
@@ -170,7 +188,7 @@ object TeletalkApiClient {
         if (dashResponse.code !in 200..299) {
             val unauth = dashResponse.code == 401 || dashResponse.code == 403
             return TeletalkApiResult.Failure(
-                message = "Dashboard request failed (HTTP ${dashResponse.code}).",
+                message = formatHttpError("Dashboard request failed", dashResponse),
                 isUnauthorized = unauth,
                 httpCode = dashResponse.code
             )
@@ -199,15 +217,39 @@ object TeletalkApiClient {
             )
         }
 
+        return parseDashboardAndFetchLiveBalance(
+            normalizedMsisdn = normalizedMsisdn,
+            dashResponse = dashResponse,
+            cookies = cookies
+        )
+    }
+
+    private fun parseDashboardAndFetchLiveBalance(
+        normalizedMsisdn: String,
+        dashResponse: HttpFetchResult.HttpResponse,
+        cookies: LinkedHashMap<String, String>
+    ): TeletalkApiResult<TeletalkAuthResult> {
         var summary = TeletalkHtmlParser.parseDashboard(dashResponse.body)
         var warning: String? = null
 
         // Step 3b: Refresh live main balance via JS backend endpoint
+        val dashOrigin = runCatching {
+            val u = URI(dashResponse.finalUrl)
+            if (!u.scheme.isNullOrBlank() && !u.authority.isNullOrBlank()) {
+                "${u.scheme}://${u.authority}"
+            } else {
+                DEFAULT_TELETALK_BASE_URL
+            }
+        }.getOrDefault(DEFAULT_TELETALK_BASE_URL)
         val apiRes = executeWithRedirects(
             method = "POST",
             startUrl = BALANCE_API_URL,
             cookies = cookies,
-            extraHeaders = mapOf("Referer" to dashResponse.finalUrl),
+            extraHeaders = mapOf(
+                "Referer" to dashResponse.finalUrl,
+                "Origin" to dashOrigin,
+                "X-Requested-With" to "XMLHttpRequest"
+            ),
             postBody = ""
         )
         when (apiRes) {
@@ -236,6 +278,17 @@ object TeletalkApiClient {
         )
     }
 
+    private fun formatHttpError(prefix: String, response: HttpFetchResult.HttpResponse): String {
+        val detail = TeletalkHtmlParser.extractErrorText(response.body)
+            .ifBlank {
+                TeletalkHtmlParser.extractPageTitle(response.body)
+                    .takeIf { it != "No page title" }
+                    .orEmpty()
+            }
+        val suffix = if (detail.isNotBlank()) " — $detail" else ""
+        return "$prefix (HTTP ${response.code}$suffix)."
+    }
+
     private sealed interface HttpFetchResult {
         data class HttpResponse(
             val code: Int,
@@ -256,11 +309,17 @@ object TeletalkApiClient {
         var currentUrl = startUrl
         var currentMethod = method
         var currentBody = postBody
+        var currentHeaders = LinkedHashMap(extraHeaders)
 
         for (hop in 0..MAX_REDIRECTS) {
             var conn: HttpURLConnection? = null
             try {
                 val url = URL(currentUrl)
+                val bodyBytes = if (currentMethod == "POST") {
+                    (currentBody ?: "").toByteArray(Charsets.UTF_8)
+                } else {
+                    null
+                }
                 conn = (url.openConnection() as HttpURLConnection).apply {
                     if (this is HttpsURLConnection) {
                         sslSocketFactory = TeletalkTlsSupport.sslSocketFactory
@@ -270,22 +329,23 @@ object TeletalkApiClient {
                     connectTimeout = TIMEOUT_MS
                     readTimeout = TIMEOUT_MS
                     setRequestProperty("User-Agent", USER_AGENT)
+                    setRequestProperty("Accept", "*/*")
                     setRequestProperty("Accept-Language", "en-US,en;q=0.9")
                     if (cookies.isNotEmpty()) {
                         setRequestProperty("Cookie", formatCookieHeader(cookies))
                     }
-                    for ((k, v) in extraHeaders) {
+                    for ((k, v) in currentHeaders) {
                         setRequestProperty(k, v)
                     }
-                    if (currentMethod == "POST") {
+                    if (bodyBytes != null) {
                         doOutput = true
+                        setFixedLengthStreamingMode(bodyBytes.size)
                     }
                 }
 
-                if (currentMethod == "POST") {
-                    val bytes = (currentBody ?: "").toByteArray(Charsets.UTF_8)
+                if (bodyBytes != null) {
                     conn.outputStream.use { os ->
-                        os.write(bytes)
+                        os.write(bodyBytes)
                     }
                 }
 
@@ -298,11 +358,22 @@ object TeletalkApiClient {
                     if (location.isNullOrBlank()) {
                         return HttpFetchResult.HttpResponse(code, currentUrl, "")
                     }
-                    currentUrl = URI(currentUrl).resolve(location).toString()
+                    val nextUrl = URI(currentUrl).resolve(location).toString()
                     if (code != 307 && code != 308 && currentMethod == "POST") {
                         currentMethod = "GET"
                         currentBody = null
+                        val cleaned = LinkedHashMap<String, String>()
+                        for ((k, v) in currentHeaders) {
+                            if (!k.equals("Content-Type", ignoreCase = true) &&
+                                !k.equals("Content-Length", ignoreCase = true) &&
+                                !k.equals("Origin", ignoreCase = true)
+                            ) {
+                                cleaned[k] = v
+                            }
+                        }
+                        currentHeaders = cleaned
                     }
+                    currentUrl = nextUrl
                     continue
                 }
 
@@ -324,22 +395,42 @@ object TeletalkApiClient {
             "${URLEncoder.encode(k, "UTF-8")}=${URLEncoder.encode(v, "UTF-8")}"
         }
 
-    private fun extractCookiesInto(conn: HttpURLConnection, target: MutableMap<String, String>) {
+    internal fun extractCookiesInto(conn: HttpURLConnection, target: MutableMap<String, String>) {
         val headerFields = conn.headerFields ?: return
         for ((name, values) in headerFields) {
             if (name != null && name.equals("Set-Cookie", ignoreCase = true)) {
                 for (rawCookie in values) {
-                    val pair = rawCookie.substringBefore(";").trim()
-                    val eqIdx = pair.indexOf('=')
-                    if (eqIdx > 0) {
-                        val k = pair.substring(0, eqIdx).trim()
-                        val v = pair.substring(eqIdx + 1).trim()
-                        if (k.isNotEmpty()) {
-                            target[k] = v
-                        }
-                    }
+                    applySetCookieHeader(rawCookie, target)
                 }
             }
+        }
+    }
+
+    internal fun applySetCookieHeader(rawCookie: String, target: MutableMap<String, String>) {
+        val segments = rawCookie.split(";")
+        val pair = segments.firstOrNull()?.trim().orEmpty()
+        val eqIdx = pair.indexOf('=')
+        if (eqIdx <= 0) return
+
+        val k = pair.substring(0, eqIdx).trim()
+        val v = pair.substring(eqIdx + 1).trim()
+        if (k.isEmpty()) return
+
+        val isDeletedOrExpired = v.equals("deleted", ignoreCase = true) ||
+            segments.drop(1).any { attr ->
+                val trimmed = attr.trim()
+                if (trimmed.startsWith("Max-Age=", ignoreCase = true)) {
+                    val maxAge = trimmed.substringAfter("=", "").trim().toLongOrNull()
+                    maxAge == null || maxAge <= 0L
+                } else {
+                    trimmed.startsWith("Expires=", ignoreCase = true) && trimmed.contains("1970")
+                }
+            }
+
+        if (isDeletedOrExpired) {
+            target.remove(k)
+        } else {
+            target[k] = v
         }
     }
 

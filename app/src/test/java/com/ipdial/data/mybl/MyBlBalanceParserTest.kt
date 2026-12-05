@@ -122,4 +122,43 @@ class MyBlBalanceParserTest {
         assertNull(MyBlBalanceParser.parseBalanceDetails(errorJson))
         assertEquals("Unauthenticated.", MyBlBalanceParser.extractMessage(errorJson))
     }
+
+    @Test
+    fun extractMessage_includesLaravelValidationErrors() {
+        val errorJson = """
+            {
+              "message": "The given data was invalid.",
+              "errors": {
+                "phone": ["The phone field is required."],
+                "otp": ["The otp must be 4 digits."]
+              }
+            }
+        """.trimIndent()
+
+        val msg = MyBlBalanceParser.extractMessage(errorJson)
+        assertEquals(
+            "The given data was invalid.: The phone field is required.; The otp must be 4 digits.",
+            msg
+        )
+    }
+
+    @Test
+    fun extractOtpSendMetadata_capturesTokenAndRefFields() {
+        val sendOtpJson = """
+            {
+              "status": "success",
+              "message": "OTP sent successfully",
+              "data": {
+                "otp_token": "tok_abc123",
+                "ref": "ref_987",
+                "request_id": "req_456"
+              }
+            }
+        """.trimIndent()
+
+        val metadata = MyBlBalanceParser.extractOtpSendMetadata(sendOtpJson)
+        assertEquals("tok_abc123", metadata["otp_token"])
+        assertEquals("ref_987", metadata["ref"])
+        assertEquals("req_456", metadata["request_id"])
+    }
 }

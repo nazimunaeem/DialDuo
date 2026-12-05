@@ -16,8 +16,11 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Call
@@ -48,20 +51,26 @@ import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusEvent
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.launch
 import com.ipdial.data.cirkle.CirkleAuthMethod
 import com.ipdial.data.cirkle.CirkleBalanceParser
 import com.ipdial.data.cirkle.CirkleLineAccount
@@ -316,6 +325,11 @@ fun CirkleVerificationCard(
 
     val cardShape = RoundedCornerShape(20.dp)
     val isSixDigitValid = CirkleBalanceParser.isValidSixDigitOtp(otpCode)
+    val focusManager = LocalFocusManager.current
+    val coroutineScope = rememberCoroutineScope()
+    val sendOtpBringIntoView = remember { BringIntoViewRequester() }
+    val verifyOtpBringIntoView = remember { BringIntoViewRequester() }
+    val saveSessionBringIntoView = remember { BringIntoViewRequester() }
 
     Surface(
         shape = cardShape,
@@ -409,17 +423,36 @@ fun CirkleVerificationCard(
                     )
                 },
                 singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = KeyboardType.Phone,
+                    imeAction = if (method == CirkleAuthMethod.SESSION) ImeAction.Next else ImeAction.Done
+                ),
+                keyboardActions = KeyboardActions(
+                    onDone = {
+                        focusManager.clearFocus()
+                        if (method == CirkleAuthMethod.OTP && otpPendingMsisdn == null && !isSendingOtp && !isVerifying && msisdn.isNotBlank()) {
+                            onSendOtp(msisdn, baseUrl)
+                        }
+                    }
+                ),
                 enabled = !isSendingOtp && !isVerifying && (method != CirkleAuthMethod.OTP || otpPendingMsisdn == null),
                 modifier = Modifier
                     .fillMaxWidth()
+                    .onFocusEvent { state ->
+                        if (state.isFocused) {
+                            coroutineScope.launch { sendOtpBringIntoView.bringIntoView() }
+                        }
+                    }
                     .testTag("cirkle_msisdn_input")
             )
 
             when (method) {
                 CirkleAuthMethod.OTP -> {
                     AnimatedVisibility(visible = otpPendingMsisdn != null) {
-                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.bringIntoViewRequester(verifyOtpBringIntoView)
+                        ) {
                             OutlinedTextField(
                                 value = otpCode,
                                 onValueChange = { otpCode = it.filter { ch -> ch.isDigit() }.take(6) },
@@ -430,10 +463,26 @@ fun CirkleVerificationCard(
                                     Icon(Icons.Default.Key, contentDescription = null)
                                 },
                                 singleLine = true,
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                keyboardOptions = KeyboardOptions(
+                                    keyboardType = KeyboardType.Number,
+                                    imeAction = ImeAction.Done
+                                ),
+                                keyboardActions = KeyboardActions(
+                                    onDone = {
+                                        focusManager.clearFocus()
+                                        if (!isVerifying && isSixDigitValid) {
+                                            onVerifyOtp(msisdn, otpCode, baseUrl)
+                                        }
+                                    }
+                                ),
                                 enabled = !isVerifying,
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .onFocusEvent { state ->
+                                        if (state.isFocused) {
+                                            coroutineScope.launch { verifyOtpBringIntoView.bringIntoView() }
+                                        }
+                                    }
                                     .testTag("cirkle_otp_input")
                             )
 
@@ -483,6 +532,7 @@ fun CirkleVerificationCard(
                             colors = ButtonDefaults.buttonColors(containerColor = CirkleAccent),
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .bringIntoViewRequester(sendOtpBringIntoView)
                                 .minimumInteractiveComponentSize()
                                 .testTag("cirkle_send_otp_button")
                         ) {
@@ -508,6 +558,7 @@ fun CirkleVerificationCard(
                         label = { Text("Bearer Token (optional)") },
                         placeholder = { Text("Paste Cirkle access token") },
                         singleLine = true,
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("cirkle_session_token_input")
@@ -518,41 +569,52 @@ fun CirkleVerificationCard(
                         label = { Text("Session Cookie (optional)") },
                         placeholder = { Text("Paste Cookie header if required") },
                         maxLines = 2,
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("cirkle_session_cookie_input")
                     )
-                    OutlinedTextField(
-                        value = jsonInput,
-                        onValueChange = { jsonInput = it },
-                        label = { Text("Dashboard JSON Snapshot (optional)") },
-                        placeholder = { Text("{\"success\":true,\"data\":{...}}") },
-                        maxLines = 3,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("cirkle_session_json_input")
-                    )
-                    Button(
-                        onClick = {
-                            onSaveSession(msisdn, tokenInput, cookieInput, jsonInput, baseUrl)
-                        },
-                        enabled = !isVerifying && msisdn.isNotBlank() &&
-                            (tokenInput.isNotBlank() || cookieInput.isNotBlank() || jsonInput.isNotBlank()),
-                        colors = ButtonDefaults.buttonColors(containerColor = CirkleAccent),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .minimumInteractiveComponentSize()
-                            .testTag("cirkle_save_session_button")
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.bringIntoViewRequester(saveSessionBringIntoView)
                     ) {
-                        if (isVerifying) {
-                            CircularProgressIndicator(
-                                color = Color.White,
-                                strokeWidth = 2.dp,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(Modifier.width(8.dp))
+                        OutlinedTextField(
+                            value = jsonInput,
+                            onValueChange = { jsonInput = it },
+                            label = { Text("Dashboard JSON Snapshot (optional)") },
+                            placeholder = { Text("{\"success\":true,\"data\":{...}}") },
+                            maxLines = 3,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .onFocusEvent { state ->
+                                    if (state.isFocused) {
+                                        coroutineScope.launch { saveSessionBringIntoView.bringIntoView() }
+                                    }
+                                }
+                                .testTag("cirkle_session_json_input")
+                        )
+                        Button(
+                            onClick = {
+                                onSaveSession(msisdn, tokenInput, cookieInput, jsonInput, baseUrl)
+                            },
+                            enabled = !isVerifying && msisdn.isNotBlank() &&
+                                (tokenInput.isNotBlank() || cookieInput.isNotBlank() || jsonInput.isNotBlank()),
+                            colors = ButtonDefaults.buttonColors(containerColor = CirkleAccent),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .minimumInteractiveComponentSize()
+                                .testTag("cirkle_save_session_button")
+                        ) {
+                            if (isVerifying) {
+                                CircularProgressIndicator(
+                                    color = Color.White,
+                                    strokeWidth = 2.dp,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(Modifier.width(8.dp))
+                            }
+                            Text("Save Verified Cirkle Line")
                         }
-                        Text("Save Verified Cirkle Line")
                     }
                 }
             }

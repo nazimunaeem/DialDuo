@@ -6,12 +6,25 @@ import kotlinx.coroutines.withContext
 import java.net.HttpURLConnection
 import java.net.SocketTimeoutException
 import java.net.URL
+import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 
 object MyBlApiClient {
 
     const val BASE_URL = "https://myblapi.banglalink.net/api/v1"
     const val BALANCE_DETAILS_URL = "$BASE_URL/balance/details/all"
     const val TIMEOUT_MS = 30_000
+
+    private const val USER_AGENT =
+        "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36"
+
+    private data class PendingOtpContext(
+        val sendPath: String,
+        val extraFields: Map<String, String>,
+        val cookies: Map<String, String>
+    )
+
+    private val pendingOtpContexts = ConcurrentHashMap<String, PendingOtpContext>()
 
     private val OTP_REQUEST_PATHS = listOf(
         "/send-otp",
@@ -23,10 +36,18 @@ object MyBlApiClient {
 
     private val OTP_LOGIN_PATHS = listOf(
         "/otp-login",
+        "/validate-otp",
         "/verify-otp",
-        "/user/otp-login",
+        "/otp/validate",
         "/otp/verify",
+        "/user/otp-login",
+        "/user/validate-otp",
+        "/user/verify-otp",
         "/auth/otp-login",
+        "/auth/validate-otp",
+        "/auth/verify-otp",
+        "/login-with-otp",
+        "/login/otp",
         "/login"
     )
 
@@ -109,11 +130,18 @@ object MyBlApiClient {
             addProperty("phone", intl)
         }
 
+        val sessionCookies = LinkedHashMap<String, String>()
         var lastFailure: MyBlApiResult.Failure? = null
         for (path in OTP_REQUEST_PATHS) {
-            val res = postJson("$BASE_URL$path", body)
+            val res = postJson("$BASE_URL$path", body, cookies = sessionCookies)
             when (res) {
                 is HttpRawResult.Success -> {
+                    val capturedFields = MyBlBalanceParser.extractOtpSendMetadata(res.body)
+                    pendingOtpContexts[local] = PendingOtpContext(
+                        sendPath = path,
+                        extraFields = capturedFields,
+                        cookies = LinkedHashMap(sessionCookies)
+                    )
                     val msg = MyBlBalanceParser.extractMessage(res.body)
                         ?: "OTP sent to ${MyBlBalanceParser.formatMsisdnDisplay(local)}"
                     return@withContext MyBlApiResult.Success(local, msg)
@@ -142,24 +170,39 @@ object MyBlApiClient {
         withContext(Dispatchers.IO) {
             val local = MyBlBalanceParser.normalizeBanglalinkMsisdn(rawMsisdn)
                 ?: return@withContext MyBlApiResult.Failure("Enter a valid 11-digit Banglalink number.")
+            val intl = MyBlBalanceParser.toInternationalMsisdn(local)
             val cleanOtp = otp.trim()
             if (cleanOtp.length < 4) {
                 return@withContext MyBlApiResult.Failure("Enter the OTP code sent to your mobile number.")
             }
 
-            val body = JsonObject().apply {
-                addProperty("msisdn", local)
-                addProperty("mobile", local)
-                addProperty("otp", cleanOtp)
-                addProperty("code", cleanOtp)
+            val pending = pendingOtpContexts[local]
+            val extraFields = pending?.extraFields.orEmpty()
+            val cookies = LinkedHashMap<String, String>().apply {
+                pending?.cookies?.let { putAll(it) }
             }
 
-            executeAuthPost(
-                paths = OTP_LOGIN_PATHS,
-                body = body,
+            val primaryBody = JsonObject().apply {
+                addProperty("msisdn", local)
+                addProperty("mobile", local)
+                addProperty("phone", intl)
+                addProperty("otp", cleanOtp)
+                addProperty("code", cleanOtp)
+                extraFields.forEach { (k, v) -> if (!has(k)) addProperty(k, v) }
+            }
+
+            val orderedPaths = prioritizeOtpLoginPaths(pending?.sendPath)
+            val primaryResult = executeOtpAuthProbe(
+                paths = orderedPaths,
+                bodies = listOf(primaryBody) + buildOtpFallbackPayloads(local, intl, cleanOtp, extraFields),
                 fallbackMsisdn = local,
+                cookies = cookies,
                 defaultError = "Invalid OTP or login failed."
             )
+            if (primaryResult is MyBlApiResult.Success) {
+                pendingOtpContexts.remove(local)
+            }
+            primaryResult
         }
 
     suspend fun loginWithPassword(rawMsisdn: String, password: String): MyBlApiResult<MyBlAuthTokens> =
@@ -184,6 +227,139 @@ object MyBlApiClient {
                 defaultError = "Invalid mobile number or password."
             )
         }
+
+    private fun prioritizeOtpLoginPaths(sendPath: String?): List<String> {
+        val preferred = when (sendPath) {
+            "/user/send-otp" -> listOf("/user/otp-login", "/user/validate-otp", "/user/verify-otp")
+            "/otp/send" -> listOf("/otp/validate", "/otp/verify", "/otp-login")
+            "/auth/send-otp" -> listOf("/auth/otp-login", "/auth/validate-otp", "/auth/verify-otp")
+            "/login/send-otp" -> listOf("/login/otp", "/otp-login", "/login")
+            else -> emptyList()
+        }
+        return (preferred + OTP_LOGIN_PATHS).distinct()
+    }
+
+    private fun buildOtpFallbackPayloads(
+        local: String,
+        intl: String,
+        cleanOtp: String,
+        extraFields: Map<String, String>
+    ): List<JsonObject> {
+        fun withExtra(block: JsonObject.() -> Unit): JsonObject = JsonObject().apply {
+            block()
+            extraFields.forEach { (k, v) -> if (!has(k)) addProperty(k, v) }
+        }
+        return listOf(
+            // Variant B: international msisdn + local phone/mobile
+            withExtra {
+                addProperty("msisdn", intl)
+                addProperty("mobile", local)
+                addProperty("phone", local)
+                addProperty("otp", cleanOtp)
+            },
+            // Variant C: minimal phone (8801...) + otp
+            withExtra {
+                addProperty("phone", intl)
+                addProperty("otp", cleanOtp)
+            },
+            // Variant D: minimal msisdn (01...) + otp
+            withExtra {
+                addProperty("msisdn", local)
+                addProperty("otp", cleanOtp)
+            }
+        )
+    }
+
+    private fun isTerminalOtpError(httpCode: Int, serverMsg: String?): Boolean {
+        if (httpCode in setOf(401, 403, 429)) return true
+        val lower = serverMsg?.lowercase(Locale.US).orEmpty()
+        return listOf(
+            "wrong otp",
+            "incorrect otp",
+            "invalid otp",
+            "otp is invalid",
+            "otp mismatch",
+            "does not match",
+            "expired",
+            "exceeded",
+            "too many",
+            "blocked",
+            "locked"
+        ).any { it in lower }
+    }
+
+    private fun isSchemaValidationError(httpCode: Int, serverMsg: String?): Boolean {
+        if (httpCode in setOf(400, 422)) return !isTerminalOtpError(httpCode, serverMsg)
+        val lower = serverMsg?.lowercase(Locale.US).orEmpty()
+        return lower.contains("validation failed") ||
+            lower.contains("given data was invalid") ||
+            lower.contains("field is required")
+    }
+
+    private fun executeOtpAuthProbe(
+        paths: List<String>,
+        bodies: List<JsonObject>,
+        fallbackMsisdn: String,
+        cookies: LinkedHashMap<String, String>,
+        defaultError: String
+    ): MyBlApiResult<MyBlAuthTokens> {
+        var lastFailure: MyBlApiResult.Failure? = null
+        val primaryBody = bodies.first()
+
+        for (path in paths) {
+            var bodyIndex = 0
+            while (bodyIndex < bodies.size) {
+                val payload = bodies[bodyIndex]
+                when (val res = postJson("$BASE_URL$path", payload, cookies = cookies)) {
+                    is HttpRawResult.Success -> {
+                        val tokens = MyBlBalanceParser.extractAuthTokens(res.body, fallbackMsisdn)
+                        if (tokens != null) {
+                            return MyBlApiResult.Success(tokens, tokens.message)
+                        }
+                        val serverMsg = MyBlBalanceParser.extractMessage(res.body)
+                        lastFailure = MyBlApiResult.Failure(
+                            message = serverMsg ?: defaultError,
+                            httpCode = res.code
+                        )
+                        if (isSchemaValidationError(res.code, serverMsg) && bodyIndex + 1 < bodies.size) {
+                            bodyIndex++
+                            continue
+                        }
+                        return lastFailure
+                    }
+                    is HttpRawResult.Error -> {
+                        val serverMsg = MyBlBalanceParser.extractMessage(res.body)
+                        lastFailure = MyBlApiResult.Failure(
+                            message = serverMsg ?: "$defaultError (HTTP ${res.code})",
+                            isUnauthorized = res.code == 401 || res.code == 403,
+                            httpCode = res.code
+                        )
+                        if (res.code in setOf(404, 405)) {
+                            break // try next endpoint path
+                        }
+                        if (isTerminalOtpError(res.code, serverMsg)) {
+                            return lastFailure
+                        }
+                        if (isSchemaValidationError(res.code, serverMsg)) {
+                            bodyIndex++
+                            continue // try alternate payload schema on same path, then next path
+                        }
+                        return lastFailure
+                    }
+                    is HttpRawResult.NetworkError -> {
+                        return MyBlApiResult.Failure(res.message)
+                    }
+                }
+            }
+            // If primaryBody wasn't 404/405 and all schema variants on this path still failed with 400/422,
+            // continue probing remaining paths cleanly using primaryBody first.
+            if (lastFailure?.httpCode !in setOf(400, 404, 405, 422) && primaryBody === bodies.first()) {
+                break
+            }
+        }
+
+        return lastFailure ?: MyBlApiResult.Failure(defaultError)
+    }
 
     private fun executeAuthPost(
         paths: List<String>,
@@ -230,20 +406,47 @@ object MyBlApiClient {
         data class NetworkError(val message: String) : HttpRawResult
     }
 
-    private fun postJson(urlString: String, payload: JsonObject): HttpRawResult {
+    private fun postJson(
+        urlString: String,
+        payload: JsonObject,
+        cookies: MutableMap<String, String>? = null
+    ): HttpRawResult {
         var conn: HttpURLConnection? = null
         return try {
+            val bodyBytes = payload.toString().toByteArray(Charsets.UTF_8)
             conn = (URL(urlString).openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
+                setRequestProperty("User-Agent", USER_AGENT)
                 setRequestProperty("Accept", "application/json")
                 setRequestProperty("Content-Type", "application/json")
                 setRequestProperty("platform", "android")
+                if (!cookies.isNullOrEmpty()) {
+                    setRequestProperty("Cookie", cookies.entries.joinToString("; ") { "${it.key}=${it.value}" })
+                }
                 doOutput = true
+                setFixedLengthStreamingMode(bodyBytes.size)
                 connectTimeout = TIMEOUT_MS
                 readTimeout = TIMEOUT_MS
             }
             conn.outputStream.use { os ->
-                os.write(payload.toString().toByteArray(Charsets.UTF_8))
+                os.write(bodyBytes)
+            }
+            if (cookies != null) {
+                conn.headerFields?.forEach { (name, values) ->
+                    if (name != null && name.equals("Set-Cookie", ignoreCase = true)) {
+                        values.forEach { raw ->
+                            val pair = raw.substringBefore(";").trim()
+                            val idx = pair.indexOf('=')
+                            if (idx > 0) {
+                                val k = pair.substring(0, idx).trim()
+                                val v = pair.substring(idx + 1).trim()
+                                if (k.isNotEmpty() && !v.equals("deleted", ignoreCase = true)) {
+                                    cookies[k] = v
+                                }
+                            }
+                        }
+                    }
+                }
             }
             val code = conn.responseCode
             val body = readResponseBody(conn, code)
