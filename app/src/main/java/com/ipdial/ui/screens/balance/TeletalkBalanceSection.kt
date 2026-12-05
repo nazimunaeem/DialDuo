@@ -186,12 +186,8 @@ fun TeletalkLineBalanceCard(
                     )
                 }
 
-                val subLabel = summary?.subscriberName
-                    ?.takeIf { it.isNotBlank() && it != "Subscriber" }
-                    ?: displayNumber
-
                 Text(
-                    text = subLabel,
+                    text = displayNumber,
                     style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,

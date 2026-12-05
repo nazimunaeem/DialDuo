@@ -40,10 +40,10 @@ object MyBlBalanceParser {
 
     fun extractAuthTokens(jsonBody: String, fallbackMsisdn: String = ""): MyBlAuthTokens? {
         val root = parseObject(jsonBody) ?: return null
-        val accessToken = findFirstStringDeep(
-            root,
-            listOf("access_token", "accessToken", "token", "jwt", "id_token", "auth_token")
-        ).orEmpty()
+        val accessToken = (
+            findFirstStringDeep(root, listOf("access_token", "accessToken"))
+                ?: findFirstStringDeep(root, listOf("jwt", "id_token", "auth_token", "token"))
+            ).orEmpty()
         if (accessToken.isBlank()) return null
 
         val refreshToken = findFirstStringDeep(
@@ -93,6 +93,8 @@ object MyBlBalanceParser {
             "otpToken",
             "token",
             "token_key",
+            "secret_token",
+            "secretToken",
             "hash",
             "ref",
             "reference",
@@ -104,6 +106,8 @@ object MyBlBalanceParser {
             "sessionId",
             "verification_id",
             "verificationId",
+            "validation_id",
+            "validationId",
             "key",
             "secret"
         )
@@ -590,6 +594,11 @@ object MyBlBalanceParser {
                 if (el.isJsonPrimitive) {
                     val value = el.asString.trim()
                     if (value.isNotEmpty()) return value
+                } else if (el.isJsonArray) {
+                    val firstPrimitive = el.asJsonArray.firstOrNull { it.isJsonPrimitive }
+                        ?.asString
+                        ?.trim()
+                    if (!firstPrimitive.isNullOrEmpty()) return firstPrimitive
                 }
             }
             for ((_, child) in curr.entrySet()) {

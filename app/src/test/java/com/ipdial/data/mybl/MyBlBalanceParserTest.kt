@@ -160,5 +160,25 @@ class MyBlBalanceParserTest {
         assertEquals("tok_abc123", metadata["otp_token"])
         assertEquals("ref_987", metadata["ref"])
         assertEquals("req_456", metadata["request_id"])
+
+        val arrayTokenJson = """
+            {
+              "status": "SUCCESS",
+              "data": {
+                "otp_token": ["tok_from_array"]
+              }
+            }
+        """.trimIndent()
+        assertEquals("tok_from_array", MyBlBalanceParser.extractOtpSendMetadata(arrayTokenJson)["otp_token"])
+
+        val authJson = """
+            {
+              "token": "csrf_or_temp",
+              "data": {
+                "access_token": "real_bearer_jwt"
+              }
+            }
+        """.trimIndent()
+        assertEquals("real_bearer_jwt", MyBlBalanceParser.extractAuthTokens(authJson)?.accessToken)
     }
 }

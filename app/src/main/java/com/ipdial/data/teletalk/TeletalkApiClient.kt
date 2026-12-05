@@ -230,9 +230,7 @@ object TeletalkApiClient {
         cookies: LinkedHashMap<String, String>
     ): TeletalkApiResult<TeletalkAuthResult> {
         var summary = TeletalkHtmlParser.parseDashboard(dashResponse.body)
-        var warning: String? = null
-
-        // Step 3b: Refresh live main balance via JS backend endpoint
+        // Step 3b: Refresh live main balance via JS backend endpoint (best-effort)
         val dashOrigin = runCatching {
             val u = URI(dashResponse.finalUrl)
             if (!u.scheme.isNullOrBlank() && !u.authority.isNullOrBlank()) {
@@ -241,30 +239,29 @@ object TeletalkApiClient {
                 DEFAULT_TELETALK_BASE_URL
             }
         }.getOrDefault(DEFAULT_TELETALK_BASE_URL)
+        val apiHeaders = LinkedHashMap<String, String>().apply {
+            put("Referer", dashResponse.finalUrl)
+            put("Origin", dashOrigin)
+            put("X-Requested-With", "XMLHttpRequest")
+            cookies["XSRF-TOKEN"]?.takeIf { it.isNotBlank() }?.let { raw ->
+                val decoded = runCatching { java.net.URLDecoder.decode(raw, "UTF-8") }.getOrDefault(raw)
+                put("X-XSRF-TOKEN", decoded)
+            }
+        }
         val apiRes = executeWithRedirects(
             method = "POST",
             startUrl = BALANCE_API_URL,
             cookies = cookies,
-            extraHeaders = mapOf(
-                "Referer" to dashResponse.finalUrl,
-                "Origin" to dashOrigin,
-                "X-Requested-With" to "XMLHttpRequest"
-            ),
+            extraHeaders = apiHeaders,
             postBody = ""
         )
-        when (apiRes) {
-            is HttpFetchResult.HttpResponse -> {
-                if (apiRes.code in 200..299) {
-                    val apiBalance = TeletalkHtmlParser.parseApiBalanceText(apiRes.body)
-                    if (apiBalance.isNotBlank()) {
-                        summary = summary.copy(mainBalance = apiBalance)
-                    }
-                } else {
-                    warning = "Main balance endpoint returned HTTP ${apiRes.code}."
-                }
-            }
-            is HttpFetchResult.NetworkError -> {
-                warning = "Could not refresh live main balance: ${apiRes.message}"
+        if (apiRes is HttpFetchResult.HttpResponse && apiRes.code in 200..299) {
+            val apiBalance = TeletalkHtmlParser.parseApiBalanceText(apiRes.body)
+            if (apiBalance.isNotBlank() &&
+                !apiBalance.equals("TK", ignoreCase = true) &&
+                apiBalance.length <= 40
+            ) {
+                summary = summary.copy(mainBalance = apiBalance)
             }
         }
 
@@ -273,7 +270,7 @@ object TeletalkApiClient {
                 normalizedMsisdn = normalizedMsisdn,
                 sessionCookie = formatCookieHeader(cookies),
                 summary = summary,
-                warningMessage = warning
+                warningMessage = null
             )
         )
     }

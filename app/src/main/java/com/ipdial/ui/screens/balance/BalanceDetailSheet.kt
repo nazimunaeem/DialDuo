@@ -307,10 +307,10 @@ fun BalanceLineDetailSheet(
                         SheetHeader(
                             badgeText = "Teletalk",
                             badgeColor = TeletalkAccent,
-                            title = summary?.subscriberName
+                            title = displayNumber,
+                            subtitle = summary?.subscriberName
                                 ?.takeIf { it.isNotBlank() && it != "Subscriber" }
-                                ?: displayNumber,
-                            subtitle = displayNumber,
+                                ?: "Teletalk e-Selfcare",
                             fetchedAtMs = summary?.fetchedAtMs ?: line.lastFetchedAtMs
                         )
                         SheetHeroBalance(
