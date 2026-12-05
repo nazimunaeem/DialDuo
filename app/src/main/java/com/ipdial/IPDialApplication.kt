@@ -32,7 +32,7 @@ class IPDialApplication : Application() {
 
         // Register phone account for Telecom integration
         try {
-            com.ipdial.service.TelecomHelper.registerPhoneAccount(this)
+            com.ipdial.service.TelecomHelper.ensurePhoneAccountRegistered(this)
         } catch (e: Throwable) {
             android.util.Log.e("IPDialApp", "Failed to register phone account: ${e.message}", e)
         }

@@ -197,4 +197,98 @@ class SipForegroundPolicyTest {
         assertFalse(SipForegroundPolicy.shouldHandleNetworkChangeDuringActiveCall(shouldRebuildTransports = false))
         assertTrue(SipForegroundPolicy.shouldHandleNetworkChangeDuringActiveCall(shouldRebuildTransports = true))
     }
+
+    @Test
+    fun resolveSimInCallForegroundServiceType_returnsPhoneCallOnApi29Plus() {
+        assertEquals(SipForegroundPolicy.FGS_TYPE_NONE, SipForegroundPolicy.resolveSimInCallForegroundServiceType(28))
+        assertEquals(SipForegroundPolicy.FGS_TYPE_PHONE_CALL, SipForegroundPolicy.resolveSimInCallForegroundServiceType(29))
+        assertEquals(SipForegroundPolicy.FGS_TYPE_PHONE_CALL, SipForegroundPolicy.resolveSimInCallForegroundServiceType(35))
+    }
+
+    @Test
+    fun shouldPresentOngoingCallBanner_coversBothSipAndSimActiveOrDialingCalls() {
+        assertFalse(SipForegroundPolicy.shouldPresentOngoingCallBanner(null))
+        assertFalse(
+            SipForegroundPolicy.shouldPresentOngoingCallBanner(
+                CallSession(callId = 1, state = CallState.DISCONNECTED, transport = CallTransport.SIM)
+            )
+        )
+        assertFalse(
+            SipForegroundPolicy.shouldPresentOngoingCallBanner(
+                CallSession(callId = 2, direction = CallDirection.INCOMING, state = CallState.INCOMING, transport = CallTransport.SIM)
+            )
+        )
+        assertFalse(
+            SipForegroundPolicy.shouldPresentOngoingCallBanner(
+                CallSession(callId = 3, direction = CallDirection.INCOMING, state = CallState.EARLY, transport = CallTransport.SIP)
+            )
+        )
+        assertTrue(
+            SipForegroundPolicy.shouldPresentOngoingCallBanner(
+                CallSession(callId = 4, direction = CallDirection.OUTGOING, state = CallState.CALLING, transport = CallTransport.SIM)
+            )
+        )
+        assertTrue(
+            SipForegroundPolicy.shouldPresentOngoingCallBanner(
+                CallSession(callId = 5, direction = CallDirection.INCOMING, state = CallState.CONFIRMED, transport = CallTransport.SIM)
+            )
+        )
+        assertTrue(
+            SipForegroundPolicy.shouldPresentOngoingCallBanner(
+                CallSession(callId = 6, direction = CallDirection.INCOMING, state = CallState.CONFIRMED, transport = CallTransport.SIP)
+            )
+        )
+    }
+
+    @Test
+    fun shouldLaunchUiOnOutgoingSimCall_launchesOnlyOnceWhenBackgroundedAndDialing() {
+        assertTrue(
+            SipForegroundPolicy.shouldLaunchUiOnOutgoingSimCall(
+                direction = CallDirection.OUTGOING,
+                state = CallState.CALLING,
+                isAppForeground = false,
+                alreadyLaunchedForCall = false
+            )
+        )
+        assertTrue(
+            SipForegroundPolicy.shouldLaunchUiOnOutgoingSimCall(
+                direction = CallDirection.OUTGOING,
+                state = CallState.CONNECTING,
+                isAppForeground = false,
+                alreadyLaunchedForCall = false
+            )
+        )
+        assertFalse(
+            SipForegroundPolicy.shouldLaunchUiOnOutgoingSimCall(
+                direction = CallDirection.OUTGOING,
+                state = CallState.CALLING,
+                isAppForeground = true,
+                alreadyLaunchedForCall = false
+            )
+        )
+        assertFalse(
+            SipForegroundPolicy.shouldLaunchUiOnOutgoingSimCall(
+                direction = CallDirection.OUTGOING,
+                state = CallState.CALLING,
+                isAppForeground = false,
+                alreadyLaunchedForCall = true
+            )
+        )
+        assertFalse(
+            SipForegroundPolicy.shouldLaunchUiOnOutgoingSimCall(
+                direction = CallDirection.INCOMING,
+                state = CallState.INCOMING,
+                isAppForeground = false,
+                alreadyLaunchedForCall = false
+            )
+        )
+        assertFalse(
+            SipForegroundPolicy.shouldLaunchUiOnOutgoingSimCall(
+                direction = CallDirection.OUTGOING,
+                state = CallState.CONFIRMED,
+                isAppForeground = false,
+                alreadyLaunchedForCall = false
+            )
+        )
+    }
 }

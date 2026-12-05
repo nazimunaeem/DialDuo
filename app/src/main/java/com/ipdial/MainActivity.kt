@@ -48,6 +48,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ExitToApp
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.AccountBalance
+import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.Audiotrack
 import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.Call
@@ -64,6 +65,7 @@ import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PrivacyTip
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.SimCard
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.DrawerDefaults
@@ -137,6 +139,7 @@ import com.ipdial.ui.screens.AccountsScreen
 import com.ipdial.ui.screens.ActivityLogScreen
 import com.ipdial.ui.screens.AudioCodecScreen
 import com.ipdial.ui.screens.BackupScreen
+import com.ipdial.ui.screens.BalanceScreen
 import com.ipdial.data.scheduler.CallSchedulerManager
 import com.ipdial.data.scheduler.ScheduledCall
 import com.ipdial.data.scheduler.ScheduledCallAlertState
@@ -151,6 +154,7 @@ import com.ipdial.ui.screens.DialpadStyleScreen
 import com.ipdial.ui.screens.home.HomeScreen
 import com.ipdial.ui.screens.IncomingCallScreen
 import com.ipdial.ui.screens.IncomingCallSettingsScreen
+import com.ipdial.ui.screens.OperatorLoginScreen
 import com.ipdial.ui.screens.PrivacyPolicyScreen
 import com.ipdial.ui.screens.RecordingsScreen
 import com.ipdial.ui.screens.ScheduledCallConfirmOverlay
@@ -766,6 +770,7 @@ sealed class NavDest(val route: String, val label: String, val icon: ImageVector
     object Home    : NavDest("home",    "Home",     Icons.Default.Home)
     object Keypad  : NavDest("keypad",  "Keypad",   Icons.Default.Dialpad)
     object Contacts: NavDest("contacts","Contacts", Icons.Default.Contacts)
+    object Balance : NavDest("balance", "Balance",  Icons.Default.AccountBalanceWallet)
     object Settings: NavDest("settings","Settings", Icons.Default.Settings)
     object Accounts: NavDest("accounts","Accounts", Icons.Default.AccountBalance)
     object About   : NavDest("about",   "About",    Icons.Default.Info)
@@ -795,6 +800,14 @@ sealed class NavDest(val route: String, val label: String, val icon: ImageVector
         ): String =
             "contact_details?contactId=${android.net.Uri.encode(contactId)}&number=${android.net.Uri.encode(number)}&displayName=${android.net.Uri.encode(displayName)}"
     }
+    object OperatorLogin : NavDest(
+        "operator_login?operator={operator}&msisdn={msisdn}",
+        "SIM Operator Login",
+        Icons.Default.SimCard
+    ) {
+        fun route(operator: String = "", msisdn: String = ""): String =
+            "operator_login?operator=${android.net.Uri.encode(operator)}&msisdn=${android.net.Uri.encode(msisdn)}"
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -816,7 +829,7 @@ fun IPDialApp(
     val navBackStack by navController.currentBackStackEntryAsState()
     val currentRoute = navBackStack?.destination?.route ?: NavDest.Home.route
 
-    val pagerState = rememberPagerState(pageCount = { 3 })
+    val pagerState = rememberPagerState(pageCount = { 4 })
 
     // Sync navController with pager (immediate skip to avoid double-animation)
     LaunchedEffect(currentRoute) {
@@ -824,6 +837,7 @@ fun IPDialApp(
             NavDest.Home.route -> 0
             NavDest.Keypad.route -> 1
             NavDest.Contacts.route -> 2
+            NavDest.Balance.route -> 3
             else -> -1
         }
         if (targetPage != -1 && pagerState.currentPage != targetPage) {
@@ -906,6 +920,7 @@ fun IPDialApp(
         val targetPage = when (targetRoute) {
             NavDest.Keypad.route -> 1
             NavDest.Contacts.route -> 2
+            NavDest.Balance.route -> 3
             else -> 0
         }
         if (currentRoute != targetRoute) {
@@ -1250,12 +1265,18 @@ fun MainPagerScreen(
     onOpenMenu: () -> Unit
 ) {
     val accounts by vm.accounts.collectAsState()
+    val coroutineScope = rememberCoroutineScope()
 
     Column(modifier = Modifier.fillMaxSize()) {
         com.ipdial.ui.components.IPDialTopBar(
             accounts = accounts,
             vm = vm,
-            onAddAccount = { navController.navigate(NavDest.Accounts.route) }
+            onAddAccount = { navController.navigate(NavDest.Accounts.route) },
+            onBalanceClick = {
+                coroutineScope.launch {
+                    pagerState.animateScrollToPage(3)
+                }
+            }
         )
 
         HorizontalPager(
@@ -1321,6 +1342,12 @@ fun MainPagerScreen(
                         )
                     }
                 )
+                3 -> BalanceScreen(
+                    vm = vm,
+                    onOpenOperatorLogin = { operatorId, msisdn ->
+                        navController.navigate(NavDest.OperatorLogin.route(operatorId, msisdn))
+                    }
+                )
             }
         }
     }
@@ -1348,6 +1375,9 @@ fun AppNavHost(
             MainPagerScreen(vm, navController, pagerState, onOpenMenu)
         }
         composable(NavDest.Contacts.route) { 
+            MainPagerScreen(vm, navController, pagerState, onOpenMenu)
+        }
+        composable(NavDest.Balance.route) {
             MainPagerScreen(vm, navController, pagerState, onOpenMenu)
         }
         composable(NavDest.Settings.route) { 
@@ -1515,6 +1545,26 @@ fun AppNavHost(
                         )
                     )
                 }
+            )
+        }
+        composable(
+            route = NavDest.OperatorLogin.route,
+            arguments = listOf(
+                navArgument("operator") { type = NavType.StringType; defaultValue = "" },
+                navArgument("msisdn") { type = NavType.StringType; defaultValue = "" }
+            )
+        ) { backStackEntry ->
+            val operator = android.net.Uri.decode(
+                backStackEntry.arguments?.getString("operator").orEmpty()
+            )
+            val msisdn = android.net.Uri.decode(
+                backStackEntry.arguments?.getString("msisdn").orEmpty()
+            )
+            OperatorLoginScreen(
+                vm = vm,
+                initialOperatorId = operator,
+                initialMsisdn = msisdn,
+                onBack = { navController.popBackStack() }
             )
         }
     }

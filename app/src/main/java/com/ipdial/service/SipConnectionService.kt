@@ -101,9 +101,9 @@ class SipConnectionService : ConnectionService() {
         val connection = SipConnection(applicationContext)
         val address = request?.address
         address?.let { connection.setAddress(it, TelecomManager.PRESENTATION_ALLOWED) }
-        connection.setInitializing()
         connection.connectionCapabilities = Connection.CAPABILITY_MUTE or Connection.CAPABILITY_SUPPORT_HOLD
         connection.connectionProperties = Connection.PROPERTY_SELF_MANAGED
+        connection.setInitializing()
         
         val outgoingBundle = request?.extras?.getBundle(TelecomManager.EXTRA_OUTGOING_CALL_EXTRAS)
         val accountId = request?.extras?.getString(TelecomHelper.EXTRA_ACCOUNT_ID)
@@ -250,10 +250,10 @@ class SipConnectionService : ConnectionService() {
             connection.setCallerDisplayName(name, TelecomManager.PRESENTATION_ALLOWED)
         }
 
-        connection.setInitializing()
-        connection.setRinging()
         connection.connectionCapabilities = Connection.CAPABILITY_MUTE or Connection.CAPABILITY_SUPPORT_HOLD
         connection.connectionProperties = Connection.PROPERTY_SELF_MANAGED
+        connection.setInitializing()
+        connection.setRinging()
         
         // Try to get callId from extras first, fall back to session
         val callId = incomingExtras?.getInt("com.ipdial.EXTRA_CALL_ID", -1) ?: -1
@@ -321,6 +321,11 @@ class SipConnection(private val appContext: android.content.Context) : Connectio
             showIncomingCallNotificationStatic(appContext, session.remoteDisplayName, callId)
         }
         IncomingCallPresentationHelper.launchCallActivityIfPolicyAllows(appContext, session)
+    }
+
+    override fun onSilence() {
+        Log.d("SipConnection", "onSilence(id=$callId)")
+        SipService.silenceRinger(appContext)
     }
 
     override fun onAnswer() {

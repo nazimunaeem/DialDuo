@@ -96,9 +96,47 @@ object SipForegroundPolicy {
         shouldRebuildTransports
 
     /**
+     * Foreground service type for [com.ipdial.service.sim.SimInCallService] while
+     * handling cellular SIM calls as the Default Phone App.
+     */
+    fun resolveSimInCallForegroundServiceType(sdkInt: Int): Int =
+        if (sdkInt >= 29) FGS_TYPE_PHONE_CALL else FGS_TYPE_NONE
+
+    /**
+     * True whenever a persistent CallStyle.forOngoingCall banner notification should be
+     * kept live in the status bar, notification shade, and lock screen (both SIP and SIM).
+     */
+    fun shouldPresentOngoingCallBanner(session: CallSession?): Boolean {
+        if (session == null ||
+            session.state == CallState.DISCONNECTED ||
+            session.state == CallState.IDLE
+        ) {
+            return false
+        }
+        val isIncomingRinging = session.direction == CallDirection.INCOMING &&
+            (session.state == CallState.INCOMING || session.state == CallState.EARLY)
+        return !isIncomingRinging
+    }
+
+    /**
+     * Outgoing SIM calls (e.g. initiated via Bluetooth/headset or another app when DialDuo
+     * is the Default Phone App) should surface DialDuo's in-call screen automatically.
+     */
+    fun shouldLaunchUiOnOutgoingSimCall(
+        direction: CallDirection,
+        state: CallState,
+        isAppForeground: Boolean,
+        alreadyLaunchedForCall: Boolean
+    ): Boolean {
+        if (isAppForeground || alreadyLaunchedForCall) return false
+        if (direction != CallDirection.OUTGOING) return false
+        return state == CallState.CALLING || state == CallState.CONNECTING
+    }
+
+    /**
      * Ongoing SIP calls display a persistent CallStyle notification directly on
-     * SipService's foreground notification (NOTIF_ID_SERVICE). Only SIM calls and
-     * incoming ringing alerts need separate NOTIF_ID_INCOMING management.
+     * SipService's foreground notification (NOTIF_ID_ONGOING_CALL). Only SIM calls and
+     * incoming ringing alerts need external / SimInCallService notification management.
      */
     fun shouldShowExternalOngoingNotification(session: CallSession?): Boolean {
         if (session == null ||

@@ -61,6 +61,7 @@ val ColorPro = Color(0xFFBC4749) // User requested deep red for Pro accent
 fun TopBarBalanceChip(
     account: SipAccount?,
     vm: SipViewModel?,
+    onClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     if (account == null || vm == null) return
@@ -82,6 +83,7 @@ fun TopBarBalanceChip(
             .then(if (isGlass) Modifier.glass(shape, borderWidth = 0.5.dp, alpha = 0.45f) else Modifier)
             .clickable {
                 vm.fetchBalance(account, context)
+                onClick?.invoke()
             }
     ) {
         Row(

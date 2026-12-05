@@ -22,6 +22,7 @@ import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.Contacts
 import androidx.compose.material.icons.filled.Dialpad
 import androidx.compose.material.icons.filled.Home
@@ -42,6 +43,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -76,7 +78,8 @@ fun FloatingPillNavBar(
     val coroutineScope = rememberCoroutineScope()
     val isMainScreen = currentRoute == NavDest.Home.route ||
             currentRoute == NavDest.Keypad.route ||
-            currentRoute == NavDest.Contacts.route
+            currentRoute == NavDest.Contacts.route ||
+            currentRoute == NavDest.Balance.route
 
     if (!isMainScreen) return
 
@@ -84,7 +87,8 @@ fun FloatingPillNavBar(
         listOf(
             PillNavItem("Recents", Icons.Default.Home, NavDest.Home.route),
             PillNavItem("Keypad", Icons.Default.Dialpad, NavDest.Keypad.route),
-            PillNavItem("Contacts", Icons.Default.Contacts, NavDest.Contacts.route)
+            PillNavItem("Contacts", Icons.Default.Contacts, NavDest.Contacts.route),
+            PillNavItem("Balance", Icons.Default.AccountBalanceWallet, NavDest.Balance.route)
         )
     }
 
@@ -149,27 +153,29 @@ fun FloatingPillNavBar(
 
     // Continuous page position for sliding animations
     val scrollPosition = if (isMainScreen) {
-        (pagerState.currentPage + pagerState.currentPageOffsetFraction).coerceIn(0f, 2f)
+        (pagerState.currentPage + pagerState.currentPageOffsetFraction).coerceIn(0f, 3f)
     } else {
         when (currentRoute) {
             NavDest.Home.route -> 0f
             NavDest.Keypad.route -> 1f
             NavDest.Contacts.route -> 2f
+            NavDest.Balance.route -> 3f
             else -> 0f
         }
     }
 
-    Box(
+    Row(
         modifier = modifier
             .fillMaxWidth()
             .navigationBarsPadding()
             .padding(bottom = 8.dp),
-        contentAlignment = Alignment.Center
+        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        // 1. Compact Main Navigation Pill with Sliding Background Indicator (Centered)
+        // 1. Compact Main Navigation Pill with Sliding Background Indicator
         Surface(
             modifier = Modifier
-                .width(168.dp)
+                .width(216.dp)
                 .height(50.dp)
                 .shadow(
                     elevation = if (isGlass) 14.dp else 10.dp,
@@ -199,7 +205,7 @@ fun FloatingPillNavBar(
                     .fillMaxSize()
                     .padding(4.dp)
             ) {
-                val tabWidth = maxWidth / 3f
+                val tabWidth = maxWidth / 4f
 
                 // Sliding Indicator Capsule
                 Box(
@@ -232,6 +238,7 @@ fun FloatingPillNavBar(
                             modifier = Modifier
                                 .weight(1f)
                                 .fillMaxHeight()
+                                .testTag("nav_tab_${item.route}")
                                 .clip(RoundedCornerShape(22.dp))
                                 .clickable(
                                     interactionSource = remember { MutableInteractionSource() },
@@ -267,13 +274,12 @@ fun FloatingPillNavBar(
             }
         }
 
-        // 2. Separate Rounded 3-Dot Button Attached Rightward Beside the Centered Pill
+        // 2. Separate Rounded 3-Dot Button Beside the Navigation Pill
         Surface(
             onClick = onOpenMenu,
             modifier = Modifier
-                .align(Alignment.Center)
-                .offset(x = 117.dp) // 84dp (half pill) + 8dp (gap) + 25dp (half button)
                 .size(50.dp)
+                .testTag("nav_menu_button")
                 .shadow(
                     elevation = if (isGlass) 14.dp else 10.dp,
                     shape = CircleShape,

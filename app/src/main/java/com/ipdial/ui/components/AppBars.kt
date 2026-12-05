@@ -54,6 +54,7 @@ fun IPDialTopBar(
     vm: SipViewModel? = null,
     onOpenDrawer: (() -> Unit)? = null,
     onAddAccount: (() -> Unit)? = null,
+    onBalanceClick: (() -> Unit)? = null,
     title: String? = null,
     onBack: (() -> Unit)? = null
 ) {
@@ -134,6 +135,7 @@ fun IPDialTopBar(
                 TopBarBalanceChip(
                     account = activeAccount,
                     vm = vm,
+                    onClick = onBalanceClick,
                     modifier = Modifier.align(Alignment.Center)
                 )
             }

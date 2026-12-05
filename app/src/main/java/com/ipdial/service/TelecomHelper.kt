@@ -43,12 +43,6 @@ object TelecomHelper {
         val telecomManager = context.getSystemService(Context.TELECOM_SERVICE) as? TelecomManager ?: return
         val handle = getPhoneAccountHandle(context)
 
-        try {
-            telecomManager.unregisterPhoneAccount(handle)
-        } catch (e: Throwable) {
-            android.util.Log.e("TelecomHelper", "Error unregistering phone account", e)
-        }
-
         val extras = Bundle().apply {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 @Suppress("DEPRECATION")

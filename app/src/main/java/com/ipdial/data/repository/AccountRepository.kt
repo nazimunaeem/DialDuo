@@ -24,6 +24,8 @@ import com.ipdial.data.model.SipAccount
 import com.ipdial.data.model.ThemeMode
 import com.ipdial.data.model.TurnTransport
 import com.ipdial.data.model.withSanitizedCodecs
+import com.ipdial.data.cirkle.CirkleLineAccount
+import com.ipdial.data.mybl.MyBlSession
 import com.ipdial.data.backup.BackupFrequency
 import com.ipdial.data.backup.BackupOptions
 import com.ipdial.data.backup.BackupSettings
@@ -101,6 +103,14 @@ class AccountRepository(private val context: Context) {
     private val backupLastAtMsKey = androidx.datastore.preferences.core.longPreferencesKey("backup_last_at_ms")
     private val backupLastStatusKey = stringPreferencesKey("backup_last_status")
     private val backupLastDestinationKey = stringPreferencesKey("backup_last_destination")
+
+    private val myBlMsisdnKey = stringPreferencesKey("mybl_msisdn")
+    private val myBlAccessTokenKey = stringPreferencesKey("mybl_access_token")
+    private val myBlRefreshTokenKey = stringPreferencesKey("mybl_refresh_token")
+    private val myBlLastBalanceJsonKey = stringPreferencesKey("mybl_last_balance_json")
+    private val myBlLastFetchedAtMsKey = androidx.datastore.preferences.core.longPreferencesKey("mybl_last_fetched_at_ms")
+
+    private val cirkleLinesKey = stringPreferencesKey("cirkle_lines_json")
 
     val savedLabels: Flow<List<String>> = context.dataStore.data.map { prefs ->
         val json = prefs[savedLabelsKey] ?: "[]"
@@ -242,6 +252,96 @@ class AccountRepository(private val context: Context) {
             lastBackupDestination = prefs[backupLastDestinationKey] ?: ""
         )
     }
+
+    val myBlSession: Flow<MyBlSession> = context.dataStore.data.map { prefs ->
+        MyBlSession(
+            msisdn = prefs[myBlMsisdnKey] ?: "",
+            accessToken = decryptPassword(prefs[myBlAccessTokenKey] ?: ""),
+            refreshToken = decryptPassword(prefs[myBlRefreshTokenKey] ?: ""),
+            lastBalanceJson = prefs[myBlLastBalanceJsonKey] ?: "",
+            lastFetchedAtMs = prefs[myBlLastFetchedAtMsKey] ?: 0L
+        )
+    }
+
+    suspend fun saveMyBlSession(msisdn: String, accessToken: String, refreshToken: String = "") {
+        context.dataStore.edit { prefs ->
+            prefs[myBlMsisdnKey] = msisdn.trim()
+            prefs[myBlAccessTokenKey] = if (accessToken.isBlank()) "" else encryptPassword(accessToken.trim())
+            prefs[myBlRefreshTokenKey] = if (refreshToken.isBlank()) "" else encryptPassword(refreshToken.trim())
+        }
+    }
+
+    suspend fun saveMyBlBalanceSnapshot(rawJson: String, fetchedAtMs: Long) {
+        context.dataStore.edit { prefs ->
+            prefs[myBlLastBalanceJsonKey] = rawJson
+            prefs[myBlLastFetchedAtMsKey] = fetchedAtMs
+        }
+    }
+
+    suspend fun clearMyBlSession() {
+        context.dataStore.edit { prefs ->
+            prefs.remove(myBlMsisdnKey)
+            prefs.remove(myBlAccessTokenKey)
+            prefs.remove(myBlRefreshTokenKey)
+            prefs.remove(myBlLastBalanceJsonKey)
+            prefs.remove(myBlLastFetchedAtMsKey)
+        }
+    }
+
+    val cirkleLines: Flow<List<CirkleLineAccount>> = context.dataStore.data.map { prefs ->
+        val json = prefs[cirkleLinesKey] ?: return@map emptyList()
+        val type = object : TypeToken<List<CirkleLineAccount>>() {}.type
+        val list: List<CirkleLineAccount> = runCatching { gson.fromJson<List<CirkleLineAccount>>(json, type) }.getOrNull() ?: emptyList()
+        list.map { unsecureCirkleLine(it) }
+    }
+
+    suspend fun upsertCirkleLine(line: CirkleLineAccount) {
+        val current = cirkleLines.first().toMutableList()
+        val idx = current.indexOfFirst { it.id == line.id || (line.msisdn.isNotBlank() && it.msisdn == line.msisdn) }
+        val targetId = if (idx >= 0) current[idx].id else line.id.ifBlank { line.msisdn.ifBlank { UUID.randomUUID().toString() } }
+        val updated = line.copy(id = targetId)
+        if (idx >= 0) {
+            current[idx] = updated
+        } else {
+            current.add(updated)
+        }
+        saveCirkleLines(current)
+    }
+
+    suspend fun updateCirkleBalanceSnapshot(lineId: String, rawJson: String, fetchedAtMs: Long) {
+        val current = cirkleLines.first().toMutableList()
+        val idx = current.indexOfFirst { it.id == lineId }
+        if (idx >= 0) {
+            current[idx] = current[idx].copy(
+                lastDashboardJson = rawJson,
+                lastFetchedAtMs = fetchedAtMs
+            )
+            saveCirkleLines(current)
+        }
+    }
+
+    suspend fun removeCirkleLine(lineId: String) {
+        val current = cirkleLines.first().filterNot { it.id == lineId }
+        saveCirkleLines(current)
+    }
+
+    private suspend fun saveCirkleLines(list: List<CirkleLineAccount>) {
+        val secured = list.map { secureCirkleLine(it) }
+        val json = gson.toJson(secured)
+        context.dataStore.edit { prefs ->
+            prefs[cirkleLinesKey] = json
+        }
+    }
+
+    private fun secureCirkleLine(line: CirkleLineAccount): CirkleLineAccount = line.copy(
+        accessToken = if (line.accessToken.isBlank()) "" else encryptPassword(line.accessToken),
+        sessionCookie = if (line.sessionCookie.isBlank()) "" else encryptPassword(line.sessionCookie)
+    )
+
+    private fun unsecureCirkleLine(line: CirkleLineAccount): CirkleLineAccount = line.copy(
+        accessToken = if (line.accessToken.isBlank()) "" else decryptPassword(line.accessToken),
+        sessionCookie = if (line.sessionCookie.isBlank()) "" else decryptPassword(line.sessionCookie)
+    )
 
     suspend fun getOrCreateDeviceId(): String {
         val current = context.dataStore.data.map { it[deviceIdKey] }.first()

@@ -47,6 +47,18 @@ import com.ipdial.data.backup.BackupResult
 import com.ipdial.data.backup.BackupScheduler
 import com.ipdial.data.backup.BackupSettings
 import com.ipdial.data.backup.RestoreResult
+import com.ipdial.data.cirkle.CirkleApiClient
+import com.ipdial.data.cirkle.CirkleApiResult
+import com.ipdial.data.cirkle.CirkleBalanceParser
+import com.ipdial.data.cirkle.CirkleLineAccount
+import com.ipdial.data.cirkle.CirkleLineUiState
+import com.ipdial.data.cirkle.DEFAULT_CIRKLE_BASE_URL
+import com.ipdial.data.mybl.MyBlApiClient
+import com.ipdial.data.mybl.MyBlApiResult
+import com.ipdial.data.mybl.MyBlBalanceParser
+import com.ipdial.data.mybl.MyBlBalanceSummary
+import com.ipdial.data.mybl.MyBlSession
+import com.ipdial.data.mybl.SipAccountBalanceState
 import com.ipdial.data.repository.AccountRepository
 import com.ipdial.data.repository.CallLogRepository
 import com.ipdial.data.repository.ContactsRepository
@@ -105,6 +117,51 @@ class SipViewModel @JvmOverloads constructor(
     private val _balances = MutableStateFlow<Map<String, String>>(emptyMap())
     val balances: StateFlow<Map<String, String>> = _balances.asStateFlow()
 
+    private val _sipBalanceStates = MutableStateFlow<Map<String, SipAccountBalanceState>>(emptyMap())
+    val sipBalanceStates: StateFlow<Map<String, SipAccountBalanceState>> = _sipBalanceStates.asStateFlow()
+
+    val myBlSession: StateFlow<MyBlSession> = repo.myBlSession
+        .stateIn(viewModelScope, SharingStarted.Eagerly, MyBlSession())
+
+    private val _myBlBalance = MutableStateFlow<MyBlBalanceSummary?>(null)
+    val myBlBalance: StateFlow<MyBlBalanceSummary?> = _myBlBalance.asStateFlow()
+
+    private val _myBlLoading = MutableStateFlow(false)
+    val myBlLoading: StateFlow<Boolean> = _myBlLoading.asStateFlow()
+
+    private val _myBlSendingOtp = MutableStateFlow(false)
+    val myBlSendingOtp: StateFlow<Boolean> = _myBlSendingOtp.asStateFlow()
+
+    private val _myBlOtpSentToMsisdn = MutableStateFlow<String?>(null)
+    val myBlOtpSentToMsisdn: StateFlow<String?> = _myBlOtpSentToMsisdn.asStateFlow()
+
+    private val _myBlError = MutableStateFlow<String?>(null)
+    val myBlError: StateFlow<String?> = _myBlError.asStateFlow()
+
+    private val _myBlStatusMessage = MutableStateFlow<String?>(null)
+    val myBlStatusMessage: StateFlow<String?> = _myBlStatusMessage.asStateFlow()
+
+    val cirkleLines: StateFlow<List<CirkleLineAccount>> = repo.cirkleLines
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    private val _cirkleStates = MutableStateFlow<Map<String, CirkleLineUiState>>(emptyMap())
+    val cirkleStates: StateFlow<Map<String, CirkleLineUiState>> = _cirkleStates.asStateFlow()
+
+    private val _cirkleSendingOtp = MutableStateFlow(false)
+    val cirkleSendingOtp: StateFlow<Boolean> = _cirkleSendingOtp.asStateFlow()
+
+    private val _cirkleVerifyingOtp = MutableStateFlow(false)
+    val cirkleVerifyingOtp: StateFlow<Boolean> = _cirkleVerifyingOtp.asStateFlow()
+
+    private val _cirkleOtpPendingMsisdn = MutableStateFlow<String?>(null)
+    val cirkleOtpPendingMsisdn: StateFlow<String?> = _cirkleOtpPendingMsisdn.asStateFlow()
+
+    private val _cirkleError = MutableStateFlow<String?>(null)
+    val cirkleError: StateFlow<String?> = _cirkleError.asStateFlow()
+
+    private val _cirkleStatusMessage = MutableStateFlow<String?>(null)
+    val cirkleStatusMessage: StateFlow<String?> = _cirkleStatusMessage.asStateFlow()
+
     // Audio device state (SIP side; combined with SimCallManager below)
     private val _sipAudioDeviceMode = MutableStateFlow(AudioDeviceMode.EARPIECE)
     private val _sipHasBluetoothDevice = MutableStateFlow(false)
@@ -133,6 +190,9 @@ class SipViewModel @JvmOverloads constructor(
 
     private val _showFullIncomingScreen = MutableStateFlow(false)
     val showFullIncomingScreen: StateFlow<Boolean> = _showFullIncomingScreen.asStateFlow()
+
+    private val _isCallMinimized = MutableStateFlow(false)
+    val isCallMinimized: StateFlow<Boolean> = _isCallMinimized.asStateFlow()
 
     val accounts: StateFlow<List<SipAccount>> = repo.accounts
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
@@ -780,8 +840,9 @@ class SipViewModel @JvmOverloads constructor(
             }
         }
         viewModelScope.launch {
-            callSession.map { it == null }.distinctUntilChanged().collect { isNull ->
-                if (isNull) {
+            callSession.map { it?.callId }.distinctUntilChanged().collect { callId ->
+                _isCallMinimized.value = false
+                if (callId == null) {
                     _isEndingCall.value = false
                     _dialString.value = TextFieldValue("")
                     _sipAudioDeviceMode.value = AudioDeviceMode.EARPIECE
@@ -798,11 +859,73 @@ class SipViewModel @JvmOverloads constructor(
                     }
                 }
             }
+            viewModelScope.launch {
+                var didAutoFetch = false
+                repo.myBlSession.collect { session ->
+                    if (session.lastBalanceJson.isNotBlank() && _myBlBalance.value == null) {
+                        val cached = MyBlBalanceParser.parseBalanceDetails(
+                            jsonBody = session.lastBalanceJson,
+                            fetchedAtMs = session.lastFetchedAtMs.takeIf { it > 0L } ?: System.currentTimeMillis()
+                        )
+                        if (cached != null) {
+                            _myBlBalance.value = cached
+                        }
+                    }
+                    if (!session.isSignedIn) {
+                        _myBlBalance.value = null
+                    } else if (!didAutoFetch) {
+                        didAutoFetch = true
+                        fetchMyBlBalance()
+                    }
+                }
+            }
+            viewModelScope.launch {
+                val autoRefreshedIds = mutableSetOf<String>()
+                repo.cirkleLines.collect { lines ->
+                    val activeIds = lines.map { it.id }.toSet()
+                    _cirkleStates.update { curr ->
+                        val next = curr.filterKeys { it in activeIds }.toMutableMap()
+                        for (line in lines) {
+                            val existing = next[line.id]
+                            if (existing?.summary == null && line.lastDashboardJson.isNotBlank()) {
+                                val cachedSummary = CirkleBalanceParser.parseDashboard(
+                                    jsonBody = line.lastDashboardJson,
+                                    fetchedAtMs = line.lastFetchedAtMs.takeIf { it > 0L } ?: System.currentTimeMillis()
+                                )
+                                if (cachedSummary != null) {
+                                    next[line.id] = CirkleLineUiState(
+                                        lineId = line.id,
+                                        isLoading = existing?.isLoading ?: false,
+                                        summary = cachedSummary,
+                                        errorMessage = existing?.errorMessage,
+                                        requiresReauth = existing?.requiresReauth ?: false
+                                    )
+                                }
+                            }
+                        }
+                        next
+                    }
+                    lines.forEach { line ->
+                        val hasCredentials = line.accessToken.isNotBlank() || line.sessionCookie.isNotBlank()
+                        if (hasCredentials && autoRefreshedIds.add(line.id)) {
+                            refreshCirkleLine(line.id)
+                        }
+                    }
+                }
+            }
         }
     }
 
     fun setShowFullIncomingScreen(show: Boolean) {
         _showFullIncomingScreen.value = show
+    }
+
+    fun minimizeCallScreen() {
+        _isCallMinimized.value = true
+    }
+
+    fun expandCallScreen() {
+        _isCallMinimized.value = false
     }
 
     fun setDialString(value: TextFieldValue) {
@@ -1537,11 +1660,392 @@ class SipViewModel @JvmOverloads constructor(
         logRepo.insert(entry)
     }
 
+    fun refreshAllSipBalances() {
+        accounts.value.forEach { acc ->
+            fetchBalance(acc)
+        }
+    }
+
+    fun refreshAllCirkleLines() {
+        cirkleLines.value.forEach { line ->
+            refreshCirkleLine(line.id)
+        }
+    }
+
+    fun refreshAllBalances() {
+        refreshAllSipBalances()
+        if (myBlSession.value.isSignedIn) {
+            fetchMyBlBalance()
+        }
+        refreshAllCirkleLines()
+    }
+
+    fun clearCirkleFeedback() {
+        _cirkleError.value = null
+        _cirkleStatusMessage.value = null
+    }
+
+    fun resetCirkleOtpFlow() {
+        _cirkleOtpPendingMsisdn.value = null
+        clearCirkleFeedback()
+    }
+
+    fun sendCirkleOtp(msisdn: String, baseUrl: String = DEFAULT_CIRKLE_BASE_URL) {
+        clearCirkleFeedback()
+        _cirkleSendingOtp.value = true
+        viewModelScope.launch {
+            try {
+                when (val result = CirkleApiClient.sendOtp(msisdn, baseUrl)) {
+                    is CirkleApiResult.Success -> {
+                        _cirkleOtpPendingMsisdn.value = result.data
+                        _cirkleStatusMessage.value = result.message.ifBlank {
+                            "6-digit OTP sent to ${CirkleBalanceParser.formatMsisdnDisplay(result.data)}"
+                        }
+                    }
+                    is CirkleApiResult.Failure -> {
+                        _cirkleError.value = result.message
+                    }
+                }
+            } finally {
+                _cirkleSendingOtp.value = false
+            }
+        }
+    }
+
+    fun verifyCirkleOtp(
+        msisdn: String,
+        otp: String,
+        baseUrl: String = DEFAULT_CIRKLE_BASE_URL,
+        label: String = "",
+        onSuccess: () -> Unit = {}
+    ) {
+        clearCirkleFeedback()
+        _cirkleVerifyingOtp.value = true
+        viewModelScope.launch {
+            try {
+                when (val result = CirkleApiClient.verifyOtpAndFetchDashboard(msisdn, otp, baseUrl)) {
+                    is CirkleApiResult.Success -> {
+                        val auth = result.data
+                        val lineId = auth.normalizedMsisdn
+                        val existing = cirkleLines.value.firstOrNull {
+                            it.id == lineId || it.msisdn == auth.normalizedMsisdn
+                        }
+                        val summary = auth.summary
+                        val savedLine = CirkleLineAccount(
+                            id = existing?.id ?: lineId,
+                            msisdn = auth.normalizedMsisdn,
+                            label = label.trim().ifBlank { existing?.label.orEmpty() },
+                            baseUrl = CirkleBalanceParser.normalizeBaseUrl(baseUrl),
+                            accessToken = auth.accessToken.ifBlank { existing?.accessToken.orEmpty() },
+                            sessionCookie = auth.sessionCookie.ifBlank { existing?.sessionCookie.orEmpty() },
+                            lastDashboardJson = summary?.rawJson ?: existing?.lastDashboardJson.orEmpty(),
+                            lastFetchedAtMs = summary?.fetchedAtMs ?: existing?.lastFetchedAtMs ?: 0L
+                        )
+                        repo.upsertCirkleLine(savedLine)
+                        _cirkleOtpPendingMsisdn.value = null
+                        _cirkleStatusMessage.value = null
+                        if (summary != null) {
+                            _cirkleStates.update { curr ->
+                                curr + (savedLine.id to CirkleLineUiState(
+                                    lineId = savedLine.id,
+                                    isLoading = false,
+                                    summary = summary,
+                                    errorMessage = null,
+                                    requiresReauth = false
+                                ))
+                            }
+                        } else {
+                            refreshCirkleLine(savedLine.id)
+                        }
+                        onSuccess()
+                    }
+                    is CirkleApiResult.Failure -> {
+                        _cirkleError.value = result.message
+                    }
+                }
+            } finally {
+                _cirkleVerifyingOtp.value = false
+            }
+        }
+    }
+
+    fun saveCirkleSession(
+        msisdn: String,
+        accessToken: String,
+        sessionCookie: String,
+        dashboardJson: String = "",
+        baseUrl: String = DEFAULT_CIRKLE_BASE_URL,
+        onSuccess: () -> Unit = {}
+    ) {
+        clearCirkleFeedback()
+        val normalized = CirkleBalanceParser.normalizeMsisdn(msisdn)
+        if (normalized == null) {
+            _cirkleError.value = "Enter a valid 11-digit mobile number (e.g. 016XXXXXXXX)."
+            return
+        }
+        val cleanToken = accessToken.trim()
+            .removePrefix("Bearer ")
+            .removePrefix("bearer ")
+            .trim()
+        val cleanCookie = sessionCookie.trim()
+        val parsedSummary = if (dashboardJson.isNotBlank()) {
+            CirkleBalanceParser.parseDashboard(dashboardJson)
+                ?: run {
+                    _cirkleError.value = "Invalid Cirkle dashboard JSON."
+                    return
+                }
+        } else {
+            null
+        }
+        if (cleanToken.isBlank() && cleanCookie.isBlank() && parsedSummary == null) {
+            _cirkleError.value = "Provide a Bearer token, session cookie, or dashboard JSON."
+            return
+        }
+
+        _cirkleVerifyingOtp.value = true
+        viewModelScope.launch {
+            try {
+                val existing = cirkleLines.value.firstOrNull {
+                    it.id == normalized || it.msisdn == normalized
+                }
+                val savedLine = CirkleLineAccount(
+                    id = existing?.id ?: normalized,
+                    msisdn = normalized,
+                    label = existing?.label.orEmpty(),
+                    baseUrl = CirkleBalanceParser.normalizeBaseUrl(baseUrl),
+                    accessToken = cleanToken.ifBlank { existing?.accessToken.orEmpty() },
+                    sessionCookie = cleanCookie.ifBlank { existing?.sessionCookie.orEmpty() },
+                    lastDashboardJson = parsedSummary?.rawJson ?: existing?.lastDashboardJson.orEmpty(),
+                    lastFetchedAtMs = parsedSummary?.fetchedAtMs ?: existing?.lastFetchedAtMs ?: 0L
+                )
+                repo.upsertCirkleLine(savedLine)
+                _cirkleOtpPendingMsisdn.value = null
+                if (parsedSummary != null) {
+                    _cirkleStates.update { curr ->
+                        curr + (savedLine.id to CirkleLineUiState(
+                            lineId = savedLine.id,
+                            isLoading = false,
+                            summary = parsedSummary
+                        ))
+                    }
+                }
+                if (savedLine.accessToken.isNotBlank() || savedLine.sessionCookie.isNotBlank()) {
+                    refreshCirkleLineInternal(savedLine)
+                }
+                onSuccess()
+            } finally {
+                _cirkleVerifyingOtp.value = false
+            }
+        }
+    }
+
+    fun refreshCirkleLine(lineId: String) {
+        val line = cirkleLines.value.firstOrNull { it.id == lineId } ?: return
+        viewModelScope.launch {
+            refreshCirkleLineInternal(line)
+        }
+    }
+
+    private suspend fun refreshCirkleLineInternal(line: CirkleLineAccount) {
+        _cirkleStates.update { curr ->
+            val prev = curr[line.id]
+            curr + (line.id to CirkleLineUiState(
+                lineId = line.id,
+                isLoading = true,
+                summary = prev?.summary ?: line.lastDashboardJson.takeIf { it.isNotBlank() }?.let {
+                    CirkleBalanceParser.parseDashboard(it, line.lastFetchedAtMs)
+                },
+                errorMessage = null,
+                requiresReauth = false
+            ))
+        }
+
+        when (val result = CirkleApiClient.fetchDashboard(line)) {
+            is CirkleApiResult.Success -> {
+                repo.updateCirkleBalanceSnapshot(line.id, result.data.rawJson, result.data.fetchedAtMs)
+                _cirkleStates.update { curr ->
+                    curr + (line.id to CirkleLineUiState(
+                        lineId = line.id,
+                        isLoading = false,
+                        summary = result.data,
+                        errorMessage = null,
+                        requiresReauth = false
+                    ))
+                }
+            }
+            is CirkleApiResult.Failure -> {
+                _cirkleStates.update { curr ->
+                    val prev = curr[line.id]
+                    curr + (line.id to CirkleLineUiState(
+                        lineId = line.id,
+                        isLoading = false,
+                        summary = prev?.summary,
+                        errorMessage = result.message,
+                        requiresReauth = result.isUnauthorized
+                    ))
+                }
+            }
+        }
+    }
+
+    fun removeCirkleLine(lineId: String) {
+        clearCirkleFeedback()
+        _cirkleStates.update { it - lineId }
+        viewModelScope.launch {
+            repo.removeCirkleLine(lineId)
+        }
+    }
+
+    fun clearMyBlFeedback() {
+        _myBlError.value = null
+        _myBlStatusMessage.value = null
+    }
+
+    fun resetMyBlOtpFlow() {
+        _myBlOtpSentToMsisdn.value = null
+        clearMyBlFeedback()
+    }
+
+    fun sendMyBlOtp(msisdn: String) {
+        clearMyBlFeedback()
+        _myBlSendingOtp.value = true
+        viewModelScope.launch {
+            try {
+                when (val result = MyBlApiClient.sendOtp(msisdn)) {
+                    is MyBlApiResult.Success -> {
+                        _myBlOtpSentToMsisdn.value = result.data
+                        _myBlStatusMessage.value = result.message.ifBlank {
+                            "OTP sent to ${MyBlBalanceParser.formatMsisdnDisplay(result.data)}"
+                        }
+                    }
+                    is MyBlApiResult.Failure -> {
+                        _myBlError.value = result.message
+                    }
+                }
+            } finally {
+                _myBlSendingOtp.value = false
+            }
+        }
+    }
+
+    fun loginMyBlWithOtp(msisdn: String, otp: String) {
+        clearMyBlFeedback()
+        _myBlLoading.value = true
+        viewModelScope.launch {
+            try {
+                when (val auth = MyBlApiClient.loginWithOtp(msisdn, otp)) {
+                    is MyBlApiResult.Success -> {
+                        val normalized = auth.data.normalizedMsisdn.ifBlank {
+                            MyBlBalanceParser.normalizeBanglalinkMsisdn(msisdn) ?: msisdn.trim()
+                        }
+                        repo.saveMyBlSession(
+                            msisdn = normalized,
+                            accessToken = auth.data.accessToken,
+                            refreshToken = auth.data.refreshToken
+                        )
+                        _myBlOtpSentToMsisdn.value = null
+                        _myBlStatusMessage.value = null
+                        fetchMyBlBalanceInternal(auth.data.accessToken)
+                    }
+                    is MyBlApiResult.Failure -> {
+                        _myBlError.value = auth.message
+                    }
+                }
+            } finally {
+                _myBlLoading.value = false
+            }
+        }
+    }
+
+    fun loginMyBlWithPassword(msisdn: String, password: String) {
+        clearMyBlFeedback()
+        _myBlLoading.value = true
+        viewModelScope.launch {
+            try {
+                when (val auth = MyBlApiClient.loginWithPassword(msisdn, password)) {
+                    is MyBlApiResult.Success -> {
+                        val normalized = auth.data.normalizedMsisdn.ifBlank {
+                            MyBlBalanceParser.normalizeBanglalinkMsisdn(msisdn) ?: msisdn.trim()
+                        }
+                        repo.saveMyBlSession(
+                            msisdn = normalized,
+                            accessToken = auth.data.accessToken,
+                            refreshToken = auth.data.refreshToken
+                        )
+                        _myBlOtpSentToMsisdn.value = null
+                        fetchMyBlBalanceInternal(auth.data.accessToken)
+                    }
+                    is MyBlApiResult.Failure -> {
+                        _myBlError.value = auth.message
+                    }
+                }
+            } finally {
+                _myBlLoading.value = false
+            }
+        }
+    }
+
+    fun fetchMyBlBalance() {
+        val token = myBlSession.value.accessToken
+        if (token.isBlank()) return
+        clearMyBlFeedback()
+        _myBlLoading.value = true
+        viewModelScope.launch {
+            try {
+                fetchMyBlBalanceInternal(token)
+            } finally {
+                _myBlLoading.value = false
+            }
+        }
+    }
+
+    private suspend fun fetchMyBlBalanceInternal(token: String) {
+        when (val result = MyBlApiClient.fetchAllBalanceDetails(token)) {
+            is MyBlApiResult.Success -> {
+                _myBlBalance.value = result.data
+                _myBlError.value = null
+                repo.saveMyBlBalanceSnapshot(result.data.rawJson, result.data.fetchedAtMs)
+            }
+            is MyBlApiResult.Failure -> {
+                _myBlError.value = result.message
+            }
+        }
+    }
+
+    fun logoutMyBl() {
+        clearMyBlFeedback()
+        _myBlOtpSentToMsisdn.value = null
+        _myBlBalance.value = null
+        viewModelScope.launch {
+            repo.clearMyBlSession()
+        }
+    }
+
     fun fetchBalance(account: SipAccount, context: Context? = null) {
         val host = account.domain.trim()
         val username = account.username.trim()
         val password = account.password.trim()
-        if (host.isBlank() || username.isBlank()) return
+        if (host.isBlank() || username.isBlank()) {
+            _sipBalanceStates.update { curr ->
+                curr + (account.id to SipAccountBalanceState(
+                    accountId = account.id,
+                    isLoading = false,
+                    balanceText = curr[account.id]?.balanceText,
+                    errorMessage = "Missing host or username"
+                ))
+            }
+            return
+        }
+
+        _sipBalanceStates.update { curr ->
+            curr + (account.id to SipAccountBalanceState(
+                accountId = account.id,
+                isLoading = true,
+                balanceText = curr[account.id]?.balanceText ?: _balances.value[account.id],
+                errorMessage = null,
+                updatedAtMs = curr[account.id]?.updatedAtMs ?: 0L
+            ))
+        }
 
         viewModelScope.launch(Dispatchers.IO) {
             val endpoints = if (host.contains("amarip") || host == "103.170.231.10") {
@@ -1555,6 +2059,9 @@ class SipViewModel @JvmOverloads constructor(
                     "https://sip.amarip.net/api/mobile/login"
                 )
             }
+
+            var fetchedBalance: String? = null
+            var lastError: String? = null
 
             for (urlString in endpoints) {
                 var conn: java.net.HttpURLConnection? = null
@@ -1591,22 +2098,49 @@ class SipViewModel @JvmOverloads constructor(
                             ?: json.optString("balance_text", "")
 
                         if (balance.isNotBlank()) {
-                            withContext(Dispatchers.Main) {
-                                val current = _balances.value.toMutableMap()
-                                current[account.id] = balance
-                                current[username] = balance
-                                _balances.value = current
-                            }
+                            fetchedBalance = balance
                             android.util.Log.d("SipViewModel", "fetchBalance SUCCEEDED for $username: $balance")
                             break
+                        } else {
+                            lastError = "Balance unavailable"
                         }
                     } else {
+                        lastError = "HTTP $responseCode"
                         android.util.Log.w("SipViewModel", "fetchBalance $urlString HTTP $responseCode for $username")
                     }
                 } catch (e: Exception) {
+                    lastError = e.message ?: "Network error"
                     android.util.Log.e("SipViewModel", "fetchBalance exception at $urlString: ${e.message}")
                 } finally {
                     try { conn?.disconnect() } catch (_: Exception) {}
+                }
+            }
+
+            withContext(Dispatchers.Main) {
+                if (fetchedBalance != null) {
+                    val current = _balances.value.toMutableMap()
+                    current[account.id] = fetchedBalance!!
+                    current[username] = fetchedBalance!!
+                    _balances.value = current
+                    _sipBalanceStates.update { curr ->
+                        curr + (account.id to SipAccountBalanceState(
+                            accountId = account.id,
+                            isLoading = false,
+                            balanceText = fetchedBalance,
+                            errorMessage = null,
+                            updatedAtMs = System.currentTimeMillis()
+                        ))
+                    }
+                } else {
+                    _sipBalanceStates.update { curr ->
+                        curr + (account.id to SipAccountBalanceState(
+                            accountId = account.id,
+                            isLoading = false,
+                            balanceText = curr[account.id]?.balanceText ?: _balances.value[account.id],
+                            errorMessage = lastError ?: "Balance unavailable",
+                            updatedAtMs = curr[account.id]?.updatedAtMs ?: 0L
+                        ))
+                    }
                 }
             }
         }
