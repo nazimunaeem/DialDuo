@@ -330,7 +330,7 @@ fun TeletalkLoginCard(
                 value = msisdn,
                 onValueChange = { msisdn = it },
                 label = { Text("Teletalk Mobile Number") },
-                placeholder = { Text("015XXXXXXXX or +88015XXXXXXXX") },
+                placeholder = { Text("01XXXXXXXXX or +8801XXXXXXXXX") },
                 leadingIcon = {
                     Icon(
                         imageVector = Icons.Default.PhoneAndroid,

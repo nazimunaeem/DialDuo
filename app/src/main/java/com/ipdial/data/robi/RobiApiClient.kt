@@ -66,7 +66,7 @@ object RobiApiClient {
     ): RobiApiResult<String> = withContext(Dispatchers.IO) {
         val local = CirkleBalanceParser.normalizeMsisdn(rawMsisdn)
             ?: return@withContext RobiApiResult.Failure(
-                "Enter a valid 11-digit Bangladesh Robi mobile number (e.g. 018XXXXXXXX)."
+                "Enter a valid 11-digit Bangladesh mobile number (e.g. 01XXXXXXXXX)."
             )
         val cleanRoot = normalizeRobiRootUrl(baseUrl)
         val sessionCookies = LinkedHashMap<String, String>()

@@ -9,12 +9,16 @@ import android.util.Log
 import androidx.core.content.FileProvider
 import com.google.gson.Gson
 import com.google.gson.annotations.SerializedName
+import com.ipdial.BuildConfig
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 
@@ -34,15 +38,24 @@ object UpdateChecker {
         @SerializedName("tag_name") val tagName: String = "",
         @SerializedName("html_url") val htmlUrl: String = "",
         @SerializedName("body") val body: String? = null,
+        @SerializedName("draft") val draft: Boolean = false,
+        @SerializedName("prerelease") val prerelease: Boolean = false,
         @SerializedName("assets") val assets: List<GitHubAsset> = emptyList()
     ) {
         fun findApkAsset(): GitHubAsset? {
             val apkAssets = assets.filter {
-                it.name.endsWith(".apk", ignoreCase = true) && it.browserDownloadUrl.isNotBlank()
+                it.name.endsWith(".apk", ignoreCase = true) &&
+                    it.browserDownloadUrl.startsWith("https://", ignoreCase = true)
             }
             return apkAssets.firstOrNull { it.name.contains("DialDuo", ignoreCase = true) }
                 ?: apkAssets.firstOrNull()
         }
+    }
+
+    sealed interface UpdateCheckResult {
+        data class UpdateAvailable(val release: GitHubRelease) : UpdateCheckResult
+        data class UpToDate(val latestVersion: String) : UpdateCheckResult
+        data class Error(val message: String) : UpdateCheckResult
     }
 
     sealed interface DownloadState {
@@ -52,33 +65,74 @@ object UpdateChecker {
         data class Failed(val message: String) : DownloadState
     }
 
-    suspend fun checkForUpdates(currentVersion: String): GitHubRelease? = withContext(Dispatchers.IO) {
-        try {
-            val conn = (URL(GITHUB_API_URL).openConnection() as HttpURLConnection).apply {
-                requestMethod = "GET"
-                connectTimeout = 10_000
-                readTimeout = 10_000
-                setRequestProperty("Accept", "application/vnd.github+json")
-                setRequestProperty("User-Agent", "DialDuo-Android")
-            }
-            val code = conn.responseCode
-            if (code !in 200..299) {
-                conn.disconnect()
-                return@withContext null
-            }
-            val json = conn.inputStream.bufferedReader().use { it.readText() }
-            conn.disconnect()
-
-            val release = Gson().fromJson(json, GitHubRelease::class.java) ?: return@withContext null
-            val latestVersion = release.tagName.trim().trimStart('v', 'V').substringBefore('-')
-            val cleanCurrent = currentVersion.trim().trimStart('v', 'V').substringBefore('-')
-            if (isNewerVersion(cleanCurrent, latestVersion)) {
-                return@withContext release
-            }
-        } catch (e: Exception) {
-            Log.e(TAG, "Failed to check for updates: ${e.message}")
+    fun getCurrentVersionName(context: Context): String {
+        return try {
+            context.packageManager.getPackageInfo(context.packageName, 0)
+                ?.versionName
+                ?.takeIf { it.isNotBlank() }
+                ?: BuildConfig.VERSION_NAME
+        } catch (_: Exception) {
+            BuildConfig.VERSION_NAME
         }
-        null
+    }
+
+    suspend fun checkForUpdates(currentVersion: String): GitHubRelease? {
+        return when (val result = checkForUpdateStatus(currentVersion)) {
+            is UpdateCheckResult.UpdateAvailable -> result.release
+            else -> null
+        }
+    }
+
+    suspend fun checkForUpdateStatus(currentVersion: String): UpdateCheckResult = withContext(Dispatchers.IO) {
+        var conn: HttpURLConnection? = null
+        try {
+            conn = openFollowingRedirects(
+                initialUrl = GITHUB_API_URL,
+                acceptHeader = "application/vnd.github+json"
+            )
+            val code = conn.responseCode
+            when (code) {
+                in 200..299 -> {
+                    val json = conn.inputStream.bufferedReader().use { it.readText() }
+                    parseReleaseResponse(json, currentVersion)
+                }
+                403, 429 -> UpdateCheckResult.Error("GitHub rate limit reached. Try again later.")
+                404 -> UpdateCheckResult.Error("No published releases found.")
+                else -> UpdateCheckResult.Error("Update server returned HTTP $code.")
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: IOException) {
+            safeLogWarn("Network error checking updates: ${e.message}")
+            UpdateCheckResult.Error("Network error. Check your internet connection.")
+        } catch (e: Exception) {
+            safeLogError("Failed to check for updates: ${e.message}", e)
+            UpdateCheckResult.Error(e.message?.takeIf { it.isNotBlank() } ?: "Failed to check for updates.")
+        } finally {
+            try {
+                conn?.disconnect()
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    internal fun parseReleaseResponse(json: String, currentVersion: String): UpdateCheckResult {
+        val release = try {
+            Gson().fromJson(json, GitHubRelease::class.java)
+        } catch (e: Exception) {
+            safeLogError("Malformed release JSON: ${e.message}", e)
+            return UpdateCheckResult.Error("Invalid update response from server.")
+        } ?: return UpdateCheckResult.Error("Empty update response from server.")
+
+        if (release.draft || release.tagName.isBlank()) {
+            return UpdateCheckResult.Error("Invalid release metadata received.")
+        }
+
+        return if (isNewerVersion(currentVersion, release.tagName)) {
+            UpdateCheckResult.UpdateAvailable(release)
+        } else {
+            UpdateCheckResult.UpToDate(release.tagName)
+        }
     }
 
     fun cleanupCachedUpdates(context: Context) {
@@ -87,7 +141,8 @@ object UpdateChecker {
             if (dir.exists()) {
                 dir.listFiles()?.forEach { it.delete() }
             }
-        } catch (_: Exception) {}
+        } catch (_: Exception) {
+        }
     }
 
     suspend fun downloadApk(
@@ -95,9 +150,9 @@ object UpdateChecker {
         asset: GitHubAsset,
         onProgress: suspend (bytesDownloaded: Long, totalBytes: Long) -> Unit
     ): Result<File> = withContext(Dispatchers.IO) {
-        val urlString = asset.browserDownloadUrl
-        if (urlString.isBlank()) {
-            return@withContext Result.failure(IllegalArgumentException("No APK download URL found"))
+        val urlString = asset.browserDownloadUrl.trim()
+        if (!urlString.startsWith("https://", ignoreCase = true)) {
+            return@withContext Result.failure(IllegalArgumentException("Invalid or insecure APK download URL"))
         }
 
         val updatesDir = File(context.cacheDir, UPDATES_DIR).apply { mkdirs() }
@@ -116,7 +171,12 @@ object UpdateChecker {
                 return@withContext Result.failure(IllegalStateException("Download failed (HTTP $responseCode)"))
             }
 
-            val totalBytes = connection.contentLengthLong.takeIf { it > 0L } ?: asset.size
+            val contentLength = connection.contentLengthLong
+            val totalBytes = contentLength.takeIf { it > 0L } ?: asset.size
+            if (totalBytes > 0L) {
+                onProgress(0L, totalBytes)
+            }
+
             var downloaded = 0L
             val buffer = ByteArray(16 * 1024)
             var lastReportMs = 0L
@@ -145,48 +205,126 @@ object UpdateChecker {
                 return@withContext Result.failure(IllegalStateException("Downloaded APK is empty"))
             }
 
+            if (contentLength > 0L && partFile.length() != contentLength) {
+                partFile.delete()
+                return@withContext Result.failure(
+                    IllegalStateException("Download incomplete (${downloaded} of $contentLength bytes)")
+                )
+            }
+
             if (targetFile.exists()) targetFile.delete()
             if (!partFile.renameTo(targetFile)) {
                 partFile.copyTo(targetFile, overwrite = true)
                 partFile.delete()
             }
 
+            if (!isValidApkFile(context, targetFile)) {
+                targetFile.delete()
+                return@withContext Result.failure(
+                    IllegalStateException("Downloaded file is not a valid DialDuo APK package")
+                )
+            }
+
             onProgress(targetFile.length(), totalBytes.coerceAtLeast(targetFile.length()))
             Result.success(targetFile)
-        } catch (e: kotlinx.coroutines.CancellationException) {
+        } catch (e: CancellationException) {
             partFile.delete()
             throw e
         } catch (e: Exception) {
             partFile.delete()
-            Log.e(TAG, "APK download error: ${e.message}", e)
+            safeLogError("APK download error: ${e.message}", e)
             Result.failure(e)
         } finally {
-            try { connection?.disconnect() } catch (_: Exception) {}
+            try {
+                connection?.disconnect()
+            } catch (_: Exception) {
+            }
         }
     }
 
-    private fun openFollowingRedirects(initialUrl: String): HttpURLConnection {
-        var currentUrl = initialUrl
-        repeat(MAX_REDIRECTS) {
-            val conn = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
-                instanceFollowRedirects = false
-                connectTimeout = 15_000
-                readTimeout = 30_000
-                setRequestProperty("User-Agent", "DialDuo-Android")
+    internal fun isValidZipHeader(file: File): Boolean {
+        if (!file.exists() || file.length() < 4L) return false
+        return try {
+            FileInputStream(file).use { input ->
+                val header = ByteArray(2)
+                input.read(header) == 2 && header[0] == 0x50.toByte() && header[1] == 0x4B.toByte()
             }
-            val code = conn.responseCode
-            if (code in 300..399) {
-                val location = conn.getHeaderField("Location")
-                conn.disconnect()
-                if (location.isNullOrBlank()) {
-                    throw IllegalStateException("Redirect missing Location header")
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun isValidApkFile(context: Context, apkFile: File): Boolean {
+        if (!isValidZipHeader(apkFile)) return false
+        return try {
+            val info = context.packageManager.getPackageArchiveInfo(apkFile.absolutePath, 0)
+            info != null && info.packageName == context.packageName
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun safeLogWarn(message: String) {
+        try {
+            Log.w(TAG, message)
+        } catch (_: Throwable) {
+        }
+    }
+
+    private fun safeLogError(message: String, throwable: Throwable? = null) {
+        try {
+            if (throwable != null) Log.e(TAG, message, throwable) else Log.e(TAG, message)
+        } catch (_: Throwable) {
+        }
+    }
+
+    private fun openFollowingRedirects(
+        initialUrl: String,
+        acceptHeader: String? = null
+    ): HttpURLConnection {
+        var currentUrl = initialUrl
+        repeat(MAX_REDIRECTS + 1) {
+            val parsed = URL(currentUrl)
+            if (!parsed.protocol.equals("https", ignoreCase = true)) {
+                throw SecurityException("Only HTTPS update URLs are allowed")
+            }
+            var conn: HttpURLConnection? = null
+            try {
+                conn = (parsed.openConnection() as HttpURLConnection).apply {
+                    instanceFollowRedirects = false
+                    connectTimeout = 15_000
+                    readTimeout = 30_000
+                    setRequestProperty("User-Agent", "DialDuo-Android")
+                    if (!acceptHeader.isNullOrBlank()) {
+                        setRequestProperty("Accept", acceptHeader)
+                    }
                 }
-                currentUrl = URL(URL(currentUrl), location).toString()
-            } else {
-                return conn
+                val code = conn.responseCode
+                if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
+                    val location = conn.getHeaderField("Location")
+                    conn.disconnect()
+                    conn = null
+                    if (location.isNullOrBlank()) {
+                        throw IllegalStateException("Redirect missing Location header")
+                    }
+                    val resolved = URL(parsed, location)
+                    if (!resolved.protocol.equals("https", ignoreCase = true)) {
+                        throw SecurityException("Blocked non-HTTPS redirect")
+                    }
+                    currentUrl = resolved.toString()
+                } else {
+                    val ready = conn
+                    conn = null
+                    return ready
+                }
+            } finally {
+                try {
+                    conn?.disconnect()
+                } catch (_: Exception) {
+                }
             }
         }
-        throw IllegalStateException("Too many redirects while downloading update")
+        throw IllegalStateException("Too many redirects while contacting update server")
     }
 
     fun canInstallPackages(context: Context): Boolean {
@@ -209,7 +347,15 @@ object UpdateChecker {
                 context.startActivity(intent)
                 true
             } catch (_: Exception) {
-                false
+                try {
+                    val fallback = Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    context.startActivity(fallback)
+                    true
+                } catch (_: Exception) {
+                    false
+                }
             }
         } else {
             true
@@ -217,6 +363,7 @@ object UpdateChecker {
     }
 
     fun installApk(context: Context, apkFile: File): Boolean {
+        if (!apkFile.exists() || apkFile.length() <= 0L) return false
         return try {
             val apkUri = FileProvider.getUriForFile(
                 context,
@@ -231,19 +378,32 @@ object UpdateChecker {
             context.startActivity(intent)
             true
         } catch (e: Exception) {
-            Log.e(TAG, "Failed to launch APK installer: ${e.message}", e)
+            safeLogError("Failed to launch APK installer: ${e.message}", e)
             false
         }
     }
 
     internal fun isNewerVersion(current: String, latest: String): Boolean {
-        val currParts = current.trim().trimStart('v', 'V').substringBefore('-').split(".").mapNotNull { it.toIntOrNull() }
-        val lateParts = latest.trim().trimStart('v', 'V').substringBefore('-').split(".").mapNotNull { it.toIntOrNull() }
+        val currParts = parseVersionParts(current)
+        val lateParts = parseVersionParts(latest)
+        if (currParts.isEmpty() || lateParts.isEmpty()) return false
 
-        for (i in 0 until minOf(currParts.size, lateParts.size)) {
-            if (lateParts[i] > currParts[i]) return true
-            if (lateParts[i] < currParts[i]) return false
+        val maxLen = maxOf(currParts.size, lateParts.size)
+        for (i in 0 until maxLen) {
+            val curr = currParts.getOrElse(i) { 0 }
+            val late = lateParts.getOrElse(i) { 0 }
+            if (late > curr) return true
+            if (late < curr) return false
         }
-        return lateParts.size > currParts.size
+        return false
+    }
+
+    private fun parseVersionParts(raw: String): List<Int> {
+        return raw.trim()
+            .trimStart('v', 'V')
+            .substringBefore('-')
+            .substringBefore('+')
+            .split(".")
+            .mapNotNull { it.trim().toIntOrNull() }
     }
 }

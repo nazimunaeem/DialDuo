@@ -1984,7 +1984,7 @@ class SipViewModel @JvmOverloads constructor(
         clearCirkleFeedback()
         val normalized = CirkleBalanceParser.normalizeMsisdn(msisdn)
         if (normalized == null) {
-            _cirkleError.value = "Enter a valid 11-digit mobile number (e.g. 016XXXXXXXX)."
+            _cirkleError.value = "Enter a valid 11-digit mobile number (e.g. 01XXXXXXXXX)."
             return
         }
         val cleanToken = accessToken.trim()
@@ -2471,7 +2471,7 @@ class SipViewModel @JvmOverloads constructor(
         clearRobiFeedback()
         val normalized = CirkleBalanceParser.normalizeMsisdn(msisdn)
         if (normalized == null) {
-            _robiError.value = "Enter a valid 11-digit mobile number (e.g. 018XXXXXXXX)."
+            _robiError.value = "Enter a valid 11-digit mobile number (e.g. 01XXXXXXXXX)."
             return
         }
         val cleanToken = accessToken.trim()
@@ -2624,7 +2624,7 @@ class SipViewModel @JvmOverloads constructor(
         }
     }
 
-    fun loginMyBlWithOtp(msisdn: String, otp: String) {
+    fun loginMyBlWithOtp(msisdn: String, otp: String, onSuccess: () -> Unit = {}) {
         clearMyBlFeedback()
         _myBlLoading.value = true
         viewModelScope.launch {
@@ -2641,6 +2641,7 @@ class SipViewModel @JvmOverloads constructor(
                         )
                         _myBlOtpSentToMsisdn.value = null
                         _myBlStatusMessage.value = null
+                        onSuccess()
                         fetchMyBlBalanceInternal(auth.data.accessToken)
                     }
                     is MyBlApiResult.Failure -> {
@@ -2653,7 +2654,7 @@ class SipViewModel @JvmOverloads constructor(
         }
     }
 
-    fun loginMyBlWithPassword(msisdn: String, password: String) {
+    fun loginMyBlWithPassword(msisdn: String, password: String, onSuccess: () -> Unit = {}) {
         clearMyBlFeedback()
         _myBlLoading.value = true
         viewModelScope.launch {
@@ -2669,6 +2670,7 @@ class SipViewModel @JvmOverloads constructor(
                             refreshToken = auth.data.refreshToken
                         )
                         _myBlOtpSentToMsisdn.value = null
+                        onSuccess()
                         fetchMyBlBalanceInternal(auth.data.accessToken)
                     }
                     is MyBlApiResult.Failure -> {

@@ -41,7 +41,7 @@ object CirkleApiClient {
     ): CirkleApiResult<String> = withContext(Dispatchers.IO) {
         val local = CirkleBalanceParser.normalizeMsisdn(rawMsisdn)
             ?: return@withContext CirkleApiResult.Failure(
-                "Enter a valid 11-digit Bangladesh Airtel mobile number (e.g. 016XXXXXXXX)."
+                "Enter a valid 11-digit Bangladesh mobile number (e.g. 01XXXXXXXXX)."
             )
         val cleanBase = CirkleBalanceParser.normalizeBaseUrl(baseUrl)
         val sessionCookies = LinkedHashMap<String, String>()

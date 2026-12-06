@@ -12,7 +12,8 @@ class TeletalkHtmlParserTest {
     @Test
     fun normalizeMsisdn_acceptsLocalAndInternationalFormats() {
         assertEquals("01500000000", TeletalkHtmlParser.normalizeMsisdn("01500000000"))
-        assertEquals("01500000000", TeletalkHtmlParser.normalizeMsisdn("+8801500000000"))
+        assertEquals("01700000000", TeletalkHtmlParser.normalizeMsisdn("+8801700000000"))
+        assertEquals("01800000000", TeletalkHtmlParser.normalizeMsisdn("008801800000000"))
         assertEquals("01500000000", TeletalkHtmlParser.normalizeMsisdn("88015-0000-0000"))
         assertEquals("01500000000", TeletalkHtmlParser.normalizeMsisdn("1500000000"))
         assertNull(TeletalkHtmlParser.normalizeMsisdn("12345"))

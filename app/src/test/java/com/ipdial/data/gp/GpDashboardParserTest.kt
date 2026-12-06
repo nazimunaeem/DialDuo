@@ -15,10 +15,12 @@ class GpDashboardParserTest {
         assertEquals("01712345678", GpDashboardParser.normalizeMsisdn("01712345678"))
         assertEquals("01312345678", GpDashboardParser.normalizeMsisdn("+8801312-345678"))
         assertEquals("01912345678", GpDashboardParser.normalizeMsisdn("008801912345678"))
+        assertEquals("01612345678", GpDashboardParser.normalizeMsisdn("08801612345678"))
+        assertEquals("01212345678", GpDashboardParser.normalizeMsisdn("01212345678"))
         assertEquals("01712345678", GpDashboardParser.normalizeMsisdn("1712345678"))
         assertEquals("01712-345678", GpDashboardParser.formatMsisdnDisplay("+8801712345678"))
 
-        assertNull(GpDashboardParser.normalizeMsisdn("01212345678"))
+        assertNull(GpDashboardParser.normalizeMsisdn("02712345678"))
         assertNull(GpDashboardParser.normalizeMsisdn("0171234567"))
         assertNull(GpDashboardParser.normalizeMsisdn("017123456789"))
         assertNull(GpDashboardParser.normalizeMsisdn(""))

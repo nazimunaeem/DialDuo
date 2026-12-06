@@ -28,7 +28,6 @@ import androidx.compose.material.icons.filled.DragIndicator
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.SimCard
 import androidx.compose.material.icons.filled.Verified
-import androidx.compose.material.icons.filled.WifiCalling3
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
@@ -38,7 +37,6 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -51,7 +49,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -90,27 +87,31 @@ import com.ipdial.ui.theme.glass
 
 private val BanglalinkAccent = Color(0xFFEA580C)
 
-private sealed interface SimOperatorCardEntry {
+private sealed interface BalanceCardEntry {
     val key: String
 
-    data class Cirkle(val line: CirkleLineAccount) : SimOperatorCardEntry {
+    data class Cirkle(val line: CirkleLineAccount) : BalanceCardEntry {
         override val key: String = "cirkle:${line.id}"
     }
 
-    data class Banglalink(val session: MyBlSession) : SimOperatorCardEntry {
+    data class Banglalink(val session: MyBlSession) : BalanceCardEntry {
         override val key: String = "banglalink"
     }
 
-    data class Teletalk(val line: TeletalkLineAccount) : SimOperatorCardEntry {
+    data class Teletalk(val line: TeletalkLineAccount) : BalanceCardEntry {
         override val key: String = "teletalk:${line.id}"
     }
 
-    data class Grameenphone(val line: GpLineAccount) : SimOperatorCardEntry {
+    data class Grameenphone(val line: GpLineAccount) : BalanceCardEntry {
         override val key: String = "gp:${line.id}"
     }
 
-    data class Robi(val line: RobiLineAccount) : SimOperatorCardEntry {
+    data class Robi(val line: RobiLineAccount) : BalanceCardEntry {
         override val key: String = "robi:${line.id}"
+    }
+
+    data class Sip(val account: SipAccount) : BalanceCardEntry {
+        override val key: String = "sip:${account.id}"
     }
 }
 
@@ -145,22 +146,6 @@ fun BalanceScreen(
 
     var activeDetailTarget by remember { mutableStateOf<BalanceDetailTarget?>(null) }
 
-    val rawOperatorEntries = remember(cirkleLines, myBlSession, teletalkLines, gpLines, robiLines) {
-        buildList {
-            cirkleLines.forEach { add(SimOperatorCardEntry.Cirkle(it)) }
-            if (myBlSession.isSignedIn) add(SimOperatorCardEntry.Banglalink(myBlSession))
-            teletalkLines.forEach { add(SimOperatorCardEntry.Teletalk(it)) }
-            gpLines.forEach { add(SimOperatorCardEntry.Grameenphone(it)) }
-            robiLines.forEach { add(SimOperatorCardEntry.Robi(it)) }
-        }
-    }
-
-    val orderedOperatorEntries = remember(rawOperatorEntries, savedOrder) {
-        val byKey = rawOperatorEntries.associateBy { it.key }
-        val orderedKeys = mergeBalanceCardOrder(rawOperatorEntries.map { it.key }, savedOrder)
-        orderedKeys.mapNotNull { byKey[it] }
-    }
-
     val sortedAccounts = remember(accounts) {
         accounts.sortedWith(
             compareByDescending<SipAccount> { it.isDefault }
@@ -169,13 +154,30 @@ fun BalanceScreen(
         )
     }
 
-    val orderedSipAccounts = remember(sortedAccounts, savedOrder) {
-        val byKey = sortedAccounts.associateBy { "sip:${it.id}" }
-        val orderedKeys = mergeBalanceCardOrder(sortedAccounts.map { "sip:${it.id}" }, savedOrder)
+    val rawBalanceEntries = remember(
+        cirkleLines,
+        myBlSession,
+        teletalkLines,
+        gpLines,
+        robiLines,
+        sortedAccounts
+    ) {
+        buildList {
+            cirkleLines.forEach { add(BalanceCardEntry.Cirkle(it)) }
+            if (myBlSession.isSignedIn) add(BalanceCardEntry.Banglalink(myBlSession))
+            teletalkLines.forEach { add(BalanceCardEntry.Teletalk(it)) }
+            gpLines.forEach { add(BalanceCardEntry.Grameenphone(it)) }
+            robiLines.forEach { add(BalanceCardEntry.Robi(it)) }
+            sortedAccounts.forEach { add(BalanceCardEntry.Sip(it)) }
+        }
+    }
+
+    val orderedBalanceEntries = remember(rawBalanceEntries, savedOrder) {
+        val byKey = rawBalanceEntries.associateBy { it.key }
+        val orderedKeys = mergeBalanceCardOrder(rawBalanceEntries.map { it.key }, savedOrder)
         orderedKeys.mapNotNull { byKey[it] }
     }
 
-    val connectedOperatorCount = rawOperatorEntries.size
     val isGlass = LocalGlassMode.current != GlassMode.None
 
     Box(
@@ -213,7 +215,11 @@ fun BalanceScreen(
                             color = MaterialTheme.colorScheme.onBackground
                         )
                         Text(
-                            text = if (sortedAccounts.isNotEmpty()) "SIP lines & SIM operators" else "SIM operator balances",
+                            text = if (orderedBalanceEntries.isNotEmpty()) {
+                                "${orderedBalanceEntries.size} connected • SIMs & SIP accounts"
+                            } else {
+                                "SIM & SIP balances"
+                            },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -252,17 +258,8 @@ fun BalanceScreen(
                 }
             }
 
-            // ── Section 1: SIM Operators (2 cards per row + long-press drag) ─
-            item(key = "sim_operators_header") {
-                SectionHeaderRow(
-                    icon = Icons.Default.SimCard,
-                    title = if (connectedOperatorCount == 0) "SIM Operators" else "SIM Operators ($connectedOperatorCount)",
-                    tint = CirkleAccent
-                )
-            }
-
-            if (connectedOperatorCount == 0) {
-                item(key = "sim_operators_empty") {
+            if (orderedBalanceEntries.isEmpty()) {
+                item(key = "balances_empty") {
                     Surface(
                         shape = RoundedCornerShape(18.dp),
                         color = if (isGlass) Color.Transparent else MaterialTheme.colorScheme.surface,
@@ -296,12 +293,12 @@ fun BalanceScreen(
                                 )
                             }
                             Text(
-                                text = "No SIM operator connected",
+                                text = "No accounts connected",
                                 style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
-                                text = "Tap Add SIM above to connect Cirkle, Banglalink, Teletalk, Grameenphone, or Robi and keep your balance always visible.",
+                                text = "Tap Add SIM above to connect Cirkle, Banglalink, Teletalk, Grameenphone, or Robi, or add a SIP account to track all balances here.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 textAlign = TextAlign.Center
@@ -310,23 +307,22 @@ fun BalanceScreen(
                     }
                 }
             } else {
-                if (connectedOperatorCount > 1) {
-                    item(key = "drag_hint_operators") {
+                if (orderedBalanceEntries.size > 1) {
+                    item(key = "drag_hint_balances") {
                         DragHintStrip()
                     }
                 }
 
-                item(key = "sim_operators_grid") {
+                item(key = "unified_balances_grid") {
                     BalanceTwoColumnDragGrid(
-                        items = orderedOperatorEntries,
+                        items = orderedBalanceEntries,
                         keyOf = { it.key },
-                        onOrderCommitted = { newOperatorOrder ->
-                            val sipKeys = orderedSipAccounts.map { "sip:${it.id}" }
-                            vm.saveBalanceCardOrder(newOperatorOrder + sipKeys)
+                        onOrderCommitted = { newOrder ->
+                            vm.saveBalanceCardOrder(newOrder)
                         }
                     ) { entry, isDragging, cardModifier ->
                         when (entry) {
-                            is SimOperatorCardEntry.Cirkle -> {
+                            is BalanceCardEntry.Cirkle -> {
                                 CirkleLineBalanceCard(
                                     line = entry.line,
                                     uiState = cirkleStates[entry.line.id],
@@ -338,7 +334,7 @@ fun BalanceScreen(
                                     onOpenDetails = { activeDetailTarget = BalanceDetailTarget.Cirkle(entry.line.id) }
                                 )
                             }
-                            is SimOperatorCardEntry.Banglalink -> {
+                            is BalanceCardEntry.Banglalink -> {
                                 MyBlCompactCard(
                                     session = entry.session,
                                     summary = myBlBalance,
@@ -352,7 +348,7 @@ fun BalanceScreen(
                                     onOpenDetails = { activeDetailTarget = BalanceDetailTarget.Banglalink }
                                 )
                             }
-                            is SimOperatorCardEntry.Teletalk -> {
+                            is BalanceCardEntry.Teletalk -> {
                                 TeletalkLineBalanceCard(
                                     line = entry.line,
                                     uiState = teletalkStates[entry.line.id],
@@ -364,7 +360,7 @@ fun BalanceScreen(
                                     onOpenDetails = { activeDetailTarget = BalanceDetailTarget.Teletalk(entry.line.id) }
                                 )
                             }
-                            is SimOperatorCardEntry.Grameenphone -> {
+                            is BalanceCardEntry.Grameenphone -> {
                                 GpLineBalanceCard(
                                     line = entry.line,
                                     uiState = gpStates[entry.line.id],
@@ -376,7 +372,7 @@ fun BalanceScreen(
                                     onOpenDetails = { activeDetailTarget = BalanceDetailTarget.Grameenphone(entry.line.id) }
                                 )
                             }
-                            is SimOperatorCardEntry.Robi -> {
+                            is BalanceCardEntry.Robi -> {
                                 RobiLineBalanceCard(
                                     line = entry.line,
                                     uiState = robiStates[entry.line.id],
@@ -388,40 +384,18 @@ fun BalanceScreen(
                                     onOpenDetails = { activeDetailTarget = BalanceDetailTarget.Robi(entry.line.id) }
                                 )
                             }
+                            is BalanceCardEntry.Sip -> {
+                                SipAccountBalanceCard(
+                                    account = entry.account,
+                                    state = sipBalanceStates[entry.account.id],
+                                    fallbackBalance = balances[entry.account.id] ?: balances[entry.account.username.trim()],
+                                    isGlass = isGlass,
+                                    isDragging = isDragging,
+                                    modifier = cardModifier,
+                                    onRefresh = { vm.fetchBalance(entry.account, context) }
+                                )
+                            }
                         }
-                    }
-                }
-            }
-
-            // ── Section 2: SIP Accounts (2 per row, shown only when configured) ─
-            if (orderedSipAccounts.isNotEmpty()) {
-                item(key = "sip_section_header") {
-                    Spacer(Modifier.height(2.dp))
-                    SectionHeaderRow(
-                        icon = Icons.Default.WifiCalling3,
-                        title = "SIP Accounts (${orderedSipAccounts.size})",
-                        tint = MaterialTheme.colorScheme.primary
-                    )
-                }
-
-                item(key = "sip_accounts_grid") {
-                    BalanceTwoColumnDragGrid(
-                        items = orderedSipAccounts,
-                        keyOf = { "sip:${it.id}" },
-                        onOrderCommitted = { newSipOrder ->
-                            val operatorKeys = orderedOperatorEntries.map { it.key }
-                            vm.saveBalanceCardOrder(operatorKeys + newSipOrder)
-                        }
-                    ) { account, isDragging, cardModifier ->
-                        SipAccountBalanceCard(
-                            account = account,
-                            state = sipBalanceStates[account.id],
-                            fallbackBalance = balances[account.id] ?: balances[account.username.trim()],
-                            isGlass = isGlass,
-                            isDragging = isDragging,
-                            modifier = cardModifier,
-                            onRefresh = { vm.fetchBalance(account, context) }
-                        )
                     }
                 }
             }
@@ -494,55 +468,6 @@ private fun DragHintStrip() {
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
-    }
-}
-
-@Composable
-private fun SectionHeaderRow(
-    icon: ImageVector,
-    title: String,
-    tint: Color,
-    actionLabel: String? = null,
-    onAction: () -> Unit = {},
-    actionTag: String = ""
-) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(
-                modifier = Modifier
-                    .size(28.dp)
-                    .clip(CircleShape)
-                    .background(tint.copy(alpha = 0.14f)),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = tint,
-                    modifier = Modifier.size(16.dp)
-                )
-            }
-            Spacer(Modifier.width(8.dp))
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                color = MaterialTheme.colorScheme.onBackground
-            )
-        }
-        if (actionLabel != null) {
-            TextButton(
-                onClick = onAction,
-                modifier = Modifier
-                    .minimumInteractiveComponentSize()
-                    .then(if (actionTag.isNotEmpty()) Modifier.testTag(actionTag) else Modifier)
-            ) {
-                Text(actionLabel)
-            }
-        }
     }
 }
 

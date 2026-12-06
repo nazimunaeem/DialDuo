@@ -20,7 +20,7 @@ sealed interface GpDashboardParseResult {
 object GpDashboardParser {
 
     private val gson = Gson()
-    private val msisdnRegex = Regex("^01[3-9]\\d{8}$")
+    private val msisdnRegex = Regex("^01\\d{9}$")
     private val otpRegex = Regex("^\\d{1,8}$")
     private val controlCharRegex = Regex("[\\r\\n\\u0000]")
     private val nextDataScriptRegex = Regex(
@@ -32,6 +32,7 @@ object GpDashboardParser {
         val digits = raw.filter { it.isDigit() }
         val local = when {
             digits.length == 13 && digits.startsWith("8801") -> digits.substring(2)
+            digits.length == 14 && digits.startsWith("08801") -> digits.substring(3)
             digits.length == 15 && digits.startsWith("008801") -> digits.substring(4)
             digits.length == 10 && digits.startsWith("1") -> "0$digits"
             digits.length == 11 && digits.startsWith("01") -> digits

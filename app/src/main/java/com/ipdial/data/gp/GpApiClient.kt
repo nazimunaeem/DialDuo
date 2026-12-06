@@ -72,7 +72,7 @@ object GpApiClient {
     suspend fun sendOtp(rawMsisdn: String): GpApiResult<String> = withContext(Dispatchers.IO) {
         val local = GpDashboardParser.normalizeMsisdn(rawMsisdn)
             ?: return@withContext GpApiResult.Failure(
-                "Enter a valid 11-digit Bangladesh mobile number (e.g. 017XXXXXXXX)."
+                "Enter a valid 11-digit Bangladesh mobile number (e.g. 01XXXXXXXXX)."
             )
 
         val sessionCookies = LinkedHashMap<String, String>()

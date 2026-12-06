@@ -44,6 +44,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 import java.util.Locale
 
 @Composable
@@ -60,25 +61,41 @@ fun AppUpdateDialog(
     var downloadState by remember(release) { mutableStateOf<UpdateChecker.DownloadState>(UpdateChecker.DownloadState.Idle) }
     var downloadJob by remember { mutableStateOf<Job?>(null) }
     var awaitingInstallPermission by remember { mutableStateOf(false) }
+    var hasInstallPermission by remember { mutableStateOf(UpdateChecker.canInstallPackages(context)) }
 
-    val tryLaunchInstaller: (java.io.File) -> Unit = { file ->
-        if (UpdateChecker.canInstallPackages(context)) {
+    val tryLaunchInstaller: (File) -> Unit = { file ->
+        if (!file.exists() || file.length() <= 0L) {
             awaitingInstallPermission = false
-            if (!UpdateChecker.installApk(context, file)) {
-                Toast.makeText(context, "Could not launch APK installer", Toast.LENGTH_SHORT).show()
-            }
+            downloadState = UpdateChecker.DownloadState.Failed("Installer file is missing. Please download again.")
         } else {
-            awaitingInstallPermission = true
+            val canInstall = UpdateChecker.canInstallPackages(context)
+            hasInstallPermission = canInstall
+            if (canInstall) {
+                awaitingInstallPermission = false
+                if (!UpdateChecker.installApk(context, file)) {
+                    Toast.makeText(context, "Could not launch APK installer", Toast.LENGTH_SHORT).show()
+                }
+            } else {
+                awaitingInstallPermission = true
+            }
         }
     }
 
     DisposableEffect(lifecycleOwner, downloadState, awaitingInstallPermission) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME && awaitingInstallPermission) {
-                val ready = downloadState as? UpdateChecker.DownloadState.ReadyToInstall
-                if (ready != null && UpdateChecker.canInstallPackages(context)) {
-                    awaitingInstallPermission = false
-                    UpdateChecker.installApk(context, ready.apkFile)
+            if (event == Lifecycle.Event.ON_RESUME) {
+                val canInstall = UpdateChecker.canInstallPackages(context)
+                hasInstallPermission = canInstall
+                if (awaitingInstallPermission && canInstall) {
+                    val ready = downloadState as? UpdateChecker.DownloadState.ReadyToInstall
+                    if (ready != null) {
+                        awaitingInstallPermission = false
+                        if (!ready.apkFile.exists() || ready.apkFile.length() <= 0L) {
+                            downloadState = UpdateChecker.DownloadState.Failed("Installer file is missing. Please download again.")
+                        } else if (!UpdateChecker.installApk(context, ready.apkFile)) {
+                            Toast.makeText(context, "Could not launch APK installer", Toast.LENGTH_SHORT).show()
+                        }
+                    }
                 }
             }
         }
@@ -93,11 +110,14 @@ fun AppUpdateDialog(
             onDismiss()
         } else {
             downloadJob?.cancel()
+            awaitingInstallPermission = false
             downloadState = UpdateChecker.DownloadState.Downloading(0L, asset.size)
             downloadJob = scope.launch {
                 val result = UpdateChecker.downloadApk(context, asset) { downloaded, total ->
                     withContext(Dispatchers.Main) {
-                        downloadState = UpdateChecker.DownloadState.Downloading(downloaded, total)
+                        if (downloadState is UpdateChecker.DownloadState.Downloading) {
+                            downloadState = UpdateChecker.DownloadState.Downloading(downloaded, total)
+                        }
                     }
                 }
                 result.onSuccess { file ->
@@ -183,7 +203,7 @@ fun AppUpdateDialog(
                     }
                     is UpdateChecker.DownloadState.ReadyToInstall -> {
                         Text(
-                            text = if (awaitingInstallPermission && !UpdateChecker.canInstallPackages(context)) {
+                            text = if (awaitingInstallPermission && !hasInstallPermission) {
                                 "Download complete. Allow DialDuo to install apps in Settings, then return to install."
                             } else {
                                 "Download complete. Ready to install DialDuo ${release.tagName}."
@@ -198,6 +218,17 @@ fun AppUpdateDialog(
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.error
                         )
+                        if (release.htmlUrl.isNotBlank()) {
+                            TextButton(
+                                onClick = {
+                                    openReleaseBrowser(context, release.htmlUrl)
+                                    onDismiss()
+                                },
+                                modifier = Modifier.testTag("update_open_browser_button")
+                            ) {
+                                Text("Download in Browser")
+                            }
+                        }
                     }
                 }
             }
@@ -225,7 +256,7 @@ fun AppUpdateDialog(
                     }
                 }
                 is UpdateChecker.DownloadState.ReadyToInstall -> {
-                    if (!UpdateChecker.canInstallPackages(context)) {
+                    if (!hasInstallPermission) {
                         Button(
                             onClick = {
                                 awaitingInstallPermission = true
@@ -257,22 +288,12 @@ fun AppUpdateDialog(
             }
         },
         dismissButton = {
-            when (downloadState) {
-                is UpdateChecker.DownloadState.Downloading -> Unit
-                is UpdateChecker.DownloadState.Failed -> {
-                    TextButton(
-                        onClick = {
-                            openReleaseBrowser(context, release.htmlUrl)
-                            onDismiss()
-                        }
-                    ) {
-                        Text("Browser")
-                    }
-                }
-                else -> {
-                    TextButton(onClick = onDismiss) {
-                        Text("Later")
-                    }
+            if (downloadState !is UpdateChecker.DownloadState.Downloading) {
+                TextButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.testTag("update_later_button")
+                ) {
+                    Text("Later")
                 }
             }
         }

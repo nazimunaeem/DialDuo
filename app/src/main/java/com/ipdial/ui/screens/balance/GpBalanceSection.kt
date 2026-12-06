@@ -358,7 +358,7 @@ fun GpVerificationCard(
                 value = msisdn,
                 onValueChange = { msisdn = it },
                 label = { Text("Grameenphone Mobile Number") },
-                placeholder = { Text("017XXXXXXXX or 013XXXXXXXX") },
+                placeholder = { Text("01XXXXXXXXX or +8801XXXXXXXXX") },
                 leadingIcon = {
                     Icon(
                         imageVector = Icons.Default.PhoneAndroid,

@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -22,8 +23,10 @@ import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.Coffee
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Group
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -41,6 +44,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -49,6 +53,8 @@ import com.ipdial.R
 import com.ipdial.ui.components.DialDuoWordmark
 import com.ipdial.ui.components.IPDialTopBar
 import com.ipdial.ui.SipViewModel
+import com.ipdial.util.AppShareHelper
+import com.ipdial.util.UpdateChecker
 import kotlinx.coroutines.launch
 
 private const val SHOW_AD_TOGGLE = false
@@ -66,10 +72,7 @@ fun AboutScreen(
     val clipboardManager = LocalClipboard.current
 
     // Current version from PackageManager
-    val currentVersion = remember {
-        try { context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "1.0" }
-        catch (e: Exception) { "1.0" }
-    }
+    val currentVersion = remember { UpdateChecker.getCurrentVersionName(context) }
 
     val appIconBitmap = remember(context) {
         try {
@@ -149,12 +152,31 @@ fun AboutScreen(
             
             Spacer(Modifier.height(32.dp))
 
+            FilledTonalButton(
+                onClick = { AppShareHelper.shareApp(context) },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 32.dp)
+                    .heightIn(min = 48.dp)
+                    .testTag("about_share_app_button"),
+                shape = RoundedCornerShape(12.dp)
+            ) {
+                Icon(Icons.Default.Share, contentDescription = null)
+                Spacer(Modifier.width(8.dp))
+                Text("Share App")
+            }
+
+            Spacer(Modifier.height(12.dp))
+
             Button(
                 onClick = {
                     val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://t.me/IPDial"))
                     context.startActivity(intent)
                 },
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 32.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 32.dp)
+                    .heightIn(min = 48.dp),
                 shape = RoundedCornerShape(12.dp)
             ) {
                 Icon(Icons.Default.Group, contentDescription = null)
@@ -173,7 +195,10 @@ fun AboutScreen(
                         android.util.Log.e("AboutScreen", "Failed to open SupportKori: ${e.message}")
                     }
                 },
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 32.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 32.dp)
+                    .heightIn(min = 48.dp),
                 shape = RoundedCornerShape(12.dp)
             ) {
                 Icon(Icons.Default.Coffee, contentDescription = null)

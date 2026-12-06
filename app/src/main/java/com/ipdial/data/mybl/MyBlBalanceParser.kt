@@ -10,22 +10,20 @@ object MyBlBalanceParser {
 
     /**
      * Normalizes a Bangladesh mobile number into standard 11-digit local format (`01XXXXXXXXX`).
-     * Accepts `01XXXXXXXXX`, `1XXXXXXXXX`, `8801XXXXXXXXX`, or `+8801XXXXXXXXX`.
+     * Accepts `01XXXXXXXXX`, `1XXXXXXXXX`, `8801XXXXXXXXX`, `+8801XXXXXXXXX`, or `008801XXXXXXXXX`
+     * without operator-specific starting-digit restrictions (supports MNP).
      */
     fun normalizeBanglalinkMsisdn(raw: String): String? {
         val digits = raw.filter { it.isDigit() }
         val local = when {
             digits.length == 13 && digits.startsWith("8801") -> digits.substring(2)
-            digits.length == 14 && digits.startsWith("008801") -> digits.substring(4)
+            digits.length == 14 && digits.startsWith("08801") -> digits.substring(3)
+            digits.length == 15 && digits.startsWith("008801") -> digits.substring(4)
             digits.length == 10 && digits.startsWith("1") -> "0$digits"
             digits.length == 11 && digits.startsWith("01") -> digits
             else -> return null
         }
-        return if (local.length == 11 && local.startsWith("01") && local[2] in '3'..'9') {
-            local
-        } else {
-            null
-        }
+        return if (local.length == 11 && local.startsWith("01")) local else null
     }
 
     fun toInternationalMsisdn(localMsisdn: String): String {

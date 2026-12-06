@@ -408,7 +408,7 @@ fun RobiVerificationCard(
                 value = msisdn,
                 onValueChange = { msisdn = it },
                 label = { Text("Robi Mobile Number") },
-                placeholder = { Text("018XXXXXXXX") },
+                placeholder = { Text("01XXXXXXXXX or +8801XXXXXXXXX") },
                 leadingIcon = {
                     Icon(
                         imageVector = Icons.Default.PhoneAndroid,

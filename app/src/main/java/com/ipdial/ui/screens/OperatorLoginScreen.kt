@@ -115,32 +115,32 @@ enum class SimOperatorOption(
     BANGLALINK(
         id = "banglalink",
         displayName = "Banglalink",
-        shortSubtitle = "019 / 014",
-        subtitle = "019 / 014 • MyBL OTP or password",
+        shortSubtitle = "OTP / Pass",
+        subtitle = "MyBL OTP or password",
         brandColor = Color(0xFFEA580C),
         isSupportedNow = true
     ),
     TELETALK(
         id = "teletalk",
         displayName = "Teletalk",
-        shortSubtitle = "015",
-        subtitle = "015 • Teletalk e-Selfcare login",
+        shortSubtitle = "Selfcare",
+        subtitle = "Teletalk e-Selfcare login",
         brandColor = TeletalkAccent,
         isSupportedNow = true
     ),
     GRAMEENPHONE(
         id = "grameenphone",
         displayName = "Grameenphone",
-        shortSubtitle = "017 / 013",
-        subtitle = "017 / 013 • MyGP OTP balance sync",
+        shortSubtitle = "MyGP • OTP",
+        subtitle = "MyGP OTP balance sync",
         brandColor = GpAccent,
         isSupportedNow = true
     ),
     ROBI(
         id = "robi",
         displayName = "Robi",
-        shortSubtitle = "018 • OTP",
-        subtitle = "018 • One-time 6-digit OTP & Robi balance",
+        shortSubtitle = "OTP",
+        subtitle = "One-time 6-digit OTP & Robi balance",
         brandColor = RobiAccent,
         isSupportedNow = true
     );
@@ -196,10 +196,10 @@ fun OperatorLoginScreen(
     val robiError by vm.robiError.collectAsState()
     val robiStatusMessage by vm.robiStatusMessage.collectAsState()
 
-    // Navigate back cleanly if Banglalink login succeeds while Banglalink is selected
-    var startedWithBlSignedIn by rememberSaveable { mutableStateOf(myBlSession.isSignedIn) }
-    LaunchedEffect(myBlSession.isSignedIn) {
-        if (!startedWithBlSignedIn && myBlSession.isSignedIn && selectedOperator == SimOperatorOption.BANGLALINK) {
+    var hasNavigatedBack by remember { mutableStateOf(false) }
+    val safeOnBack: () -> Unit = {
+        if (!hasNavigatedBack) {
+            hasNavigatedBack = true
             onBack()
         }
     }
@@ -225,7 +225,7 @@ fun OperatorLoginScreen(
                 accounts = accounts,
                 vm = vm,
                 title = "Add SIM",
-                onBack = onBack
+                onBack = safeOnBack
             )
         }
     ) { padding ->
@@ -301,12 +301,12 @@ fun OperatorLoginScreen(
                             onSendOtp = { msisdn, baseUrl -> vm.sendCirkleOtp(msisdn, baseUrl) },
                             onVerifyOtp = { msisdn, otp, baseUrl ->
                                 vm.verifyCirkleOtp(msisdn, otp, baseUrl) {
-                                    onBack()
+                                    safeOnBack()
                                 }
                             },
                             onSaveSession = { msisdn, token, cookie, json, baseUrl ->
                                 vm.saveCirkleSession(msisdn, token, cookie, json, baseUrl) {
-                                    onBack()
+                                    safeOnBack()
                                 }
                             },
                             onResetOtpFlow = { vm.resetCirkleOtpFlow() },
@@ -324,8 +324,16 @@ fun OperatorLoginScreen(
                             errorMessage = myBlError,
                             isGlass = isGlass,
                             onSendOtp = { msisdn -> vm.sendMyBlOtp(msisdn) },
-                            onLoginWithOtp = { msisdn, otp -> vm.loginMyBlWithOtp(msisdn, otp) },
-                            onLoginWithPassword = { msisdn, pwd -> vm.loginMyBlWithPassword(msisdn, pwd) },
+                            onLoginWithOtp = { msisdn, otp ->
+                                vm.loginMyBlWithOtp(msisdn, otp) {
+                                    safeOnBack()
+                                }
+                            },
+                            onLoginWithPassword = { msisdn, pwd ->
+                                vm.loginMyBlWithPassword(msisdn, pwd) {
+                                    safeOnBack()
+                                }
+                            },
                             onResetOtpFlow = { vm.resetMyBlOtpFlow() },
                             onClearFeedback = { vm.clearMyBlFeedback() }
                         )
@@ -340,7 +348,7 @@ fun OperatorLoginScreen(
                             isGlass = isGlass,
                             onLogin = { msisdn, pwd ->
                                 vm.loginTeletalk(msisdn, pwd) {
-                                    onBack()
+                                    safeOnBack()
                                 }
                             }
                         )
@@ -358,7 +366,7 @@ fun OperatorLoginScreen(
                             onSendOtp = { msisdn -> vm.sendGpOtp(msisdn) },
                             onVerifyOtp = { msisdn, otp ->
                                 vm.verifyGpOtp(msisdn, otp) {
-                                    onBack()
+                                    safeOnBack()
                                 }
                             },
                             onResetOtpFlow = { vm.resetGpOtpFlow() }
@@ -377,12 +385,12 @@ fun OperatorLoginScreen(
                             onSendOtp = { msisdn, baseUrl -> vm.sendRobiOtp(msisdn, baseUrl) },
                             onVerifyOtp = { msisdn, otp, baseUrl ->
                                 vm.verifyRobiOtp(msisdn, otp, baseUrl) {
-                                    onBack()
+                                    safeOnBack()
                                 }
                             },
                             onSaveSession = { msisdn, token, cookie, json, baseUrl ->
                                 vm.saveRobiSession(msisdn, token, cookie, json, baseUrl) {
-                                    onBack()
+                                    safeOnBack()
                                 }
                             },
                             onResetOtpFlow = { vm.resetRobiOtpFlow() },
@@ -611,7 +619,7 @@ private fun BanglalinkLoginCard(
                 value = msisdn,
                 onValueChange = { msisdn = it },
                 label = { Text("Banglalink Mobile Number") },
-                placeholder = { Text("019XXXXXXXX or +88019XXXXXXXX") },
+                placeholder = { Text("01XXXXXXXXX or +8801XXXXXXXXX") },
                 leadingIcon = {
                     Icon(
                         imageVector = Icons.Default.PhoneAndroid,

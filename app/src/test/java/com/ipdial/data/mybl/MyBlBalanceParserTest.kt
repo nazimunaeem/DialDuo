@@ -12,7 +12,10 @@ class MyBlBalanceParserTest {
     fun normalizeBanglalinkMsisdn_handlesLocalAndInternationalFormats() {
         assertEquals("01912345678", MyBlBalanceParser.normalizeBanglalinkMsisdn("01912345678"))
         assertEquals("01412345678", MyBlBalanceParser.normalizeBanglalinkMsisdn("+8801412-345678"))
-        assertEquals("01912345678", MyBlBalanceParser.normalizeBanglalinkMsisdn("8801912345678"))
+        assertEquals("01712345678", MyBlBalanceParser.normalizeBanglalinkMsisdn("8801712345678"))
+        assertEquals("01612345678", MyBlBalanceParser.normalizeBanglalinkMsisdn("008801612345678"))
+        assertEquals("01512345678", MyBlBalanceParser.normalizeBanglalinkMsisdn("08801512345678"))
+        assertEquals("01212345678", MyBlBalanceParser.normalizeBanglalinkMsisdn("01212345678"))
         assertEquals("01912345678", MyBlBalanceParser.normalizeBanglalinkMsisdn("1912345678"))
         assertEquals("8801912345678", MyBlBalanceParser.toInternationalMsisdn("01912345678"))
         assertEquals("01912-345678", MyBlBalanceParser.formatMsisdnDisplay("8801912345678"))

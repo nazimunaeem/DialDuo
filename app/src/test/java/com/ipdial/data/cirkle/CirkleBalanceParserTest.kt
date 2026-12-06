@@ -10,6 +10,17 @@ import org.junit.Test
 class CirkleBalanceParserTest {
 
     @Test
+    fun normalizeMsisdn_acceptsAnyBangladeshOperatorPrefixForMnp() {
+        assertEquals("01712345678", CirkleBalanceParser.normalizeMsisdn("01712345678"))
+        assertEquals("01812345678", CirkleBalanceParser.normalizeMsisdn("+8801812345678"))
+        assertEquals("01912345678", CirkleBalanceParser.normalizeMsisdn("008801912345678"))
+        assertEquals("01512345678", CirkleBalanceParser.normalizeMsisdn("1512345678"))
+        assertEquals("01212345678", CirkleBalanceParser.normalizeMsisdn("01212345678"))
+        assertNull(CirkleBalanceParser.normalizeMsisdn("02712345678"))
+        assertNull(CirkleBalanceParser.normalizeMsisdn("01612345"))
+    }
+
+    @Test
     fun isValidSixDigitOtp_enforcesExactSixDigits() {
         assertTrue(CirkleBalanceParser.isValidSixDigitOtp("123456"))
         assertTrue(CirkleBalanceParser.isValidSixDigitOtp(" 004299 "))

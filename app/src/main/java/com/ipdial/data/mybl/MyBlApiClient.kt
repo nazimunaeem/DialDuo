@@ -142,7 +142,7 @@ object MyBlApiClient {
 
     suspend fun sendOtp(rawMsisdn: String): MyBlApiResult<String> = withContext(Dispatchers.IO) {
         val local = MyBlBalanceParser.normalizeBanglalinkMsisdn(rawMsisdn)
-            ?: return@withContext MyBlApiResult.Failure("Enter a valid 11-digit Banglalink number (e.g. 019XXXXXXXX).")
+            ?: return@withContext MyBlApiResult.Failure("Enter a valid 11-digit mobile number (e.g. 01XXXXXXXXX).")
         val intl = MyBlBalanceParser.toInternationalMsisdn(local)
 
         val body = JsonObject().apply {
@@ -230,7 +230,7 @@ object MyBlApiClient {
     suspend fun loginWithOtp(rawMsisdn: String, otp: String): MyBlApiResult<MyBlAuthTokens> =
         withContext(Dispatchers.IO) {
             val local = MyBlBalanceParser.normalizeBanglalinkMsisdn(rawMsisdn)
-                ?: return@withContext MyBlApiResult.Failure("Enter a valid 11-digit Banglalink number.")
+                ?: return@withContext MyBlApiResult.Failure("Enter a valid 11-digit mobile number.")
             val intl = MyBlBalanceParser.toInternationalMsisdn(local)
             val cleanOtp = otp.trim()
             if (cleanOtp.length < 4) {
@@ -281,7 +281,7 @@ object MyBlApiClient {
     suspend fun loginWithPassword(rawMsisdn: String, password: String): MyBlApiResult<MyBlAuthTokens> =
         withContext(Dispatchers.IO) {
             val local = MyBlBalanceParser.normalizeBanglalinkMsisdn(rawMsisdn)
-                ?: return@withContext MyBlApiResult.Failure("Enter a valid 11-digit Banglalink number.")
+                ?: return@withContext MyBlApiResult.Failure("Enter a valid 11-digit mobile number.")
             if (password.isBlank()) {
                 return@withContext MyBlApiResult.Failure("Enter your MyBL password.")
             }

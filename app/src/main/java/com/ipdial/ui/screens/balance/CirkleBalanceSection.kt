@@ -414,7 +414,7 @@ fun CirkleVerificationCard(
                 value = msisdn,
                 onValueChange = { msisdn = it },
                 label = { Text("Cirkle (Airtel) Mobile Number") },
-                placeholder = { Text("016XXXXXXXX") },
+                placeholder = { Text("01XXXXXXXXX or +8801XXXXXXXXX") },
                 leadingIcon = {
                     Icon(
                         imageVector = Icons.Default.PhoneAndroid,

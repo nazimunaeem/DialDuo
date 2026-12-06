@@ -831,24 +831,9 @@ fun IPDialApp(
 
     val pagerState = rememberPagerState(pageCount = { 4 })
 
-    // Sync navController with pager (immediate skip to avoid double-animation)
-    LaunchedEffect(currentRoute) {
-        val targetPage = when (currentRoute) {
-            NavDest.Home.route -> 0
-            NavDest.Keypad.route -> 1
-            NavDest.Contacts.route -> 2
-            NavDest.Balance.route -> 3
-            else -> -1
-        }
-        if (targetPage != -1 && pagerState.currentPage != targetPage) {
-            pagerState.scrollToPage(targetPage)
-        }
-    }
-
-    // Sync pager with navController for back button and other nav logic
-    // We remove the NavController navigation on swipe to avoid instantiating multiple 
-    // HorizontalPager composables at once during transitions, which causes massive lag.
-    // The bottom bar now syncs its highlight directly from pagerState.
+    // Pager tab state is managed directly by swipe, FloatingPillNavBar, IPDialTopBar,
+    // and explicit tab-navigation triggers below so popping back from sub-screens
+    // (such as Add SIM / OperatorLoginScreen) keeps the user on their active tab.
 
     var showMenuBottomSheet by remember { mutableStateOf(false) }
 
@@ -904,9 +889,8 @@ fun IPDialApp(
     LaunchedEffect(openDialpadAtLaunch, currentRoute, tabNavRequest) {
         if (!appliedLaunchTab && tabNavRequest == null && openDialpadAtLaunch && currentRoute == NavDest.Home.route) {
             appliedLaunchTab = true
-            navController.navigate(NavDest.Keypad.route) {
-                popUpTo(NavDest.Home.route) { inclusive = true }
-                launchSingleTop = true
+            if (pagerState.currentPage != 1) {
+                pagerState.scrollToPage(1)
             }
         }
     }
@@ -937,9 +921,10 @@ fun IPDialApp(
         onTabNavHandled()
     }
 
-    // When reopened from background or launcher, return to the Home/History tab (or Keypad if configured).
+    // When reopened from background or launcher, return to the Home/History tab (or Keypad if configured),
+    // unless the user is actively completing SIM login / OTP entry.
     LaunchedEffect(reopenTrigger) {
-        if (reopenTrigger > 0 && tabNavRequest == null) {
+        if (reopenTrigger > 0 && tabNavRequest == null && !currentRoute.startsWith("operator_login")) {
             showMenuBottomSheet = false
             val targetRoute = if (openDialpadAtLaunch) NavDest.Keypad.route else NavDest.Home.route
             val targetPage = if (openDialpadAtLaunch) 1 else 0
@@ -1306,11 +1291,8 @@ fun MainPagerScreen(
                     onNavigateToAccounts = { navController.navigate(NavDest.Accounts.route) },
                     onEditBeforeCall = { number ->
                         vm.prefillDialer(number)
-                        navController.graph.let { graph ->
-                            navController.navigate(NavDest.Keypad.route) {
-                                popUpTo(graph.findStartDestination().id)
-                                launchSingleTop = true
-                            }
+                        coroutineScope.launch {
+                            pagerState.animateScrollToPage(1)
                         }
                     },
                     onOpenContactDetails = { contactId, number, displayName ->
@@ -1340,11 +1322,8 @@ fun MainPagerScreen(
                     },
                     onOpenInDialpad = { number ->
                         vm.prefillDialer(number)
-                        navController.graph.let { graph ->
-                            navController.navigate(NavDest.Keypad.route) {
-                                popUpTo(graph.findStartDestination().id)
-                                launchSingleTop = true
-                            }
+                        coroutineScope.launch {
+                            pagerState.animateScrollToPage(1)
                         }
                     },
                     onOpenContactStats = { contact ->
@@ -1376,6 +1355,7 @@ fun AppNavHost(
     innerPadding: PaddingValues,
     onOpenMenu: () -> Unit
 ) {
+    val coroutineScope = rememberCoroutineScope()
     NavHost(
         navController = navController,
         startDestination = NavDest.Home.route,
@@ -1544,11 +1524,12 @@ fun AppNavHost(
                 onBack = { navController.popBackStack() },
                 onOpenInDialpad = { dialNumber ->
                     vm.prefillDialer(dialNumber)
-                    navController.graph.let { graph ->
-                        navController.navigate(NavDest.Keypad.route) {
-                            popUpTo(graph.findStartDestination().id)
-                            launchSingleTop = true
-                        }
+                    navController.popBackStack(
+                        route = navController.graph.findStartDestination().route ?: NavDest.Home.route,
+                        inclusive = false
+                    )
+                    coroutineScope.launch {
+                        pagerState.scrollToPage(1)
                     }
                 },
                 onOpenStats = { statsContactId, statsNumber, statsTitle ->

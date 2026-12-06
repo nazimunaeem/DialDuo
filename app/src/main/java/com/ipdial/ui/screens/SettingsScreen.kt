@@ -32,6 +32,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -43,6 +44,7 @@ import com.ipdial.ui.components.IPDialTopBar
 import com.ipdial.ui.SipViewModel
 import com.ipdial.ui.theme.LocalGlassMode
 import com.ipdial.ui.theme.glass
+import com.ipdial.util.AppShareHelper
 import com.ipdial.util.UpdateChecker
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -293,16 +295,7 @@ fun SettingsScreen(
         }
     }
 
-    val currentVersion = remember {
-        try {
-            val pm = context.packageManager
-            val pkgName = context.packageName
-            pm.getPackageInfo(pkgName, 0)?.versionName ?: "1.0"
-        }
-        catch (e: Exception) {
-            "1.0"
-        }
-    }
+    val currentVersion = remember { UpdateChecker.getCurrentVersionName(context) }
 
     var checkingUpdate by remember { mutableStateOf(false) }
     var updateRelease by remember { mutableStateOf<UpdateChecker.GitHubRelease?>(null) }
@@ -401,11 +394,12 @@ fun SettingsScreen(
     }
 
     if (showUpdateDialog) {
-        val release = updateRelease ?: return
-        com.ipdial.ui.components.AppUpdateDialog(
-            release = release,
-            onDismiss = { showUpdateDialog = false }
-        )
+        updateRelease?.let { release ->
+            com.ipdial.ui.components.AppUpdateDialog(
+                release = release,
+                onDismiss = { showUpdateDialog = false }
+            )
+        }
     }
 
     Scaffold(
@@ -917,21 +911,48 @@ fun SettingsScreen(
                     title = "Check for Updates",
                     subtitle = if (checkingUpdate) "Checking…" else "Current version: $currentVersion",
                     trailing = { if (checkingUpdate) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp) },
+                    modifier = Modifier.testTag("settings_check_updates_row"),
                     onClick = {
                         if (!checkingUpdate) {
                             checkingUpdate = true
                             scope.launch {
-                                val release = UpdateChecker.checkForUpdates(currentVersion)
-                                checkingUpdate = false
-                                if (release != null) {
-                                    updateRelease = release
-                                    showUpdateDialog = true
-                                } else {
-                                    android.widget.Toast.makeText(context, "You're on the latest version!", android.widget.Toast.LENGTH_SHORT).show()
+                                when (val result = UpdateChecker.checkForUpdateStatus(currentVersion)) {
+                                    is UpdateChecker.UpdateCheckResult.UpdateAvailable -> {
+                                        checkingUpdate = false
+                                        updateRelease = result.release
+                                        showUpdateDialog = true
+                                    }
+                                    is UpdateChecker.UpdateCheckResult.UpToDate -> {
+                                        checkingUpdate = false
+                                        UpdateChecker.cleanupCachedUpdates(context)
+                                        android.widget.Toast.makeText(
+                                            context,
+                                            "You're on the latest version ($currentVersion)!",
+                                            android.widget.Toast.LENGTH_SHORT
+                                        ).show()
+                                    }
+                                    is UpdateChecker.UpdateCheckResult.Error -> {
+                                        checkingUpdate = false
+                                        android.widget.Toast.makeText(
+                                            context,
+                                            result.message,
+                                            android.widget.Toast.LENGTH_SHORT
+                                        ).show()
+                                    }
                                 }
                             }
                         }
                     }
+                )
+            }
+
+            item {
+                SettingsRow(
+                    icon = Icons.Default.Share,
+                    title = "Share App",
+                    subtitle = "Share DialDuo download link with friends",
+                    modifier = Modifier.testTag("settings_share_app_row"),
+                    onClick = { AppShareHelper.shareApp(context) }
                 )
             }
 
@@ -1171,6 +1192,7 @@ fun SettingsRow(
     title: String,
     subtitle: String? = null,
     trailing: @Composable (() -> Unit)? = null,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
     val isGlass = LocalGlassMode.current != com.ipdial.ui.theme.GlassMode.None
@@ -1182,8 +1204,9 @@ fun SettingsRow(
             colors = CardDefaults.cardColors(
                 containerColor = Color.Transparent
             ),
-            modifier = Modifier
+            modifier = modifier
                 .fillMaxWidth()
+                .heightIn(min = 48.dp)
                 .padding(horizontal = 12.dp, vertical = 4.dp)
                 .glass(RoundedCornerShape(14.dp))
         ) {
@@ -1218,8 +1241,9 @@ fun SettingsRow(
     } else {
         Surface(
             color = MaterialTheme.colorScheme.surface,
-            modifier = Modifier
+            modifier = modifier
                 .fillMaxWidth()
+                .heightIn(min = 48.dp)
                 .clickableWithRipple { onClick() }
         ) {
             Row(

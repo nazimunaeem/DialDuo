@@ -27,7 +27,7 @@ object TeletalkApiClient {
         password: String
     ): TeletalkApiResult<TeletalkAuthResult> = withContext(Dispatchers.IO) {
         val localMsisdn = TeletalkHtmlParser.normalizeMsisdn(rawMsisdn)
-            ?: return@withContext TeletalkApiResult.Failure("Enter a valid Teletalk mobile number (e.g. 015XXXXXXXX).")
+            ?: return@withContext TeletalkApiResult.Failure("Enter a valid 11-digit mobile number (e.g. 01XXXXXXXXX).")
         if (password.isBlank()) {
             return@withContext TeletalkApiResult.Failure("Teletalk password is required.")
         }

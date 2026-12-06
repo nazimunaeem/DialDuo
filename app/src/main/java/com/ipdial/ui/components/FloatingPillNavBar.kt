@@ -249,14 +249,12 @@ fun FloatingPillNavBar(
                                             pagerState.animateScrollToPage(index)
                                         }
                                     } else {
-                                        navController.graph.let { graph ->
-                                            navController.navigate(item.route) {
-                                                popUpTo(graph.findStartDestination().id) {
-                                                    saveState = true
-                                                }
-                                                launchSingleTop = true
-                                                restoreState = true
-                                            }
+                                        navController.popBackStack(
+                                            route = navController.graph.findStartDestination().route ?: NavDest.Home.route,
+                                            inclusive = false
+                                        )
+                                        coroutineScope.launch {
+                                            pagerState.scrollToPage(index)
                                         }
                                     }
                                 },
