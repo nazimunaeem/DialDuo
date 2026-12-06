@@ -26,6 +26,7 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Sms
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -44,6 +45,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -66,6 +68,12 @@ import com.ipdial.data.robi.RobiLineUiState
 import com.ipdial.data.teletalk.TeletalkHtmlParser
 import com.ipdial.data.teletalk.TeletalkLineAccount
 import com.ipdial.data.teletalk.TeletalkLineUiState
+import com.ipdial.ui.theme.ConfigureGlassSheetWindow
+import com.ipdial.ui.theme.GlassAdaptiveButton
+import com.ipdial.ui.theme.GlassMode
+import com.ipdial.ui.theme.LocalGlassMode
+import com.ipdial.ui.theme.glassMenuContainerColor
+import com.ipdial.ui.theme.glassMenuScrimColor
 
 private val BanglalinkDetailAccent = Color(0xFFEA580C)
 
@@ -111,11 +119,23 @@ fun BalanceLineDetailSheet(
     onRemoveRobi: (String) -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val glassMode = LocalGlassMode.current
+    val isGlass = glassMode != GlassMode.None
+    val sheetBgColor = glassMenuContainerColor(glassMode, BottomSheetDefaults.ContainerColor)
+    val sheetScrimColor = glassMenuScrimColor(glassMode, BottomSheetDefaults.ScrimColor)
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        sheetState = sheetState
+        sheetState = sheetState,
+        containerColor = sheetBgColor,
+        scrimColor = sheetScrimColor,
+        tonalElevation = 0.dp,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
     ) {
+        ConfigureGlassSheetWindow(
+            isLightBackground = sheetBgColor.luminance() > 0.5f,
+            enableGlassBlur = isGlass
+        )
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -742,10 +762,10 @@ private fun SheetActionRow(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Button(
+        GlassAdaptiveButton(
             onClick = onReload,
             enabled = !isLoading,
-            colors = ButtonDefaults.buttonColors(containerColor = accent),
+            accentColor = accent,
             modifier = Modifier
                 .weight(1f)
                 .minimumInteractiveComponentSize()
@@ -755,8 +775,9 @@ private fun SheetActionRow(
             Spacer(Modifier.width(6.dp))
             Text(if (isLoading) "Loading..." else "Reload")
         }
-        OutlinedButton(
+        GlassAdaptiveButton(
             onClick = onReauth,
+            outlined = true,
             modifier = Modifier
                 .minimumInteractiveComponentSize()
                 .testTag("sheet_reauth_button")

@@ -29,10 +29,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import com.ipdial.ui.SipViewModel
 import com.ipdial.ui.screens.clickableNoRipple
+import com.ipdial.ui.theme.GlassAdaptiveButton
 import com.ipdial.ui.theme.GlassBlurredButtonBackdrop
 import com.ipdial.ui.theme.GlassMode
 import com.ipdial.ui.theme.LocalGlassMode
@@ -84,8 +87,18 @@ fun InCallDialpad(vm: SipViewModel, onHide: () -> Unit) {
             }
         }
 
-        TextButton(onClick = onHide) {
-            Text("Hide keypad")
+        if (isGlass) {
+            GlassAdaptiveButton(
+                onClick = onHide,
+                tonal = true,
+                modifier = Modifier.padding(bottom = 8.dp)
+            ) {
+                Text("Hide keypad")
+            }
+        } else {
+            TextButton(onClick = onHide) {
+                Text("Hide keypad")
+            }
         }
 
         val keys = listOf(
@@ -114,7 +127,7 @@ fun InCallDialpad(vm: SipViewModel, onHide: () -> Unit) {
                             ) {
                                 GlassBlurredButtonBackdrop(
                                     shape = shape,
-                                    modifier = Modifier.matchParentSize(),
+                                    modifier = Modifier.matchParentSize().zIndex(0f),
                                     fillBlurRadius = 10.dp,
                                     edgeBlurRadius = 14.dp,
                                     rimBlurRadius = 3.dp
@@ -123,6 +136,7 @@ fun InCallDialpad(vm: SipViewModel, onHide: () -> Unit) {
                                     contentAlignment = Alignment.Center,
                                     modifier = Modifier
                                         .matchParentSize()
+                                        .zIndex(1f)
                                         .clip(shape)
                                         .clickableNoRipple {
                                             dtmfString += digit
@@ -131,7 +145,7 @@ fun InCallDialpad(vm: SipViewModel, onHide: () -> Unit) {
                                 ) {
                                     Text(
                                         digit,
-                                        style = keyStyle,
+                                        style = keyStyle.copy(fontWeight = FontWeight.Light),
                                         color = MaterialTheme.colorScheme.onBackground
                                     )
                                 }

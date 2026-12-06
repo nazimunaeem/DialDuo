@@ -78,6 +78,7 @@ import com.ipdial.ui.components.TopContactStat
 import com.ipdial.ui.components.filterHistoryForTarget
 import com.ipdial.ui.components.formatStatsDuration
 import com.ipdial.ui.components.matchesContactNumbers
+import com.ipdial.ui.theme.GlassAdaptiveButton
 import com.ipdial.ui.theme.GlassMode
 import com.ipdial.ui.theme.LocalGlassMode
 import com.ipdial.ui.theme.glass
@@ -626,7 +627,7 @@ private fun MonthYearPickerDialog(
                             Text("Cancel")
                         }
                         if (mode == StatsPeriodMode.YEAR) {
-                            Button(
+                            GlassAdaptiveButton(
                                 onClick = { onConfirm(pickerYear, pickerMonth) },
                                 modifier = Modifier.heightIn(min = 48.dp)
                             ) {
@@ -697,7 +698,7 @@ private fun EmptyStatsCard(
                         }
                     }
                     if (hasAnyHistory) {
-                        Button(onClick = onJumpToLatest) {
+                        GlassAdaptiveButton(onClick = onJumpToLatest) {
                             Text("Jump to Latest Activity")
                         }
                     }

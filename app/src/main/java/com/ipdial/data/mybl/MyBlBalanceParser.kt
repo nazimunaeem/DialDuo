@@ -163,10 +163,7 @@ object MyBlBalanceParser {
 
         val mainBalanceRaw = findMainBalanceText(payload)
         val mainBalanceText = formatCurrencyIfNumeric(mainBalanceRaw)
-        val expiryText = findFirstStringDeep(
-            payload,
-            listOf("expiry_date", "valid_till", "expire_date", "expired_at", "validity", "expiry")
-        ).orEmpty()
+        val expiryText = findMainBalanceExpiry(payload)
         val connectionType = findFirstStringDeep(
             payload,
             listOf("connection_type", "account_type", "sim_type", "user_type", "package_name", "plan_name")
@@ -291,6 +288,8 @@ object MyBlBalanceParser {
     }
 
     private val IGNORED_KEYS = setOf("status", "status_code", "code", "success", "message", "msg")
+    private val NON_BALANCE_CONTAINERS = setOf("paygo", "threshold", "roaming_balance", "roaming", "rate_cutter")
+    private val EXPIRY_KEYS = listOf("expiry_date", "valid_till", "expire_date", "expired_at", "expires_in", "validity", "expiry")
 
     private fun parseObject(jsonBody: String): JsonObject? {
         if (jsonBody.isBlank()) return null
@@ -319,6 +318,7 @@ object MyBlBalanceParser {
             "core_balance",
             "account_balance",
             "total_balance",
+            "remaining_balance",
             "balance_text",
             "balance",
             "main",
@@ -326,10 +326,33 @@ object MyBlBalanceParser {
             "amount"
         )
         for (key in candidateKeys) {
-            val el = findElement(obj, key) ?: continue
+            val el = findElement(obj, key, excludedContainers = NON_BALANCE_CONTAINERS) ?: continue
             extractPrimaryValueText(el)?.let { if (it.isNotBlank()) return it }
         }
         return ""
+    }
+
+    private fun findMainBalanceExpiry(payload: JsonObject): String {
+        val topExpiry = findFirstStringShallow(payload, EXPIRY_KEYS)?.takeUnless { it.startsWith("9999-") }
+        if (!topExpiry.isNullOrBlank()) return topExpiry
+
+        val balanceObj = payload.get("balance")?.takeIf { it.isJsonObject }?.asJsonObject
+        if (balanceObj != null) {
+            val nestedBalanceObj = balanceObj.get("remaining_balance")?.takeIf { it.isJsonObject }?.asJsonObject
+                ?: balanceObj.get("main_balance")?.takeIf { it.isJsonObject }?.asJsonObject
+            if (nestedBalanceObj != null) {
+                findFirstStringShallow(nestedBalanceObj, EXPIRY_KEYS)
+                    ?.takeUnless { it.startsWith("9999-") }
+                    ?.let { return it }
+            }
+            findFirstStringShallow(balanceObj, EXPIRY_KEYS)
+                ?.takeUnless { it.startsWith("9999-") }
+                ?.let { return it }
+        }
+
+        return findFirstStringDeep(payload, EXPIRY_KEYS)
+            ?.takeUnless { it.startsWith("9999-") }
+            .orEmpty()
     }
 
     private fun collectSectionPacks(
@@ -339,7 +362,7 @@ object MyBlBalanceParser {
         outPacks: MutableList<MyBlBalancePack>,
         outSummaries: MutableList<String>
     ) {
-        val elem = findElement(payload, key) ?: return
+        val elem = findElement(payload, key, excludedContainers = NON_BALANCE_CONTAINERS) ?: return
         val unitDefault = when (category) {
             MyBlBalanceCategory.INTERNET -> "MB"
             MyBlBalanceCategory.VOICE -> "Min"
@@ -350,15 +373,17 @@ object MyBlBalanceParser {
             elem.isJsonPrimitive -> {
                 val raw = elem.asString.trim()
                 if (raw.isNotEmpty()) {
-                    val formatted = appendUnitIfNumeric(raw, unitDefault)
+                    val formatted = formatPackAmount(raw, unitDefault, category)
                     outSummaries.add(formatted)
                 }
             }
             elem.isJsonObject -> {
                 val obj = elem.asJsonObject
-                val amount = extractAmountWithUnit(obj, unitDefault)
-                val expiry = findFirstStringShallow(obj, listOf("expiry_date", "valid_till", "expire_date", "validity", "expiry")).orEmpty()
-                val title = findFirstStringShallow(obj, listOf("title", "name", "pack_name", "label"))
+                val amount = extractAmountWithUnit(obj, unitDefault, category)
+                val expiry = findFirstStringShallow(obj, EXPIRY_KEYS)
+                    ?.takeUnless { it.startsWith("9999-") }
+                    .orEmpty()
+                val title = findFirstStringShallow(obj, listOf("package_name", "title", "name", "pack_name", "label"))
                     ?.ifBlank { null }
                     ?: defaultCategoryTitle(category)
                 if (amount.isNotBlank()) {
@@ -387,12 +412,19 @@ object MyBlBalanceParser {
                 }
             }
             elem.isJsonArray -> {
+                val sectionPacks = mutableListOf<MyBlBalancePack>()
+                val rawEntries = mutableListOf<Pair<Double, String>>()
                 elem.asJsonArray.forEach { item ->
                     parseGenericPackElement(item, null, category)?.let { pack ->
+                        sectionPacks.add(pack)
                         outPacks.add(pack)
-                        if (outSummaries.isEmpty()) {
-                            outSummaries.add(pack.amountText)
-                        }
+                        parseNumericValueAndUnit(item, unitDefault)?.let { rawEntries.add(it) }
+                    }
+                }
+                if (outSummaries.isEmpty() && sectionPacks.isNotEmpty()) {
+                    val summed = formatSummedSectionTotal(rawEntries, sectionPacks, category)
+                    if (summed.isNotBlank()) {
+                        outSummaries.add(summed)
                     }
                 }
             }
@@ -419,7 +451,7 @@ object MyBlBalanceParser {
         val obj = elem.asJsonObject
         val title = findFirstStringShallow(
             obj,
-            listOf("title", "name", "pack_name", "bundle_name", "display_name", "label", "type", "balance_type")
+            listOf("package_name", "title", "name", "pack_name", "bundle_name", "display_name", "label", "type", "balance_type")
         )?.ifBlank { null } ?: fallbackTitle ?: "Balance"
         val cat = forcedCategory ?: inferCategory("$title ${findFirstStringShallow(obj, listOf("unit", "category")).orEmpty()}")
         val defaultUnit = when (cat) {
@@ -428,14 +460,39 @@ object MyBlBalanceParser {
             MyBlBalanceCategory.SMS -> "SMS"
             else -> ""
         }
-        val amountText = extractAmountWithUnit(obj, defaultUnit)
-        if (amountText.isBlank()) return null
-        val total = findFirstStringShallow(obj, listOf("total", "total_volume", "total_amount", "original"))
-        val subtitle = if (!total.isNullOrBlank()) "of ${appendUnitIfNumeric(total, defaultUnit)}" else ""
-        val expiry = findFirstStringShallow(
+        val rawRemaining = findFirstStringShallow(
             obj,
-            listOf("expiry_date", "valid_till", "expire_date", "expired_at", "validity", "expiry")
+            listOf(
+                "remaining_text",
+                "balance_text",
+                "amount_text",
+                "remaining",
+                "available",
+                "remaining_balance",
+                "balance",
+                "value",
+                "amount",
+                "total",
+                "volume"
+            )
         ).orEmpty()
+        if (rawRemaining.isBlank()) return null
+
+        val rawTotal = findFirstStringShallow(obj, listOf("total", "total_volume", "total_amount", "original"))
+        val remNum = rawRemaining.toDoubleOrNull()
+        val totalNum = rawTotal?.toDoubleOrNull()
+        // Skip Banglalink 0/0 placeholder slots (e.g. BONUS with remaining=0 and total=0)
+        if (remNum != null && remNum <= 0.0 && (totalNum == null || totalNum <= 0.0)) {
+            return null
+        }
+
+        val explicitUnit = findFirstStringShallow(obj, listOf("unit", "uom", "measure_unit")).orEmpty()
+        val unitToUse = explicitUnit.ifBlank { defaultUnit }
+        val amountText = formatPackAmount(rawRemaining, unitToUse, cat)
+        val subtitle = if (!rawTotal.isNullOrBlank()) "of ${formatPackAmount(rawTotal, unitToUse, cat)}" else ""
+        val expiry = findFirstStringShallow(obj, EXPIRY_KEYS)
+            ?.takeUnless { it.startsWith("9999-") }
+            .orEmpty()
 
         return MyBlBalancePack(
             title = title,
@@ -450,7 +507,11 @@ object MyBlBalanceParser {
         )
     }
 
-    private fun extractAmountWithUnit(obj: JsonObject, defaultUnit: String): String {
+    private fun extractAmountWithUnit(
+        obj: JsonObject,
+        defaultUnit: String,
+        category: MyBlBalanceCategory = MyBlBalanceCategory.OTHER
+    ): String {
         val rawAmount = findFirstStringShallow(
             obj,
             listOf(
@@ -470,7 +531,75 @@ object MyBlBalanceParser {
         if (rawAmount.isBlank()) return ""
         val explicitUnit = findFirstStringShallow(obj, listOf("unit", "uom", "measure_unit")).orEmpty()
         val unitToUse = explicitUnit.ifBlank { defaultUnit }
-        return appendUnitIfNumeric(rawAmount, unitToUse)
+        return formatPackAmount(rawAmount, unitToUse, category)
+    }
+
+    private fun formatPackAmount(raw: String, unit: String, category: MyBlBalanceCategory): String {
+        val trimmed = raw.trim()
+        val num = trimmed.toDoubleOrNull() ?: return appendUnitIfNumeric(trimmed, unit)
+        if (category == MyBlBalanceCategory.INTERNET && unit.equals("MB", ignoreCase = true) && num >= 3072.0) {
+            return String.format(Locale.US, "%.2f GB", num / 1024.0)
+        }
+        return appendUnitIfNumeric(trimmed, unit)
+    }
+
+    private fun parseNumericValueAndUnit(elem: JsonElement, defaultUnit: String): Pair<Double, String>? {
+        if (!elem.isJsonObject) return null
+        val obj = elem.asJsonObject
+        val raw = findFirstStringShallow(
+            obj,
+            listOf("remaining", "available", "remaining_balance", "balance", "value", "amount", "total", "volume")
+        ) ?: return null
+        val num = raw.toDoubleOrNull() ?: return null
+        val unit = findFirstStringShallow(obj, listOf("unit", "uom", "measure_unit"))?.ifBlank { null } ?: defaultUnit
+        return num to unit
+    }
+
+    private fun formatSummedSectionTotal(
+        entries: List<Pair<Double, String>>,
+        sectionPacks: List<MyBlBalancePack>,
+        category: MyBlBalanceCategory
+    ): String {
+        if (entries.size <= 1) {
+            return sectionPacks.firstOrNull()?.amountText.orEmpty()
+        }
+        return when (category) {
+            MyBlBalanceCategory.INTERNET -> {
+                val totalMb = entries.sumOf { (value, unit) ->
+                    when (unit.uppercase(Locale.US)) {
+                        "GB" -> value * 1024.0
+                        "TB" -> value * 1024.0 * 1024.0
+                        "KB" -> value / 1024.0
+                        else -> value
+                    }
+                }
+                if (totalMb >= 3072.0 || entries.any { it.second.equals("GB", ignoreCase = true) }) {
+                    String.format(Locale.US, "%.2f GB", totalMb / 1024.0)
+                } else {
+                    formatCompactNumber(totalMb) + " MB"
+                }
+            }
+            MyBlBalanceCategory.VOICE -> {
+                val totalMin = entries.sumOf { (value, _) -> value }
+                val preferredUnit = entries.firstOrNull()?.second?.ifBlank { null } ?: "Min"
+                "${formatCompactNumber(totalMin)} $preferredUnit"
+            }
+            MyBlBalanceCategory.SMS -> {
+                val totalSms = entries.sumOf { (value, _) -> value }
+                val preferredUnit = entries.firstOrNull()?.second?.ifBlank { null } ?: "SMS"
+                "${formatCompactNumber(totalSms)} $preferredUnit"
+            }
+            else -> sectionPacks.firstOrNull()?.amountText.orEmpty()
+        }
+    }
+
+    private fun formatCompactNumber(value: Double): String {
+        val rounded = kotlin.math.round(value)
+        return if (kotlin.math.abs(value - rounded) < 0.005) {
+            rounded.toLong().toString()
+        } else {
+            String.format(Locale.US, "%.2f", value)
+        }
     }
 
     private fun findScalarTotal(obj: JsonObject, keys: List<String>, defaultUnit: String): String {
@@ -478,7 +607,7 @@ object MyBlBalanceParser {
         return appendUnitIfNumeric(raw, defaultUnit)
     }
 
-    private fun extractPrimaryValueText(el: JsonElement): String? {
+    private fun extractPrimaryValueText(el: JsonElement, depth: Int = 0): String? {
         return when {
             el.isJsonPrimitive -> el.asString.trim().takeIf { it.isNotEmpty() }
             el.isJsonObject -> {
@@ -487,7 +616,14 @@ object MyBlBalanceParser {
                     obj,
                     listOf("balance_text", "text", "remaining", "amount", "balance", "value", "total", "available")
                 )
-                scalar?.trim()?.takeIf { it.isNotEmpty() }
+                if (!scalar.isNullOrBlank()) return scalar
+                if (depth < 2) {
+                    for (nestedKey in listOf("remaining_balance", "main_balance", "core_balance", "account_balance", "available_balance")) {
+                        val nested = obj.get(nestedKey)?.takeIf { !it.isJsonNull } ?: continue
+                        extractPrimaryValueText(nested, depth + 1)?.let { return it }
+                    }
+                }
+                null
             }
             else -> null
         }
@@ -495,7 +631,7 @@ object MyBlBalanceParser {
 
     private fun formatByCategory(raw: String, category: MyBlBalanceCategory): String = when (category) {
         MyBlBalanceCategory.MAIN, MyBlBalanceCategory.LOAN -> formatCurrencyIfNumeric(raw)
-        MyBlBalanceCategory.INTERNET -> appendUnitIfNumeric(raw, "MB")
+        MyBlBalanceCategory.INTERNET -> formatPackAmount(raw, "MB", MyBlBalanceCategory.INTERNET)
         MyBlBalanceCategory.VOICE -> appendUnitIfNumeric(raw, "Min")
         MyBlBalanceCategory.SMS -> appendUnitIfNumeric(raw, "SMS")
         MyBlBalanceCategory.OTHER -> raw
@@ -550,9 +686,14 @@ object MyBlBalanceParser {
                 part.replaceFirstChar { ch -> if (ch.isLowerCase()) ch.titlecase(Locale.US) else ch.toString() }
             }
 
-    private fun findElement(root: JsonObject, key: String): JsonElement? {
+    private fun findElement(
+        root: JsonObject,
+        key: String,
+        excludedContainers: Set<String> = emptySet()
+    ): JsonElement? {
         root.get(key)?.takeIf { !it.isJsonNull }?.let { return it }
-        for ((_, value) in root.entrySet()) {
+        for ((entryKey, value) in root.entrySet()) {
+            if (entryKey in excludedContainers) continue
             if (value.isJsonObject) {
                 value.asJsonObject.get(key)?.takeIf { !it.isJsonNull }?.let { return it }
             }
@@ -562,7 +703,7 @@ object MyBlBalanceParser {
 
     private fun findFirstScalarText(obj: JsonObject, keys: List<String>): String? {
         for (k in keys) {
-            val el = findElement(obj, k) ?: continue
+            val el = findElement(obj, k, excludedContainers = NON_BALANCE_CONTAINERS) ?: continue
             if (el.isJsonPrimitive) {
                 val txt = el.asString.trim()
                 if (txt.isNotEmpty()) return txt
@@ -599,7 +740,8 @@ object MyBlBalanceParser {
                     if (!firstPrimitive.isNullOrEmpty()) return firstPrimitive
                 }
             }
-            for ((_, child) in curr.entrySet()) {
+            for ((entryKey, child) in curr.entrySet()) {
+                if (entryKey in NON_BALANCE_CONTAINERS) continue
                 when {
                     child.isJsonObject -> queue.add(child.asJsonObject)
                     child.isJsonArray -> child.asJsonArray.forEach { item ->

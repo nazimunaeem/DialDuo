@@ -92,9 +92,11 @@ import com.ipdial.ui.screens.balance.RobiAccent
 import com.ipdial.ui.screens.balance.RobiVerificationCard
 import com.ipdial.ui.screens.balance.TeletalkAccent
 import com.ipdial.ui.screens.balance.TeletalkLoginCard
+import com.ipdial.ui.theme.GlassAdaptiveButton
 import com.ipdial.ui.theme.GlassMode
 import com.ipdial.ui.theme.LocalGlassMode
 import com.ipdial.ui.theme.glass
+import com.ipdial.ui.theme.glassColoredButtonContentColor
 
 enum class SimOperatorOption(
     val id: String,
@@ -692,22 +694,23 @@ private fun BanglalinkLoginCard(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                OutlinedButton(
+                                GlassAdaptiveButton(
                                     onClick = {
                                         otpCode = ""
                                         onResetOtpFlow()
                                     },
                                     enabled = !isLoading && !isSendingOtp,
+                                    outlined = true,
                                     modifier = Modifier
                                         .minimumInteractiveComponentSize()
                                         .testTag("mybl_resend_otp_button")
                                 ) {
                                     Text("Change")
                                 }
-                                Button(
+                                GlassAdaptiveButton(
                                     onClick = { onLoginWithOtp(msisdn, otpCode) },
                                     enabled = !isLoading && otpCode.trim().length >= 4,
-                                    colors = ButtonDefaults.buttonColors(containerColor = blColor),
+                                    accentColor = blColor,
                                     modifier = Modifier
                                         .weight(1f)
                                         .minimumInteractiveComponentSize()
@@ -715,7 +718,7 @@ private fun BanglalinkLoginCard(
                                 ) {
                                     if (isLoading) {
                                         CircularProgressIndicator(
-                                            color = Color.White,
+                                            color = glassColoredButtonContentColor(blColor),
                                             strokeWidth = 2.dp,
                                             modifier = Modifier.size(18.dp)
                                         )
@@ -728,10 +731,10 @@ private fun BanglalinkLoginCard(
                     }
 
                     if (otpSentToMsisdn == null) {
-                        Button(
+                        GlassAdaptiveButton(
                             onClick = { onSendOtp(msisdn) },
                             enabled = !isSendingOtp && !isLoading && msisdn.isNotBlank(),
-                            colors = ButtonDefaults.buttonColors(containerColor = blColor),
+                            accentColor = blColor,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .bringIntoViewRequester(msisdnSubmitBringIntoView)
@@ -740,7 +743,7 @@ private fun BanglalinkLoginCard(
                         ) {
                             if (isSendingOtp) {
                                 CircularProgressIndicator(
-                                    color = Color.White,
+                                    color = glassColoredButtonContentColor(blColor),
                                     strokeWidth = 2.dp,
                                     modifier = Modifier.size(18.dp)
                                 )
@@ -799,10 +802,10 @@ private fun BanglalinkLoginCard(
                                 .testTag("mybl_password_input")
                         )
 
-                        Button(
+                        GlassAdaptiveButton(
                             onClick = { onLoginWithPassword(msisdn, password) },
                             enabled = !isLoading && msisdn.isNotBlank() && password.isNotBlank(),
-                            colors = ButtonDefaults.buttonColors(containerColor = blColor),
+                            accentColor = blColor,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .minimumInteractiveComponentSize()
@@ -810,7 +813,7 @@ private fun BanglalinkLoginCard(
                         ) {
                             if (isLoading) {
                                 CircularProgressIndicator(
-                                    color = Color.White,
+                                    color = glassColoredButtonContentColor(blColor),
                                     strokeWidth = 2.dp,
                                     modifier = Modifier.size(18.dp)
                                 )

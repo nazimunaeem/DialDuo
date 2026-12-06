@@ -39,6 +39,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.zIndex
 import com.ipdial.data.model.CallSession
 import com.ipdial.data.model.CallState
 import com.ipdial.data.model.IncomingCallMode
@@ -53,6 +54,7 @@ import com.ipdial.ui.theme.GlassCallBackdrop
 import com.ipdial.ui.theme.GlassColoredButtonBackdrop
 import com.ipdial.ui.theme.GlassMode
 import com.ipdial.ui.theme.LocalGlassMode
+import com.ipdial.ui.theme.glassColoredButtonContentColor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
@@ -337,8 +339,8 @@ fun IncomingCallScreen(
                     if (isGlass) {
                         GlassBlurredButtonBackdrop(
                             shape = RoundedCornerShape(40.dp),
-                            modifier = Modifier.matchParentSize(),
-                            alpha = 0.62f,
+                            modifier = Modifier.matchParentSize().zIndex(0f),
+                            alpha = 0.72f,
                             fillBlurRadius = 12.dp,
                             edgeBlurRadius = 18.dp,
                             rimBlurRadius = 3.dp
@@ -356,20 +358,30 @@ fun IncomingCallScreen(
                     )
 
                     Row(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 32.dp),
+                        modifier = Modifier.fillMaxWidth().zIndex(0.8f).padding(horizontal = 32.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
+                        val endCueColor = if (glassMode == GlassMode.Obsidian) Color(0xFFFDA4AF) else Color(0xFFBE123C)
+                        val answerCueColor = if (glassMode == GlassMode.Obsidian) Color(0xFF6EE7B7) else Color(0xFF047857)
                         Icon(
                             Icons.Default.CallEnd,
                             contentDescription = null,
-                            tint = if (offsetX < -40) EndRed else EndRed.copy(alpha = 0.4f),
+                            tint = if (isGlass) {
+                                endCueColor.copy(alpha = if (offsetX < -40) 1f else 0.78f)
+                            } else {
+                                if (offsetX < -40) EndRed else EndRed.copy(alpha = 0.4f)
+                            },
                             modifier = Modifier.size(32.dp).let { if (offsetX <= 0) it.graphicsLayer(scaleX = scale, scaleY = scale) else it }
                         )
                         Icon(
                             Icons.Default.Call,
                             contentDescription = null,
-                            tint = if (offsetX > 40) ForestGreen else ForestGreen.copy(alpha = 0.4f),
+                            tint = if (isGlass) {
+                                answerCueColor.copy(alpha = if (offsetX > 40) 1f else 0.78f)
+                            } else {
+                                if (offsetX > 40) ForestGreen else ForestGreen.copy(alpha = 0.4f)
+                            },
                             modifier = Modifier.size(32.dp).let { if (offsetX >= 0) it.graphicsLayer(scaleX = scale, scaleY = scale) else it }
                         )
                     }
@@ -447,22 +459,30 @@ fun IncomingCallScreen(
                                     offsetX < -40 -> GlassColoredButtonBackdrop(
                                         color = EndRed,
                                         shape = CircleShape,
-                                        modifier = Modifier.matchParentSize()
+                                        modifier = Modifier.matchParentSize().zIndex(0f)
                                     )
                                     offsetX > 40 -> GlassColoredButtonBackdrop(
                                         color = ForestGreen,
                                         shape = CircleShape,
-                                        modifier = Modifier.matchParentSize()
+                                        modifier = Modifier.matchParentSize().zIndex(0f)
                                     )
                                     else -> GlassBlurredButtonBackdrop(
                                         shape = CircleShape,
-                                        modifier = Modifier.matchParentSize(),
-                                        alpha = 0.78f,
+                                        modifier = Modifier.matchParentSize().zIndex(0f),
+                                        alpha = 0.84f,
                                         fillBlurRadius = 11.dp,
                                         edgeBlurRadius = 16.dp,
                                         rimBlurRadius = 3.dp
                                     )
                                 }
+                            }
+                            val sliderThumbTint = when {
+                                isGlass && offsetX < -40 -> glassColoredButtonContentColor(EndRed)
+                                isGlass && offsetX > 40 -> glassColoredButtonContentColor(ForestGreen)
+                                isGlass && glassMode == GlassMode.Obsidian -> Color(0xFF6EE7B7)
+                                isGlass -> Color(0xFF065F46)
+                                isDarkOrObsidian || offsetX < -40 || offsetX > 40 -> Color.White
+                                else -> ForestGreen
                             }
                             Icon(
                                 imageVector = when {
@@ -470,8 +490,8 @@ fun IncomingCallScreen(
                                     else -> Icons.Default.Call
                                 },
                                 contentDescription = null,
-                                tint = if (isDarkOrObsidian || offsetX < -40 || offsetX > 40) Color.White else ForestGreen,
-                                modifier = Modifier.size(36.dp)
+                                tint = sliderThumbTint,
+                                modifier = Modifier.zIndex(1f).size(36.dp)
                             )
                         }
                     }
@@ -491,6 +511,13 @@ fun IncomingCallScreen(
                     horizontalArrangement = Arrangement.spacedBy(64.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    val buttonLabelColor = if (showFullScreenPhoto) {
+                        Color.White.copy(alpha = 0.94f)
+                    } else if (isGlass) {
+                        MaterialTheme.colorScheme.onSurface.copy(alpha = 0.90f)
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    }
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Box(
                             contentAlignment = Alignment.Center,
@@ -500,13 +527,14 @@ fun IncomingCallScreen(
                                 GlassColoredButtonBackdrop(
                                     color = EndRed,
                                     shape = CircleShape,
-                                    modifier = Modifier.matchParentSize()
+                                    modifier = Modifier.matchParentSize().zIndex(0f)
                                 )
                             }
                             IconButton(
                                 onClick = { vm.hangup() },
                                 modifier = Modifier
                                     .matchParentSize()
+                                    .zIndex(1f)
                                     .then(
                                         if (isGlass) Modifier.clip(CircleShape)
                                         else Modifier.shadow(8.dp, CircleShape).clip(CircleShape).background(EndRed)
@@ -516,7 +544,7 @@ fun IncomingCallScreen(
                                 Icon(
                                     Icons.Default.CallEnd,
                                     contentDescription = "Decline",
-                                    tint = Color.White,
+                                    tint = glassColoredButtonContentColor(EndRed),
                                     modifier = Modifier.size(28.dp)
                                 )
                             }
@@ -524,8 +552,11 @@ fun IncomingCallScreen(
                         Spacer(Modifier.height(6.dp))
                         Text(
                             "Decline",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontWeight = FontWeight.Medium,
+                                letterSpacing = 0.25.sp
+                            ),
+                            color = buttonLabelColor
                         )
                     }
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -537,13 +568,14 @@ fun IncomingCallScreen(
                                 GlassColoredButtonBackdrop(
                                     color = ForestGreen,
                                     shape = CircleShape,
-                                    modifier = Modifier.matchParentSize()
+                                    modifier = Modifier.matchParentSize().zIndex(0f)
                                 )
                             }
                             IconButton(
                                 onClick = { vm.answerCall() },
                                 modifier = Modifier
                                     .matchParentSize()
+                                    .zIndex(1f)
                                     .then(
                                         if (isGlass) Modifier.clip(CircleShape)
                                         else Modifier.shadow(8.dp, CircleShape).clip(CircleShape).background(ForestGreen)
@@ -553,7 +585,7 @@ fun IncomingCallScreen(
                                 Icon(
                                     Icons.Default.Call,
                                     contentDescription = "Answer",
-                                    tint = Color.White,
+                                    tint = glassColoredButtonContentColor(ForestGreen),
                                     modifier = Modifier.size(28.dp)
                                 )
                             }
@@ -561,8 +593,11 @@ fun IncomingCallScreen(
                         Spacer(Modifier.height(6.dp))
                         Text(
                             "Answer",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontWeight = FontWeight.Medium,
+                                letterSpacing = 0.25.sp
+                            ),
+                            color = buttonLabelColor
                         )
                     }
                 }

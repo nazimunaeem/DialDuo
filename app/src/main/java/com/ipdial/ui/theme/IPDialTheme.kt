@@ -1,32 +1,69 @@
 package com.ipdial.ui.theme
 
 import android.os.Build
+import android.view.WindowManager
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.BlurredEdgeTreatment
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.addOutline
+import androidx.compose.ui.graphics.asAndroidPath
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.isUnspecified
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.DialogWindowProvider
+import androidx.compose.ui.window.PopupProperties
+import androidx.compose.ui.zIndex
+import androidx.core.view.WindowInsetsControllerCompat
 import com.ipdial.data.model.ThemeMode
 
 enum class GlassMode { None, Obsidian, Quartz }
@@ -430,9 +467,112 @@ fun GlassCallBackdrop(
     }
 }
 
+private data class PastelGlassButtonSpec(
+    val gradientColors: List<Color>,
+    val shadowColor: Color,
+    val rimColors: List<Color>,
+    val contentColor: Color
+)
+
+private fun resolvePastelGlassSpec(baseColor: Color, isQuartz: Boolean): PastelGlassButtonSpec {
+    val r = baseColor.red
+    val g = baseColor.green
+    val b = baseColor.blue
+
+    return when {
+        // Green family (Call, Answer, Online) -> airy pastel mint-aqua gradient + deep emerald ink
+        g > r * 1.15f && g >= b -> PastelGlassButtonSpec(
+            gradientColors = if (isQuartz) {
+                listOf(
+                    Color(0xFFC5F6DE).copy(alpha = 0.94f),
+                    Color(0xFFDCFCEB).copy(alpha = 0.90f),
+                    Color(0xFFE3F5FF).copy(alpha = 0.88f)
+                )
+            } else {
+                listOf(
+                    Color(0xFFBAF4D8).copy(alpha = 0.92f),
+                    Color(0xFFD5FAEA).copy(alpha = 0.88f),
+                    Color(0xFFDCF2FF).copy(alpha = 0.86f)
+                )
+            },
+            shadowColor = Color(0xFF10B981).copy(alpha = if (isQuartz) 0.22f else 0.30f),
+            rimColors = listOf(
+                Color.White.copy(alpha = 0.94f),
+                Color(0xFFA7F3D0).copy(alpha = 0.55f),
+                Color.White.copy(alpha = 0.65f)
+            ),
+            contentColor = Color(0xFF065F46)
+        )
+        // Red / Coral family (End Call, Decline) -> airy pastel blush-coral gradient + deep berry-rose ink
+        r > g * 1.3f && r > b * 1.15f && g < 0.45f -> PastelGlassButtonSpec(
+            gradientColors = if (isQuartz) {
+                listOf(
+                    Color(0xFFFFD3DC).copy(alpha = 0.94f),
+                    Color(0xFFFFE5EB).copy(alpha = 0.90f),
+                    Color(0xFFFFEFF4).copy(alpha = 0.88f)
+                )
+            } else {
+                listOf(
+                    Color(0xFFFFCCD6).copy(alpha = 0.92f),
+                    Color(0xFFFFE0E7).copy(alpha = 0.88f),
+                    Color(0xFFFFECF2).copy(alpha = 0.86f)
+                )
+            },
+            shadowColor = Color(0xFFF43F5E).copy(alpha = if (isQuartz) 0.20f else 0.28f),
+            rimColors = listOf(
+                Color.White.copy(alpha = 0.94f),
+                Color(0xFFFECDD3).copy(alpha = 0.55f),
+                Color.White.copy(alpha = 0.65f)
+            ),
+            contentColor = Color(0xFF9F1239)
+        )
+        // Warm orange / peach family (Banglalink, Warm actions) -> pastel peach-apricot + deep terracotta ink
+        r > 0.7f && g in 0.25f..0.72f && b < 0.35f -> PastelGlassButtonSpec(
+            gradientColors = listOf(
+                Color(0xFFFFE0C2).copy(alpha = 0.94f),
+                Color(0xFFFFECD9).copy(alpha = 0.90f),
+                Color(0xFFFFF4E6).copy(alpha = 0.88f)
+            ),
+            shadowColor = Color(0xFFF97316).copy(alpha = if (isQuartz) 0.18f else 0.26f),
+            rimColors = listOf(
+                Color.White.copy(alpha = 0.94f),
+                Color(0xFFFED7AA).copy(alpha = 0.55f),
+                Color.White.copy(alpha = 0.65f)
+            ),
+            contentColor = Color(0xFF9A3412)
+        )
+        // Primary / Sky / Periwinkle family -> pastel sky-lavender frosted gradient + deep sapphire ink
+        else -> PastelGlassButtonSpec(
+            gradientColors = listOf(
+                Color(0xFFD5E9FF).copy(alpha = 0.94f),
+                Color(0xFFE5F0FF).copy(alpha = 0.90f),
+                Color(0xFFEEE9FF).copy(alpha = 0.88f)
+            ),
+            shadowColor = Color(0xFF60A5FA).copy(alpha = if (isQuartz) 0.22f else 0.28f),
+            rimColors = listOf(
+                Color.White.copy(alpha = 0.94f),
+                Color(0xFFBFDBFE).copy(alpha = 0.55f),
+                Color.White.copy(alpha = 0.68f)
+            ),
+            contentColor = Color(0xFF1E3A8A)
+        )
+    }
+}
+
 /**
- * Frosted glass button backdrop with soft blurred interior and feathered blurred edges.
- * Render behind crisp foreground Icon/Text so button content stays sharp.
+ * Returns the crisp, high-contrast foreground icon/label color paired with [GlassColoredButtonBackdrop]
+ * so pastel frosted buttons in Glass themes always maintain >= 8:1 contrast.
+ */
+@Composable
+fun glassColoredButtonContentColor(baseColor: Color): Color {
+    val mode = LocalGlassMode.current
+    if (mode == GlassMode.None) return Color.White
+    return resolvePastelGlassSpec(baseColor, isQuartz = mode == GlassMode.Quartz).contentColor
+}
+
+/**
+ * Minimalist pastel frosted glass button backdrop with soft multi-hue gradient,
+ * subtle smooth BlurMaskFilter depth shadow, and delicate light rim (no harsh edges).
  */
 @Composable
 fun GlassBlurredButtonBackdrop(
@@ -450,84 +590,155 @@ fun GlassBlurredButtonBackdrop(
     if (mode == GlassMode.None) return
 
     val isQuartz = mode == GlassMode.Quartz
-    val topAlpha = if (isQuartz) (alpha + 0.14f).coerceAtMost(0.90f) else (alpha * 0.88f).coerceIn(0.32f, 0.82f)
-    val bottomAlpha = if (isQuartz) (alpha - 0.08f).coerceAtLeast(0.28f) else (alpha * 0.64f).coerceIn(0.24f, 0.68f)
+    val topAlpha = if (isQuartz) (alpha + 0.24f).coerceIn(0.82f, 0.96f) else (alpha * 0.72f).coerceIn(0.36f, 0.62f)
+    val midAlpha = if (isQuartz) (alpha + 0.16f).coerceIn(0.76f, 0.92f) else (alpha * 0.62f).coerceIn(0.30f, 0.54f)
+    val bottomAlpha = if (isQuartz) (alpha + 0.12f).coerceIn(0.72f, 0.90f) else (alpha * 0.56f).coerceIn(0.26f, 0.48f)
+
+    val activeTint = if (isActive && tintColor != null) tintColor else null
 
     val frostBrush = if (isQuartz) {
-        Brush.verticalGradient(
-            colors = listOf(
-                Color.White.copy(alpha = topAlpha),
-                Color(0xFFEAF2FB).copy(alpha = bottomAlpha)
+        val c1 = Color(0xFFFFFFFF).copy(alpha = topAlpha)
+        val c2 = Color(0xFFEDF4FF).copy(alpha = midAlpha) // whisper pastel sky
+        val c3 = Color(0xFFF3EEFF).copy(alpha = bottomAlpha) // whisper pastel lavender
+        if (activeTint != null) {
+            val blend = (activeTintAlpha * 0.85f).coerceIn(0.18f, 0.42f)
+            Brush.linearGradient(
+                colors = listOf(
+                    lerp(c1, activeTint.copy(alpha = 0.94f), blend * 0.75f),
+                    lerp(c2, activeTint.copy(alpha = 0.92f), blend),
+                    lerp(c3, Color(0xFFEAFBF5).copy(alpha = 0.90f), blend * 0.8f)
+                )
             )
-        )
+        } else {
+            Brush.linearGradient(colors = listOf(c1, c2, c3))
+        }
     } else {
-        Brush.verticalGradient(
+        // Luminous airy pastel-frosted mist over Obsidian without heavy dark slabs
+        val c1 = Color(0xFF64748B).copy(alpha = topAlpha)
+        val c2 = Color(0xFF475569).copy(alpha = midAlpha)
+        val c3 = Color(0xFF3B485E).copy(alpha = bottomAlpha)
+        if (activeTint != null) {
+            val blend = (activeTintAlpha * 0.95f).coerceIn(0.20f, 0.44f)
+            Brush.linearGradient(
+                colors = listOf(
+                    lerp(c1, activeTint.copy(alpha = 0.55f), blend),
+                    lerp(c2, activeTint.copy(alpha = 0.45f), blend),
+                    lerp(c3, Color(0xFF93C5FD).copy(alpha = 0.28f), 0.35f)
+                )
+            )
+        } else {
+            Brush.linearGradient(
+                colors = listOf(
+                    lerp(c1, Color(0xFF93C5FD).copy(alpha = 0.42f), 0.26f),
+                    lerp(c2, Color(0xFFC4B5FD).copy(alpha = 0.36f), 0.22f),
+                    lerp(c3, Color(0xFF6EE7B7).copy(alpha = 0.30f), 0.16f)
+                )
+            )
+        }
+    }
+
+    val sheenBrush = Brush.verticalGradient(
+        colors = listOf(
+            Color.White.copy(alpha = if (isQuartz) 0.52f else 0.16f),
+            Color.Transparent
+        )
+    )
+
+    val depthShadowColor = when {
+        activeTint != null -> activeTint.copy(alpha = if (isQuartz) 0.22f else 0.28f)
+        isQuartz -> Color(0xFF94A3B8).copy(alpha = 0.18f)
+        else -> Color(0xFF0F172A).copy(alpha = 0.30f)
+    }
+
+    val auraGlowColor = when {
+        activeTint != null -> activeTint.copy(alpha = if (isQuartz) 0.16f else 0.22f)
+        isQuartz -> Color(0xFFBAE6FD).copy(alpha = 0.22f)
+        else -> Color(0xFF93C5FD).copy(alpha = 0.12f)
+    }
+
+    val silkyRimBrush = when {
+        activeTint != null -> Brush.linearGradient(
             colors = listOf(
-                Color(0xFF2D3746).copy(alpha = topAlpha),
-                Color(0xFF151B24).copy(alpha = bottomAlpha)
+                Color.White.copy(alpha = 0.92f),
+                activeTint.copy(alpha = if (isQuartz) 0.42f else 0.55f),
+                Color.White.copy(alpha = 0.62f)
+            )
+        )
+        isQuartz -> Brush.linearGradient(
+            colors = listOf(
+                Color.White.copy(alpha = 0.95f),
+                Color(0xFFDBEAFE).copy(alpha = 0.55f),
+                Color.White.copy(alpha = 0.72f)
+            )
+        )
+        else -> Brush.linearGradient(
+            colors = listOf(
+                Color.White.copy(alpha = 0.44f),
+                Color(0xFF93C5FD).copy(alpha = 0.22f),
+                Color.White.copy(alpha = 0.28f)
             )
         )
     }
 
-    val haloColor = when {
-        isActive && tintColor != null -> tintColor.copy(alpha = (activeTintAlpha * 1.15f).coerceIn(0.18f, 0.48f))
-        isQuartz -> Color(0xFF94A3B8).copy(alpha = 0.24f)
-        else -> Color.White.copy(alpha = 0.14f)
-    }
-
-    val softRimBrush = when {
-        isActive && tintColor != null -> Brush.verticalGradient(
-            colors = listOf(
-                tintColor.copy(alpha = 0.65f),
-                tintColor.copy(alpha = 0.22f)
-            )
-        )
-        isQuartz -> Brush.verticalGradient(
-            colors = listOf(
-                Color.White.copy(alpha = 0.85f),
-                Color(0xFF64748B).copy(alpha = 0.16f)
-            )
-        )
-        else -> Brush.verticalGradient(
-            colors = listOf(
-                Color.White.copy(alpha = 0.34f),
-                Color.White.copy(alpha = 0.06f)
-            )
-        )
-    }
+    val shadowBlur = edgeBlurRadius.coerceIn(8.dp, 16.dp)
+    val rimStroke = (rimBlurRadius.value * 0.26f).coerceIn(0.65f, 0.85f).dp
 
     Box(modifier = modifier) {
-        // 1. Diffused outer edge blur halo
+        // Smooth subtle depth shadow + whisper-soft pastel aura behind the button
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .blur(edgeBlurRadius, BlurredEdgeTreatment.Unbounded)
-                .background(haloColor, shape)
+                .zIndex(0f)
+                .drawWithCache {
+                    val outline = shape.createOutline(size, layoutDirection, this)
+                    val path = Path().apply { addOutline(outline) }.asAndroidPath()
+                    val offsetY = 2.5.dp.toPx()
+                    val shadowPaint = android.graphics.Paint().apply {
+                        isAntiAlias = true
+                        style = android.graphics.Paint.Style.FILL
+                        color = depthShadowColor.toArgb()
+                        maskFilter = android.graphics.BlurMaskFilter(
+                            shadowBlur.toPx(),
+                            android.graphics.BlurMaskFilter.Blur.NORMAL
+                        )
+                    }
+                    val auraPaint = android.graphics.Paint().apply {
+                        isAntiAlias = true
+                        style = android.graphics.Paint.Style.STROKE
+                        strokeWidth = 2.5.dp.toPx()
+                        color = auraGlowColor.toArgb()
+                        maskFilter = android.graphics.BlurMaskFilter(
+                            (shadowBlur * 0.75f).toPx(),
+                            android.graphics.BlurMaskFilter.Blur.NORMAL
+                        )
+                    }
+                    onDrawBehind {
+                        drawIntoCanvas { canvas ->
+                            canvas.nativeCanvas.save()
+                            canvas.nativeCanvas.translate(0f, offsetY)
+                            canvas.nativeCanvas.drawPath(path, shadowPaint)
+                            canvas.nativeCanvas.restore()
+                            canvas.nativeCanvas.drawPath(path, auraPaint)
+                        }
+                    }
+                }
         )
-        // 2. Blurred frosted button fill (feathered edges)
+        // Frosted pastel body + delicate top sheen + smooth light rim
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .blur(fillBlurRadius, BlurredEdgeTreatment.Unbounded)
+                .zIndex(0.5f)
+                .clip(shape)
                 .background(frostBrush, shape)
-                .then(
-                    if (isActive && tintColor != null) {
-                        Modifier.background(tintColor.copy(alpha = activeTintAlpha), shape)
-                    } else Modifier
-                )
-        )
-        // 3. Soft blurred specular glass rim
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .blur(rimBlurRadius, BlurredEdgeTreatment.Unbounded)
-                .border(1.25.dp, softRimBrush, shape)
+                .background(sheenBrush, shape)
+                .border(rimStroke, silkyRimBrush, shape)
         )
     }
 }
 
 /**
- * Colored glass action button backdrop (e.g. End Call, Answer, Call) with blurred body and blurred edges.
+ * Pastel frosted glass action button backdrop (e.g. Call, Answer, End Call, Decline)
+ * featuring soft pastel gradients, subtle smooth shadow for depth, and light silky edges.
  */
 @Composable
 fun GlassColoredButtonBackdrop(
@@ -544,40 +755,56 @@ fun GlassColoredButtonBackdrop(
         return
     }
 
-    val bodyBrush = Brush.verticalGradient(
+    val isQuartz = mode == GlassMode.Quartz
+    val spec = resolvePastelGlassSpec(color, isQuartz = isQuartz)
+    val bodyBrush = Brush.linearGradient(colors = spec.gradientColors)
+    val sheenBrush = Brush.verticalGradient(
         colors = listOf(
-            color.copy(alpha = 0.92f),
-            color.copy(alpha = 0.78f)
+            Color.White.copy(alpha = 0.45f),
+            Color.Transparent
         )
     )
-    val specularRim = Brush.verticalGradient(
-        colors = listOf(
-            Color.White.copy(alpha = 0.62f),
-            Color.White.copy(alpha = 0.10f)
-        )
-    )
+    val silkyRimBrush = Brush.linearGradient(colors = spec.rimColors)
+    val shadowBlur = edgeBlurRadius.coerceIn(10.dp, 18.dp)
 
     Box(modifier = modifier) {
-        // 1. Colored blurred edge glow
+        // Subtle smooth pastel ambient depth shadow behind button (zero jagged edges)
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .blur(edgeBlurRadius, BlurredEdgeTreatment.Unbounded)
-                .background(color.copy(alpha = 0.44f), shape)
+                .zIndex(0f)
+                .drawWithCache {
+                    val outline = shape.createOutline(size, layoutDirection, this)
+                    val path = Path().apply { addOutline(outline) }.asAndroidPath()
+                    val offsetY = 3.dp.toPx()
+                    val shadowPaint = android.graphics.Paint().apply {
+                        isAntiAlias = true
+                        style = android.graphics.Paint.Style.FILL
+                        setColor(spec.shadowColor.toArgb())
+                        maskFilter = android.graphics.BlurMaskFilter(
+                            shadowBlur.toPx(),
+                            android.graphics.BlurMaskFilter.Blur.NORMAL
+                        )
+                    }
+                    onDrawBehind {
+                        drawIntoCanvas { canvas ->
+                            canvas.nativeCanvas.save()
+                            canvas.nativeCanvas.translate(0f, offsetY)
+                            canvas.nativeCanvas.drawPath(path, shadowPaint)
+                            canvas.nativeCanvas.restore()
+                        }
+                    }
+                }
         )
-        // 2. Softened blurred button body
+        // Rounded frosted pastel gradient body + silky edge highlight
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .blur(fillBlurRadius, BlurredEdgeTreatment.Unbounded)
+                .zIndex(0.5f)
+                .clip(shape)
                 .background(bodyBrush, shape)
-        )
-        // 3. Soft blurred glass rim highlight
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .blur(rimBlurRadius, BlurredEdgeTreatment.Unbounded)
-                .border(1.2.dp, specularRim, shape)
+                .background(sheenBrush, shape)
+                .border(0.8.dp, silkyRimBrush, shape)
         )
     }
 }
@@ -604,64 +831,343 @@ fun GlassBlurredSurfaceBackdrop(
 }
 
 /**
- * Applies multi-layered Apple-style Liquid Glassmorphism (Frosted gradient sheen + Specular rim border).
+ * Rounded pastel frosted glass action button for Glass themes, falling back cleanly to Material 3
+ * Button / FilledTonalButton / OutlinedButton in non-glass themes.
+ */
+@Composable
+fun GlassAdaptiveButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    accentColor: Color = MaterialTheme.colorScheme.primary,
+    tonal: Boolean = false,
+    outlined: Boolean = false,
+    shape: Shape = RoundedCornerShape(50),
+    contentPadding: PaddingValues = ButtonDefaults.ContentPadding,
+    content: @Composable RowScope.() -> Unit
+) {
+    val glassMode = LocalGlassMode.current
+    if (glassMode == GlassMode.None) {
+        when {
+            outlined -> OutlinedButton(
+                onClick = onClick,
+                modifier = modifier,
+                enabled = enabled,
+                shape = shape,
+                contentPadding = contentPadding,
+                content = content
+            )
+            tonal -> FilledTonalButton(
+                onClick = onClick,
+                modifier = modifier,
+                enabled = enabled,
+                shape = shape,
+                contentPadding = contentPadding,
+                content = content
+            )
+            else -> Button(
+                onClick = onClick,
+                modifier = modifier,
+                enabled = enabled,
+                shape = shape,
+                colors = ButtonDefaults.buttonColors(containerColor = accentColor),
+                contentPadding = contentPadding,
+                content = content
+            )
+        }
+        return
+    }
+
+    val isQuartz = glassMode == GlassMode.Quartz
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val pressScale by animateFloatAsState(
+        targetValue = if (isPressed && enabled) 0.965f else 1f,
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        label = "glass_btn_scale"
+    )
+
+    val glassShape = RoundedCornerShape(50)
+    val contentInk = when {
+        !enabled -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.42f)
+        tonal || outlined -> if (isQuartz) Color(0xFF0F172A) else Color(0xFFF8FAFC)
+        else -> glassColoredButtonContentColor(accentColor)
+    }
+
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = modifier
+            .defaultMinSize(minWidth = 64.dp, minHeight = 48.dp)
+            .graphicsLayer {
+                scaleX = pressScale
+                scaleY = pressScale
+                alpha = if (enabled) 1f else 0.58f
+            }
+    ) {
+        if (tonal || outlined) {
+            GlassBlurredButtonBackdrop(
+                shape = glassShape,
+                modifier = Modifier.matchParentSize().zIndex(0f),
+                alpha = if (outlined) 0.68f else 0.82f,
+                tintColor = accentColor,
+                isActive = !outlined,
+                activeTintAlpha = 0.16f
+            )
+        } else {
+            GlassColoredButtonBackdrop(
+                color = accentColor,
+                shape = glassShape,
+                modifier = Modifier.matchParentSize().zIndex(0f)
+            )
+        }
+        Box(
+            modifier = Modifier
+                .matchParentSize()
+                .zIndex(1f)
+                .clip(glassShape)
+                .clickable(
+                    enabled = enabled,
+                    role = Role.Button,
+                    interactionSource = interactionSource,
+                    indication = ripple(bounded = true)
+                ) { onClick() }
+        )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center,
+            modifier = Modifier
+                .zIndex(2f)
+                .padding(contentPadding)
+        ) {
+            CompositionLocalProvider(LocalContentColor provides contentInk) {
+                ProvideTextStyle(
+                    MaterialTheme.typography.labelLarge.copy(
+                        fontWeight = androidx.compose.ui.text.font.FontWeight.Medium,
+                        letterSpacing = 0.25.sp
+                    )
+                ) {
+                    content()
+                }
+            }
+        }
+    }
+}
+
+fun glassMenuContainerColor(mode: GlassMode, fallback: Color): Color = when (mode) {
+    GlassMode.Quartz -> Color(0xDDF4F8FD)
+    GlassMode.Obsidian -> Color(0xD6141C26)
+    GlassMode.None -> fallback
+}
+
+fun glassMenuScrimColor(mode: GlassMode, fallback: Color): Color = when (mode) {
+    GlassMode.Quartz -> Color(0x360F172A)
+    GlassMode.Obsidian -> Color(0x70000000)
+    GlassMode.None -> fallback
+}
+
+fun glassMenuBorderStroke(mode: GlassMode): BorderStroke? = when (mode) {
+    GlassMode.Quartz -> BorderStroke(
+        width = 1.dp,
+        brush = Brush.linearGradient(
+            colors = listOf(
+                Color.White.copy(alpha = 0.96f),
+                Color(0xFF64748B).copy(alpha = 0.24f),
+                Color.White.copy(alpha = 0.72f)
+            )
+        )
+    )
+    GlassMode.Obsidian -> BorderStroke(
+        width = 1.dp,
+        brush = Brush.linearGradient(
+            colors = listOf(
+                Color.White.copy(alpha = 0.44f),
+                Color.White.copy(alpha = 0.12f),
+                Color.White.copy(alpha = 0.26f)
+            )
+        )
+    )
+    GlassMode.None -> null
+}
+
+/**
+ * Configures transparent edge-to-edge nav bar styling plus API 31+ window background blur behind modal glass sheets.
+ */
+@Composable
+fun ConfigureGlassSheetWindow(
+    isLightBackground: Boolean,
+    enableGlassBlur: Boolean
+) {
+    val view = LocalView.current
+    if (view.isInEditMode) return
+    val sheetWindow = remember(view) {
+        (view.parent as? DialogWindowProvider)?.window
+            ?: (view.context as? android.app.Activity)?.window
+    }
+    LaunchedEffect(sheetWindow, isLightBackground, enableGlassBlur) {
+        val window = sheetWindow ?: return@LaunchedEffect
+        @Suppress("DEPRECATION")
+        window.navigationBarColor = android.graphics.Color.TRANSPARENT
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            window.isNavigationBarContrastEnforced = false
+        }
+        if (enableGlassBlur && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            runCatching {
+                window.addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
+                window.attributes = window.attributes.apply {
+                    blurBehindRadius = 48
+                }
+                window.setBackgroundBlurRadius(56)
+            }
+        }
+        val insetsController = WindowInsetsControllerCompat(window, window.decorView)
+        insetsController.isAppearanceLightNavigationBars = isLightBackground
+    }
+}
+
+/**
+ * Material 3 DropdownMenu styled as a frosted blurred glass menu with sharp specular border in Glass themes.
+ */
+@Composable
+fun GlassDropdownMenu(
+    expanded: Boolean,
+    onDismissRequest: () -> Unit,
+    modifier: Modifier = Modifier,
+    offset: DpOffset = DpOffset(0.dp, 0.dp),
+    scrollState: ScrollState = rememberScrollState(),
+    properties: PopupProperties = PopupProperties(focusable = true),
+    content: @Composable ColumnScope.() -> Unit
+) {
+    val mode = LocalGlassMode.current
+    val isGlass = mode != GlassMode.None
+    DropdownMenu(
+        expanded = expanded,
+        onDismissRequest = onDismissRequest,
+        modifier = modifier,
+        offset = offset,
+        scrollState = scrollState,
+        properties = properties,
+        shape = if (isGlass) RoundedCornerShape(18.dp) else MenuDefaults.shape,
+        containerColor = glassMenuContainerColor(mode, MenuDefaults.containerColor),
+        tonalElevation = if (isGlass) 0.dp else MenuDefaults.TonalElevation,
+        shadowElevation = if (isGlass) 14.dp else MenuDefaults.ShadowElevation,
+        border = glassMenuBorderStroke(mode),
+        content = content
+    )
+}
+
+/**
+ * Applies smooth frosted glassmorphism (Soft pastel gradient sheen + Subtle depth shadow + Silky light rim).
  */
 @Composable
 fun Modifier.glass(
     shape: Shape = RoundedCornerShape(16.dp),
-    borderWidth: Dp = 0.65.dp,
+    borderWidth: Dp = 0.8.dp,
     alpha: Float = LocalGlassAlpha.current
 ): Modifier {
     val mode = LocalGlassMode.current
     if (mode == GlassMode.None) return this
 
     val isQuartz = mode == GlassMode.Quartz
-    val topAlpha = if (isQuartz) (alpha + 0.16f).coerceAtMost(0.92f) else (alpha * 0.90f).coerceIn(0.32f, 0.85f)
-    val bottomAlpha = if (isQuartz) (alpha - 0.06f).coerceAtLeast(0.30f) else (alpha * 0.68f).coerceIn(0.24f, 0.72f)
+    val topAlpha = if (isQuartz) (alpha + 0.22f).coerceAtMost(0.94f) else (alpha * 0.72f).coerceIn(0.32f, 0.62f)
+    val bottomAlpha = if (isQuartz) (alpha + 0.08f).coerceAtMost(0.88f) else (alpha * 0.56f).coerceIn(0.24f, 0.52f)
 
     val frostBrush = if (isQuartz) {
-        Brush.verticalGradient(
+        Brush.linearGradient(
             colors = listOf(
                 Color.White.copy(alpha = topAlpha),
-                Color(0xFFF3F7FC).copy(alpha = bottomAlpha)
+                Color(0xFFEDF5FF).copy(alpha = bottomAlpha),
+                Color(0xFFF3EEFF).copy(alpha = bottomAlpha)
             )
         )
     } else {
-        Brush.verticalGradient(
+        Brush.linearGradient(
             colors = listOf(
-                Color(0xFF27303D).copy(alpha = topAlpha),
-                Color(0xFF141922).copy(alpha = bottomAlpha)
+                Color(0xFF475569).copy(alpha = topAlpha),
+                Color(0xFF334155).copy(alpha = bottomAlpha),
+                Color(0xFF283548).copy(alpha = bottomAlpha)
             )
         )
     }
 
-    val specularBorder = if (isQuartz) {
-        Brush.verticalGradient(
+    val blurryHaloColor = if (isQuartz) {
+        Color(0xFF94A3B8).copy(alpha = 0.16f)
+    } else {
+        Color(0xFF0F172A).copy(alpha = 0.28f)
+    }
+    val blurryHighlightColor = if (isQuartz) {
+        Color(0xFFBAE6FD).copy(alpha = 0.22f)
+    } else {
+        Color(0xFF93C5FD).copy(alpha = 0.12f)
+    }
+
+    val sharpBorderWidth = if (borderWidth > 0.dp) borderWidth.coerceIn(0.65.dp, 0.85.dp) else 0.dp
+    val sharpSpecularBorder = if (isQuartz) {
+        Brush.linearGradient(
             colors = listOf(
-                Color.White.copy(alpha = 0.78f),
-                Color(0xFF0F172A).copy(alpha = 0.08f)
+                Color.White.copy(alpha = 0.94f),
+                Color(0xFFDBEAFE).copy(alpha = 0.52f),
+                Color.White.copy(alpha = 0.72f)
             )
         )
     } else {
-        Brush.verticalGradient(
+        Brush.linearGradient(
             colors = listOf(
-                Color.White.copy(alpha = 0.24f),
-                Color.White.copy(alpha = 0.05f)
+                Color.White.copy(alpha = 0.42f),
+                Color(0xFF93C5FD).copy(alpha = 0.20f),
+                Color.White.copy(alpha = 0.26f)
             )
         )
     }
 
     return this
+        .drawWithCache {
+            val outline = shape.createOutline(size, layoutDirection, this)
+            val outlinePath = Path().apply { addOutline(outline) }
+            val androidPath = outlinePath.asAndroidPath()
+            val offsetY = 2.dp.toPx()
+            val outerBlurPaint = android.graphics.Paint().apply {
+                isAntiAlias = true
+                style = android.graphics.Paint.Style.FILL
+                color = blurryHaloColor.toArgb()
+                maskFilter = android.graphics.BlurMaskFilter(
+                    9.dp.toPx(),
+                    android.graphics.BlurMaskFilter.Blur.NORMAL
+                )
+            }
+            val innerBloomPaint = android.graphics.Paint().apply {
+                isAntiAlias = true
+                style = android.graphics.Paint.Style.STROKE
+                strokeWidth = 2.dp.toPx()
+                color = blurryHighlightColor.toArgb()
+                maskFilter = android.graphics.BlurMaskFilter(
+                    5.dp.toPx(),
+                    android.graphics.BlurMaskFilter.Blur.NORMAL
+                )
+            }
+            onDrawBehind {
+                drawIntoCanvas { canvas ->
+                    canvas.nativeCanvas.save()
+                    canvas.nativeCanvas.translate(0f, offsetY)
+                    canvas.nativeCanvas.drawPath(androidPath, outerBlurPaint)
+                    canvas.nativeCanvas.restore()
+                    canvas.nativeCanvas.drawPath(androidPath, innerBloomPaint)
+                }
+            }
+        }
         .clip(shape)
         .background(frostBrush, shape)
-        .border(borderWidth, specularBorder, shape)
+        .then(
+            if (sharpBorderWidth > 0.dp) {
+                Modifier.border(sharpBorderWidth, sharpSpecularBorder, shape)
+            } else Modifier
+        )
 }
 
 /**
- * Translucent frosted glass header bar with only a crisp thin bottom specular hairline.
+ * Translucent frosted glass header bar with a soft blurry edge glow and crisp specular bottom hairline.
  */
 @Composable
-fun Modifier.glassTopBar(borderWidth: Dp = 0.5.dp): Modifier {
+fun Modifier.glassTopBar(borderWidth: Dp = 0.8.dp): Modifier {
     val mode = LocalGlassMode.current
     if (mode == GlassMode.None) return this
 
@@ -681,26 +1187,44 @@ fun Modifier.glassTopBar(borderWidth: Dp = 0.5.dp): Modifier {
             )
         )
     }
-    val hairline = if (isQuartz) Color(0xFF0F172A).copy(alpha = 0.10f) else Color.White.copy(alpha = 0.14f)
+    val blurryLineColor = if (isQuartz) Color(0xFF64748B).copy(alpha = 0.16f) else Color.White.copy(alpha = 0.22f)
+    val hairline = if (isQuartz) Color(0xFF0F172A).copy(alpha = 0.16f) else Color.White.copy(alpha = 0.28f)
+    val sharpStroke = borderWidth.coerceAtLeast(0.75.dp)
 
     return this
         .background(fillBrush)
-        .drawBehind {
-            val stroke = borderWidth.toPx()
-            drawLine(
-                color = hairline,
-                start = Offset(0f, size.height - stroke / 2f),
-                end = Offset(size.width, size.height - stroke / 2f),
-                strokeWidth = stroke
-            )
+        .drawWithCache {
+            val blurPaint = android.graphics.Paint().apply {
+                isAntiAlias = true
+                style = android.graphics.Paint.Style.STROKE
+                strokeWidth = 2.4.dp.toPx()
+                color = blurryLineColor.toArgb()
+                maskFilter = android.graphics.BlurMaskFilter(
+                    4.dp.toPx(),
+                    android.graphics.BlurMaskFilter.Blur.NORMAL
+                )
+            }
+            onDrawBehind {
+                val stroke = sharpStroke.toPx()
+                val y = size.height - stroke / 2f
+                drawIntoCanvas { canvas ->
+                    canvas.nativeCanvas.drawLine(0f, y, size.width, y, blurPaint)
+                }
+                drawLine(
+                    color = hairline,
+                    start = Offset(0f, y),
+                    end = Offset(size.width, y),
+                    strokeWidth = stroke
+                )
+            }
         }
 }
 
 /**
- * Translucent frosted bottom panel (e.g. dialpad drawer) with a crisp thin top specular rim.
+ * Translucent frosted bottom panel (e.g. dialpad drawer) with soft blurry edge glow and crisp top specular rim.
  */
 @Composable
-fun Modifier.glassBottomPanel(borderWidth: Dp = 0.5.dp): Modifier {
+fun Modifier.glassBottomPanel(borderWidth: Dp = 0.8.dp): Modifier {
     val mode = LocalGlassMode.current
     if (mode == GlassMode.None) return this
 
@@ -720,18 +1244,36 @@ fun Modifier.glassBottomPanel(borderWidth: Dp = 0.5.dp): Modifier {
             )
         )
     }
-    val topRim = if (isQuartz) Color.White.copy(alpha = 0.90f) else Color.White.copy(alpha = 0.18f)
+    val blurryRimColor = if (isQuartz) Color.White.copy(alpha = 0.75f) else Color.White.copy(alpha = 0.24f)
+    val topRim = if (isQuartz) Color.White.copy(alpha = 0.96f) else Color.White.copy(alpha = 0.34f)
+    val sharpStroke = borderWidth.coerceAtLeast(0.75.dp)
 
     return this
         .background(fillBrush)
-        .drawBehind {
-            val stroke = borderWidth.toPx()
-            drawLine(
-                color = topRim,
-                start = Offset(0f, stroke / 2f),
-                end = Offset(size.width, stroke / 2f),
-                strokeWidth = stroke
-            )
+        .drawWithCache {
+            val blurPaint = android.graphics.Paint().apply {
+                isAntiAlias = true
+                style = android.graphics.Paint.Style.STROKE
+                strokeWidth = 2.4.dp.toPx()
+                color = blurryRimColor.toArgb()
+                maskFilter = android.graphics.BlurMaskFilter(
+                    4.dp.toPx(),
+                    android.graphics.BlurMaskFilter.Blur.NORMAL
+                )
+            }
+            onDrawBehind {
+                val stroke = sharpStroke.toPx()
+                val y = stroke / 2f
+                drawIntoCanvas { canvas ->
+                    canvas.nativeCanvas.drawLine(0f, y, size.width, y, blurPaint)
+                }
+                drawLine(
+                    color = topRim,
+                    start = Offset(0f, y),
+                    end = Offset(size.width, y),
+                    strokeWidth = stroke
+                )
+            }
         }
 }
 

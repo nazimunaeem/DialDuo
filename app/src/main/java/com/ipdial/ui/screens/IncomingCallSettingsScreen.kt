@@ -48,6 +48,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import com.ipdial.data.model.IncomingCallMode
 import com.ipdial.ui.SipViewModel
 import com.ipdial.ui.components.ContactAvatar
@@ -57,9 +58,12 @@ import com.ipdial.ui.screens.call.MinimalDeclineBlobShape
 import com.ipdial.ui.screens.call.MinimalDeclineRed
 import com.ipdial.ui.theme.EndRed
 import com.ipdial.ui.theme.ForestGreen
+import com.ipdial.ui.theme.GlassBlurredButtonBackdrop
+import com.ipdial.ui.theme.GlassColoredButtonBackdrop
 import com.ipdial.ui.theme.GlassMode
 import com.ipdial.ui.theme.LocalGlassMode
 import com.ipdial.ui.theme.glass
+import com.ipdial.ui.theme.glassColoredButtonContentColor
 import com.ipdial.ui.theme.glassTopBar
 import com.ipdial.ui.theme.glassTopBarColors
 
@@ -170,45 +174,68 @@ fun IncomingCallSettingsScreen(
                                 Box(
                                     modifier = Modifier
                                         .width(240.dp)
-                                        .height(56.dp)
-                                        .clip(RoundedCornerShape(28.dp))
-                                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)),
+                                        .height(56.dp),
                                     contentAlignment = Alignment.Center
                                 ) {
+                                    if (isGlass) {
+                                        GlassBlurredButtonBackdrop(
+                                            shape = RoundedCornerShape(28.dp),
+                                            modifier = Modifier.matchParentSize().zIndex(0f),
+                                            alpha = 0.72f
+                                        )
+                                    } else {
+                                        Box(
+                                            modifier = Modifier
+                                                .matchParentSize()
+                                                .clip(RoundedCornerShape(28.dp))
+                                                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f))
+                                        )
+                                    }
                                     Row(
-                                        modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp),
+                                        modifier = Modifier.fillMaxWidth().zIndex(1f).padding(horizontal = 20.dp),
                                         horizontalArrangement = Arrangement.SpaceBetween,
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         Icon(
                                             Icons.Default.CallEnd,
                                             contentDescription = null,
-                                            tint = EndRed.copy(alpha = 0.4f),
+                                            tint = if (isGlass) Color(0xFFBE123C).copy(alpha = 0.75f) else EndRed.copy(alpha = 0.4f),
                                             modifier = Modifier.size(24.dp)
                                         )
                                         Box(
-                                            modifier = Modifier
-                                                .size(56.dp)
-                                                .clip(CircleShape)
-                                                .background(MaterialTheme.colorScheme.surface)
-                                                .border(
-                                                    1.dp,
-                                                    MaterialTheme.colorScheme.onSurface.copy(alpha = 0.15f),
-                                                    CircleShape
-                                                ),
+                                            modifier = Modifier.size(56.dp),
                                             contentAlignment = Alignment.Center
                                         ) {
+                                            if (isGlass) {
+                                                GlassBlurredButtonBackdrop(
+                                                    shape = CircleShape,
+                                                    modifier = Modifier.matchParentSize().zIndex(0f),
+                                                    alpha = 0.88f
+                                                )
+                                            } else {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .matchParentSize()
+                                                        .clip(CircleShape)
+                                                        .background(MaterialTheme.colorScheme.surface)
+                                                        .border(
+                                                            1.dp,
+                                                            MaterialTheme.colorScheme.onSurface.copy(alpha = 0.15f),
+                                                            CircleShape
+                                                        )
+                                                )
+                                            }
                                             Icon(
                                                 Icons.Default.Call,
                                                 contentDescription = null,
-                                                tint = ForestGreen,
-                                                modifier = Modifier.size(24.dp)
+                                                tint = if (isGlass) Color(0xFF065F46) else ForestGreen,
+                                                modifier = Modifier.zIndex(1f).size(24.dp)
                                             )
                                         }
                                         Icon(
                                             Icons.Default.Call,
                                             contentDescription = null,
-                                            tint = ForestGreen.copy(alpha = 0.4f),
+                                            tint = if (isGlass) Color(0xFF047857).copy(alpha = 0.75f) else ForestGreen.copy(alpha = 0.4f),
                                             modifier = Modifier.size(24.dp)
                                         )
                                     }
@@ -220,45 +247,67 @@ fun IncomingCallSettingsScreen(
                                 ) {
                                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                         Box(
-                                            modifier = Modifier
-                                                .size(56.dp)
-                                                .clip(CircleShape)
-                                                .background(EndRed),
+                                            modifier = Modifier.size(56.dp),
                                             contentAlignment = Alignment.Center
                                         ) {
+                                            if (isGlass) {
+                                                GlassColoredButtonBackdrop(
+                                                    color = EndRed,
+                                                    shape = CircleShape,
+                                                    modifier = Modifier.matchParentSize().zIndex(0f)
+                                                )
+                                            } else {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .matchParentSize()
+                                                        .clip(CircleShape)
+                                                        .background(EndRed)
+                                                )
+                                            }
                                             Icon(
                                                 Icons.Default.CallEnd,
                                                 contentDescription = null,
-                                                tint = Color.White,
-                                                modifier = Modifier.size(24.dp)
+                                                tint = glassColoredButtonContentColor(EndRed),
+                                                modifier = Modifier.zIndex(1f).size(24.dp)
                                             )
                                         }
                                         Spacer(Modifier.height(6.dp))
                                         Text(
                                             "Decline",
-                                            style = MaterialTheme.typography.labelSmall,
+                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                     }
                                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                         Box(
-                                            modifier = Modifier
-                                                .size(56.dp)
-                                                .clip(CircleShape)
-                                                .background(ForestGreen),
+                                            modifier = Modifier.size(56.dp),
                                             contentAlignment = Alignment.Center
                                         ) {
+                                            if (isGlass) {
+                                                GlassColoredButtonBackdrop(
+                                                    color = ForestGreen,
+                                                    shape = CircleShape,
+                                                    modifier = Modifier.matchParentSize().zIndex(0f)
+                                                )
+                                            } else {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .matchParentSize()
+                                                        .clip(CircleShape)
+                                                        .background(ForestGreen)
+                                                )
+                                            }
                                             Icon(
                                                 Icons.Default.Call,
                                                 contentDescription = null,
-                                                tint = Color.White,
-                                                modifier = Modifier.size(24.dp)
+                                                tint = glassColoredButtonContentColor(ForestGreen),
+                                                modifier = Modifier.zIndex(1f).size(24.dp)
                                             )
                                         }
                                         Spacer(Modifier.height(6.dp))
                                         Text(
                                             "Answer",
-                                            style = MaterialTheme.typography.labelSmall,
+                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                     }

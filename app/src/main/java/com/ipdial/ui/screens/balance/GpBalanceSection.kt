@@ -65,7 +65,9 @@ import kotlinx.coroutines.launch
 import com.ipdial.data.gp.GpDashboardParser
 import com.ipdial.data.gp.GpLineAccount
 import com.ipdial.data.gp.GpLineUiState
+import com.ipdial.ui.theme.GlassAdaptiveButton
 import com.ipdial.ui.theme.glass
+import com.ipdial.ui.theme.glassColoredButtonContentColor
 
 val GpAccent = Color(0xFF0078D4)
 
@@ -431,22 +433,23 @@ fun GpVerificationCard(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        OutlinedButton(
+                        GlassAdaptiveButton(
                             onClick = {
                                 otpCode = ""
                                 onResetOtpFlow()
                             },
                             enabled = !isSendingOtp && !isVerifying,
+                            outlined = true,
                             modifier = Modifier
                                 .minimumInteractiveComponentSize()
                                 .testTag("gp_change_number_button")
                         ) {
                             Text("Change")
                         }
-                        Button(
+                        GlassAdaptiveButton(
                             onClick = { onVerifyOtp(msisdn, otpCode) },
                             enabled = !isVerifying && isOtpValid,
-                            colors = ButtonDefaults.buttonColors(containerColor = GpAccent),
+                            accentColor = GpAccent,
                             modifier = Modifier
                                 .weight(1f)
                                 .minimumInteractiveComponentSize()
@@ -454,7 +457,7 @@ fun GpVerificationCard(
                         ) {
                             if (isVerifying) {
                                 CircularProgressIndicator(
-                                    color = Color.White,
+                                    color = glassColoredButtonContentColor(GpAccent),
                                     strokeWidth = 2.dp,
                                     modifier = Modifier.size(18.dp)
                                 )
@@ -467,10 +470,10 @@ fun GpVerificationCard(
             }
 
             if (otpPendingMsisdn == null) {
-                Button(
+                GlassAdaptiveButton(
                     onClick = { onSendOtp(msisdn) },
                     enabled = !isSendingOtp && !isVerifying && msisdn.isNotBlank(),
-                    colors = ButtonDefaults.buttonColors(containerColor = GpAccent),
+                    accentColor = GpAccent,
                     modifier = Modifier
                         .fillMaxWidth()
                         .bringIntoViewRequester(sendOtpBringIntoView)
@@ -479,7 +482,7 @@ fun GpVerificationCard(
                 ) {
                     if (isSendingOtp) {
                         CircularProgressIndicator(
-                            color = Color.White,
+                            color = glassColoredButtonContentColor(GpAccent),
                             strokeWidth = 2.dp,
                             modifier = Modifier.size(18.dp)
                         )

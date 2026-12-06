@@ -71,7 +71,9 @@ import kotlinx.coroutines.launch
 import com.ipdial.data.teletalk.TeletalkHtmlParser
 import com.ipdial.data.teletalk.TeletalkLineAccount
 import com.ipdial.data.teletalk.TeletalkLineUiState
+import com.ipdial.ui.theme.GlassAdaptiveButton
 import com.ipdial.ui.theme.glass
+import com.ipdial.ui.theme.glassColoredButtonContentColor
 
 val TeletalkAccent = Color(0xFF15803D)
 
@@ -394,10 +396,10 @@ fun TeletalkLoginCard(
                         .testTag("teletalk_password_input")
                 )
 
-                Button(
+                GlassAdaptiveButton(
                     onClick = { onLogin(msisdn, password) },
                     enabled = !isLoading && msisdn.isNotBlank() && password.isNotBlank(),
-                    colors = ButtonDefaults.buttonColors(containerColor = TeletalkAccent),
+                    accentColor = TeletalkAccent,
                     modifier = Modifier
                         .fillMaxWidth()
                         .minimumInteractiveComponentSize()
@@ -405,7 +407,7 @@ fun TeletalkLoginCard(
                 ) {
                     if (isLoading) {
                         CircularProgressIndicator(
-                            color = Color.White,
+                            color = glassColoredButtonContentColor(TeletalkAccent),
                             strokeWidth = 2.dp,
                             modifier = Modifier.size(18.dp)
                         )

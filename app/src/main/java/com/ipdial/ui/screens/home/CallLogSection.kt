@@ -35,7 +35,6 @@ import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Sms
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -77,6 +76,7 @@ import com.ipdial.ui.screens.cleanUri
 import com.ipdial.ui.screens.resolveCallbackTarget
 import com.ipdial.ui.screens.call.CompactHdBadge
 import com.ipdial.ui.screens.call.formatHistoryDurationSuffix
+import com.ipdial.ui.theme.GlassDropdownMenu
 import com.ipdial.ui.theme.GlassMode
 import com.ipdial.ui.theme.LocalGlassMode
 import com.ipdial.ui.theme.glass
@@ -289,7 +289,7 @@ fun CallLogItem(
             }
         }
 
-        DropdownMenu(
+        GlassDropdownMenu(
             expanded = expanded,
             onDismissRequest = { expanded = false }
         ) {

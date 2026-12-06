@@ -121,6 +121,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import androidx.core.content.ContextCompat
 import androidx.core.net.toUri
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -994,7 +995,11 @@ fun IPDialApp(
 
     val showingInAppOverlay = inAppCallVisible && isHostedInMain && callSession != null
     val backgroundOverlayBlur by animateDpAsState(
-        targetValue = if (showingInAppOverlay) (if (isGlass) 36.dp else 20.dp) else 0.dp,
+        targetValue = when {
+            showingInAppOverlay -> if (isGlass) 36.dp else 20.dp
+            showMenuBottomSheet && isGlass -> 18.dp
+            else -> 0.dp
+        },
         animationSpec = tween(durationMillis = 220),
         label = "callOverlayBgBlur"
     )
@@ -1207,7 +1212,9 @@ fun AppScaffold(
                 callSession = callSession,
                 showFullIncomingScreen = showFullIncomingScreen,
                 onOpenMenu = onOpenMenu,
-                modifier = Modifier.align(Alignment.BottomCenter)
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .zIndex(2f)
             )
         }
     }

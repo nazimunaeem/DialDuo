@@ -62,6 +62,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import com.ipdial.data.model.AudioDeviceMode
 import com.ipdial.data.model.CallSession
 import com.ipdial.data.model.CallState
@@ -78,6 +80,7 @@ import com.ipdial.ui.theme.GlassBlurredSurfaceBackdrop
 import com.ipdial.ui.theme.GlassColoredButtonBackdrop
 import com.ipdial.ui.theme.GlassMode
 import com.ipdial.ui.theme.LocalGlassMode
+import com.ipdial.ui.theme.glassColoredButtonContentColor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -358,25 +361,32 @@ fun CallScreen(
                             GlassColoredButtonBackdrop(
                                 color = EndRed,
                                 shape = RoundedCornerShape(30.dp),
-                                modifier = Modifier.matchParentSize()
+                                modifier = Modifier.matchParentSize().zIndex(0f)
                             )
                         }
                         Box(
                             contentAlignment = Alignment.Center,
                             modifier = Modifier
                                 .matchParentSize()
+                                .zIndex(1f)
                                 .clip(RoundedCornerShape(30.dp))
                                 .clickableNoRipple {
                                     if (isEndingCall) vm.forceEndCall() else vm.hangup()
                                 }
                         ) {
+                            val endCallInk = glassColoredButtonContentColor(EndRed)
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.Center
                             ) {
-                                Icon(Icons.Default.CallEnd, contentDescription = "End call", tint = Color.White, modifier = Modifier.size(24.dp))
+                                Icon(Icons.Default.CallEnd, contentDescription = "End call", tint = endCallInk, modifier = Modifier.size(22.dp))
                                 Spacer(Modifier.width(8.dp))
-                                Text(if (isEndingCall) "Ending…" else "End call", color = Color.White, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                Text(
+                                    text = if (isEndingCall) "Ending…" else "End call",
+                                    color = endCallInk,
+                                    style = MaterialTheme.typography.titleMedium.copy(letterSpacing = 0.2.sp),
+                                    fontWeight = FontWeight.SemiBold
+                                )
                             }
                         }
                     }
@@ -448,25 +458,32 @@ fun CallScreen(
                     GlassColoredButtonBackdrop(
                         color = EndRed,
                         shape = RoundedCornerShape(30.dp),
-                        modifier = Modifier.matchParentSize()
+                        modifier = Modifier.matchParentSize().zIndex(0f)
                     )
                 }
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
                         .matchParentSize()
+                        .zIndex(1f)
                         .clip(RoundedCornerShape(30.dp))
                         .clickableNoRipple {
                             if (isEndingCall) vm.forceEndCall() else vm.hangup()
                         }
                 ) {
+                    val endCallInk = glassColoredButtonContentColor(EndRed)
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.Center
                     ) {
-                        Icon(Icons.Default.CallEnd, contentDescription = "End call", tint = Color.White, modifier = Modifier.size(24.dp))
+                        Icon(Icons.Default.CallEnd, contentDescription = "End call", tint = endCallInk, modifier = Modifier.size(22.dp))
                         Spacer(Modifier.width(8.dp))
-                        Text(if (isEndingCall) "Ending…" else "End call", color = Color.White, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        Text(
+                            text = if (isEndingCall) "Ending…" else "End call",
+                            color = endCallInk,
+                            style = MaterialTheme.typography.titleMedium.copy(letterSpacing = 0.2.sp),
+                            fontWeight = FontWeight.SemiBold
+                        )
                     }
                 }
             }
@@ -650,8 +667,8 @@ private fun CallHeader(
         ) {
             GlassBlurredSurfaceBackdrop(
                 shape = RoundedCornerShape(28.dp),
-                modifier = Modifier.matchParentSize(),
-                alpha = if (photoMode) 0.44f else 0.66f,
+                modifier = Modifier.matchParentSize().zIndex(0f),
+                alpha = if (photoMode) 0.58f else 0.78f,
                 fillBlurRadius = 14.dp,
                 edgeBlurRadius = 20.dp
             )
@@ -659,13 +676,15 @@ private fun CallHeader(
                 Box(
                     modifier = Modifier
                         .matchParentSize()
-                        .blur(10.dp, BlurredEdgeTreatment.Unbounded)
-                        .background(Color.Black.copy(alpha = 0.36f), RoundedCornerShape(28.dp))
+                        .zIndex(0.25f)
+                        .clip(RoundedCornerShape(28.dp))
+                        .background(Color.Black.copy(alpha = 0.42f))
                 )
             }
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .zIndex(1f)
                     .padding(horizontal = 20.dp, vertical = if (compact) 12.dp else 20.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {

@@ -56,6 +56,7 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SimCard
 import androidx.compose.material.icons.filled.WifiCalling3
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -93,6 +94,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -112,9 +114,13 @@ import com.ipdial.data.scheduler.formatCountdownLabel
 import com.ipdial.service.sim.SimLine
 import com.ipdial.ui.SipViewModel
 import com.ipdial.ui.components.ContactAvatar
+import com.ipdial.ui.theme.ConfigureGlassSheetWindow
+import com.ipdial.ui.theme.GlassAdaptiveButton
 import com.ipdial.ui.theme.GlassMode
 import com.ipdial.ui.theme.LocalGlassMode
 import com.ipdial.ui.theme.glass
+import com.ipdial.ui.theme.glassMenuContainerColor
+import com.ipdial.ui.theme.glassMenuScrimColor
 import com.ipdial.ui.theme.glassTopBar
 import com.ipdial.ui.theme.glassTopBarColors
 import java.text.SimpleDateFormat
@@ -238,18 +244,36 @@ fun CallSchedulerScreen(
             )
         },
         floatingActionButton = {
-            ExtendedFloatingActionButton(
-                onClick = {
-                    editingCall = null
-                    showEditorSheet = true
-                },
-                icon = { Icon(Icons.Default.Add, contentDescription = null) },
-                text = { Text("Schedule Call") },
-                modifier = Modifier
-                    .windowInsetsPadding(WindowInsets.navigationBars)
-                    .padding(bottom = 8.dp)
-                    .testTag("schedule_call_fab")
-            )
+            if (isGlass) {
+                GlassAdaptiveButton(
+                    onClick = {
+                        editingCall = null
+                        showEditorSheet = true
+                    },
+                    contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
+                    modifier = Modifier
+                        .windowInsetsPadding(WindowInsets.navigationBars)
+                        .padding(bottom = 8.dp)
+                        .testTag("schedule_call_fab")
+                ) {
+                    Icon(Icons.Default.Add, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Schedule Call")
+                }
+            } else {
+                ExtendedFloatingActionButton(
+                    onClick = {
+                        editingCall = null
+                        showEditorSheet = true
+                    },
+                    icon = { Icon(Icons.Default.Add, contentDescription = null) },
+                    text = { Text("Schedule Call") },
+                    modifier = Modifier
+                        .windowInsetsPadding(WindowInsets.navigationBars)
+                        .padding(bottom = 8.dp)
+                        .testTag("schedule_call_fab")
+                )
+            }
         }
     ) { innerPadding ->
         LazyColumn(
@@ -366,7 +390,7 @@ fun CallSchedulerScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                             Spacer(Modifier.height(4.dp))
-                            Button(
+                            GlassAdaptiveButton(
                                 onClick = {
                                     editingCall = null
                                     showEditorSheet = true
@@ -681,10 +705,23 @@ private fun ScheduleCallEditorSheet(
     val dateFormatter = remember { SimpleDateFormat("EEE, MMM d, yyyy", Locale.getDefault()) }
     val timeFormatter = remember { SimpleDateFormat("h:mm a", Locale.getDefault()) }
 
+    val glassMode = LocalGlassMode.current
+    val isGlass = glassMode != GlassMode.None
+    val sheetBgColor = glassMenuContainerColor(glassMode, BottomSheetDefaults.ContainerColor)
+    val sheetScrimColor = glassMenuScrimColor(glassMode, BottomSheetDefaults.ScrimColor)
+
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = sheetBgColor,
+        scrimColor = sheetScrimColor,
+        tonalElevation = 0.dp,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
     ) {
+        ConfigureGlassSheetWindow(
+            isLightBackground = sheetBgColor.luminance() > 0.5f,
+            enableGlassBlur = isGlass
+        )
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -767,8 +804,9 @@ private fun ScheduleCallEditorSheet(
                 }
             }
 
-            OutlinedButton(
+            GlassAdaptiveButton(
                 onClick = { showContactPicker = true },
+                outlined = true,
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(min = 48.dp)
@@ -856,8 +894,9 @@ private fun ScheduleCallEditorSheet(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                OutlinedButton(
+                GlassAdaptiveButton(
                     onClick = { showDatePicker = true },
+                    outlined = true,
                     modifier = Modifier
                         .weight(1f)
                         .heightIn(min = 52.dp)
@@ -868,8 +907,9 @@ private fun ScheduleCallEditorSheet(
                     Text(dateFormatter.format(Date(combinedMillis)), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
 
-                OutlinedButton(
+                GlassAdaptiveButton(
                     onClick = { showTimePicker = true },
+                    outlined = true,
                     modifier = Modifier
                         .weight(0.85f)
                         .heightIn(min = 52.dp)
@@ -904,15 +944,16 @@ private fun ScheduleCallEditorSheet(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                OutlinedButton(
+                GlassAdaptiveButton(
                     onClick = onDismiss,
+                    outlined = true,
                     modifier = Modifier
                         .weight(1f)
                         .heightIn(min = 48.dp)
                 ) {
                     Text("Cancel")
                 }
-                Button(
+                GlassAdaptiveButton(
                     onClick = {
                         val trimmedNum = phoneNumber.trim()
                         when {
@@ -1121,7 +1162,7 @@ private fun ContactPickerDialog(
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
-                            Button(
+                            GlassAdaptiveButton(
                                 onClick = { contactsPermissionLauncher.launch(Manifest.permission.READ_CONTACTS) }
                             ) {
                                 Text("Allow Contacts")

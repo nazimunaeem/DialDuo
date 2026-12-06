@@ -30,7 +30,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Backspace
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -64,6 +63,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import com.ipdial.data.model.KeypadDesign
 import com.ipdial.ui.SipViewModel
 import com.ipdial.ui.screens.dialpad.DialpadKeypad
@@ -73,9 +73,11 @@ import com.ipdial.ui.screens.dialpad.isOneHanded
 import com.ipdial.ui.screens.dialpad.oneHandKeypadWidth
 import com.ipdial.ui.theme.ForestGreen
 import com.ipdial.ui.theme.GlassColoredButtonBackdrop
+import com.ipdial.ui.theme.GlassDropdownMenu
 import com.ipdial.ui.theme.GlassMode
 import com.ipdial.ui.theme.LocalGlassMode
 import com.ipdial.ui.theme.glassBottomPanel
+import com.ipdial.ui.theme.glassColoredButtonContentColor
 import kotlinx.coroutines.awaitCancellation
 
 @OptIn(ExperimentalFoundationApi::class, ExperimentalComposeUiApi::class)
@@ -203,7 +205,7 @@ fun DialpadScreen(
                                         tint = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
-                                DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
+                                GlassDropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
                                     if (clipboardManager.hasText()) {
                                         DropdownMenuItem(
                                             text = { Text("Paste") },
@@ -339,13 +341,14 @@ fun DialpadScreen(
                                         GlassColoredButtonBackdrop(
                                             color = ForestGreen,
                                             shape = CircleShape,
-                                            modifier = Modifier.matchParentSize()
+                                            modifier = Modifier.matchParentSize().zIndex(0f)
                                         )
                                     }
                                     Box(
                                         contentAlignment = Alignment.Center,
                                         modifier = Modifier
                                             .matchParentSize()
+                                            .zIndex(1f)
                                             .clip(CircleShape)
                                             .then(if (isGlass) Modifier else Modifier.background(ForestGreen))
                                             .clickableWithRipple(onClick = callAction)
@@ -353,7 +356,7 @@ fun DialpadScreen(
                                         Icon(
                                             imageVector = Icons.Default.Call,
                                             contentDescription = "Call",
-                                            tint = Color.White,
+                                            tint = glassColoredButtonContentColor(ForestGreen),
                                             modifier = Modifier.size(30.dp)
                                         )
                                     }
@@ -550,7 +553,7 @@ fun DialpadScreen(
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
-                        DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
+                        GlassDropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
                             if (clipboardManager.hasText()) {
                                 DropdownMenuItem(
                                     text = { Text("Paste") },
@@ -686,13 +689,14 @@ fun DialpadScreen(
                                         GlassColoredButtonBackdrop(
                                             color = ForestGreen,
                                             shape = CircleShape,
-                                            modifier = Modifier.matchParentSize()
+                                            modifier = Modifier.matchParentSize().zIndex(0f)
                                         )
                                     }
                                     Box(
                                         contentAlignment = Alignment.Center,
                                         modifier = Modifier
                                             .matchParentSize()
+                                            .zIndex(1f)
                                             .clip(CircleShape)
                                             .then(if (isGlass) Modifier else Modifier.background(ForestGreen))
                                             .clickableWithRipple(onClick = callAction)
@@ -700,7 +704,7 @@ fun DialpadScreen(
                                         Icon(
                                             imageVector = Icons.Default.Call,
                                             contentDescription = "Call",
-                                            tint = Color.White,
+                                            tint = glassColoredButtonContentColor(ForestGreen),
                                             modifier = Modifier.size(if (isWide) 32.dp else 26.dp)
                                         )
                                     }
@@ -718,13 +722,14 @@ fun DialpadScreen(
                                 GlassColoredButtonBackdrop(
                                     color = ForestGreen,
                                     shape = CircleShape,
-                                    modifier = Modifier.matchParentSize()
+                                    modifier = Modifier.matchParentSize().zIndex(0f)
                                 )
                             }
                             Box(
                                 contentAlignment = Alignment.Center,
                                 modifier = Modifier
                                     .matchParentSize()
+                                    .zIndex(1f)
                                     .clip(CircleShape)
                                     .then(if (isGlass) Modifier else Modifier.background(ForestGreen))
                                     .clickableWithRipple(onClick = callAction)
@@ -732,7 +737,7 @@ fun DialpadScreen(
                                 Icon(
                                     imageVector = Icons.Default.Call,
                                     contentDescription = "Call",
-                                    tint = Color.White,
+                                    tint = glassColoredButtonContentColor(ForestGreen),
                                     modifier = Modifier.size(if (isWide) 34.dp else 28.dp)
                                 )
                             }

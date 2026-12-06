@@ -76,7 +76,9 @@ import com.ipdial.data.cirkle.CirkleBalanceParser
 import com.ipdial.data.cirkle.CirkleLineAccount
 import com.ipdial.data.cirkle.CirkleLineUiState
 import com.ipdial.data.cirkle.DEFAULT_CIRKLE_BASE_URL
+import com.ipdial.ui.theme.GlassAdaptiveButton
 import com.ipdial.ui.theme.glass
+import com.ipdial.ui.theme.glassColoredButtonContentColor
 
 val CirkleAccent = Color(0xFFE11D48)
 
@@ -490,22 +492,23 @@ fun CirkleVerificationCard(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                OutlinedButton(
+                                GlassAdaptiveButton(
                                     onClick = {
                                         otpCode = ""
                                         onResetOtpFlow()
                                     },
                                     enabled = !isSendingOtp && !isVerifying,
+                                    outlined = true,
                                     modifier = Modifier
                                         .minimumInteractiveComponentSize()
                                         .testTag("cirkle_change_number_button")
                                 ) {
                                     Text("Change")
                                 }
-                                Button(
+                                GlassAdaptiveButton(
                                     onClick = { onVerifyOtp(msisdn, otpCode, baseUrl) },
                                     enabled = !isVerifying && isSixDigitValid,
-                                    colors = ButtonDefaults.buttonColors(containerColor = CirkleAccent),
+                                    accentColor = CirkleAccent,
                                     modifier = Modifier
                                         .weight(1f)
                                         .minimumInteractiveComponentSize()
@@ -513,7 +516,7 @@ fun CirkleVerificationCard(
                                 ) {
                                     if (isVerifying) {
                                         CircularProgressIndicator(
-                                            color = Color.White,
+                                            color = glassColoredButtonContentColor(CirkleAccent),
                                             strokeWidth = 2.dp,
                                             modifier = Modifier.size(18.dp)
                                         )
@@ -526,10 +529,10 @@ fun CirkleVerificationCard(
                     }
 
                     if (otpPendingMsisdn == null) {
-                        Button(
+                        GlassAdaptiveButton(
                             onClick = { onSendOtp(msisdn, baseUrl) },
                             enabled = !isSendingOtp && !isVerifying && msisdn.isNotBlank(),
-                            colors = ButtonDefaults.buttonColors(containerColor = CirkleAccent),
+                            accentColor = CirkleAccent,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .bringIntoViewRequester(sendOtpBringIntoView)
@@ -538,7 +541,7 @@ fun CirkleVerificationCard(
                         ) {
                             if (isSendingOtp) {
                                 CircularProgressIndicator(
-                                    color = Color.White,
+                                    color = glassColoredButtonContentColor(CirkleAccent),
                                     strokeWidth = 2.dp,
                                     modifier = Modifier.size(18.dp)
                                 )
@@ -593,13 +596,13 @@ fun CirkleVerificationCard(
                                 }
                                 .testTag("cirkle_session_json_input")
                         )
-                        Button(
+                        GlassAdaptiveButton(
                             onClick = {
                                 onSaveSession(msisdn, tokenInput, cookieInput, jsonInput, baseUrl)
                             },
                             enabled = !isVerifying && msisdn.isNotBlank() &&
                                 (tokenInput.isNotBlank() || cookieInput.isNotBlank() || jsonInput.isNotBlank()),
-                            colors = ButtonDefaults.buttonColors(containerColor = CirkleAccent),
+                            accentColor = CirkleAccent,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .minimumInteractiveComponentSize()
@@ -607,7 +610,7 @@ fun CirkleVerificationCard(
                         ) {
                             if (isVerifying) {
                                 CircularProgressIndicator(
-                                    color = Color.White,
+                                    color = glassColoredButtonContentColor(CirkleAccent),
                                     strokeWidth = 2.dp,
                                     modifier = Modifier.size(18.dp)
                                 )

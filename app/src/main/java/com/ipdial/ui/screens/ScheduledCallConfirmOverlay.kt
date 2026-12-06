@@ -72,6 +72,9 @@ import com.ipdial.ui.SipViewModel
 import com.ipdial.ui.components.ContactAvatar
 import com.ipdial.ui.theme.EndRed
 import com.ipdial.ui.theme.ForestGreen
+import com.ipdial.ui.theme.GlassAdaptiveButton
+import com.ipdial.ui.theme.GlassMode
+import com.ipdial.ui.theme.LocalGlassMode
 import kotlin.math.roundToInt
 
 /**
@@ -402,17 +405,31 @@ fun ScheduledCallConfirmOverlay(
                     }
                 }
 
-                OutlinedButton(
-                    onClick = { onSnoozeCall(call) },
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
-                    border = androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(alpha = 0.35f)),
-                    modifier = Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag("scheduled_call_snooze_button")
-                ) {
-                    Icon(Icons.Default.Snooze, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text("Snooze 5 min")
+                if (LocalGlassMode.current != GlassMode.None) {
+                    GlassAdaptiveButton(
+                        onClick = { onSnoozeCall(call) },
+                        outlined = true,
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("scheduled_call_snooze_button")
+                    ) {
+                        Icon(Icons.Default.Snooze, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Snooze 5 min")
+                    }
+                } else {
+                    OutlinedButton(
+                        onClick = { onSnoozeCall(call) },
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(alpha = 0.35f)),
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("scheduled_call_snooze_button")
+                    ) {
+                        Icon(Icons.Default.Snooze, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Snooze 5 min")
+                    }
                 }
             }
         }

@@ -53,6 +53,7 @@ import com.ipdial.R
 import com.ipdial.ui.components.DialDuoWordmark
 import com.ipdial.ui.components.IPDialTopBar
 import com.ipdial.ui.SipViewModel
+import com.ipdial.ui.theme.GlassAdaptiveButton
 import com.ipdial.util.AppShareHelper
 import com.ipdial.util.UpdateChecker
 import kotlinx.coroutines.launch
@@ -152,8 +153,9 @@ fun AboutScreen(
             
             Spacer(Modifier.height(32.dp))
 
-            FilledTonalButton(
+            GlassAdaptiveButton(
                 onClick = { AppShareHelper.shareApp(context) },
+                tonal = true,
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 32.dp)
@@ -168,7 +170,7 @@ fun AboutScreen(
 
             Spacer(Modifier.height(12.dp))
 
-            Button(
+            GlassAdaptiveButton(
                 onClick = {
                     val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://t.me/IPDial"))
                     context.startActivity(intent)
@@ -186,7 +188,7 @@ fun AboutScreen(
 
             Spacer(Modifier.height(12.dp))
 
-            Button(
+            GlassAdaptiveButton(
                 onClick = {
                     try {
                         val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://www.supportkori.com/nazimunaeem"))

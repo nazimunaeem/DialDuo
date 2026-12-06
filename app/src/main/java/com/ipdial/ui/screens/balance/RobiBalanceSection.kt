@@ -70,7 +70,9 @@ import com.ipdial.data.robi.DEFAULT_ROBI_BASE_URL
 import com.ipdial.data.robi.RobiAuthMethod
 import com.ipdial.data.robi.RobiLineAccount
 import com.ipdial.data.robi.RobiLineUiState
+import com.ipdial.ui.theme.GlassAdaptiveButton
 import com.ipdial.ui.theme.glass
+import com.ipdial.ui.theme.glassColoredButtonContentColor
 
 val RobiAccent = Color(0xFFD92D20)
 
@@ -484,22 +486,23 @@ fun RobiVerificationCard(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                OutlinedButton(
+                                GlassAdaptiveButton(
                                     onClick = {
                                         otpCode = ""
                                         onResetOtpFlow()
                                     },
                                     enabled = !isSendingOtp && !isVerifying,
+                                    outlined = true,
                                     modifier = Modifier
                                         .minimumInteractiveComponentSize()
                                         .testTag("robi_change_number_button")
                                 ) {
                                     Text("Change")
                                 }
-                                Button(
+                                GlassAdaptiveButton(
                                     onClick = { onVerifyOtp(msisdn, otpCode, baseUrl) },
                                     enabled = !isVerifying && isSixDigitValid,
-                                    colors = ButtonDefaults.buttonColors(containerColor = RobiAccent),
+                                    accentColor = RobiAccent,
                                     modifier = Modifier
                                         .weight(1f)
                                         .minimumInteractiveComponentSize()
@@ -507,7 +510,7 @@ fun RobiVerificationCard(
                                 ) {
                                     if (isVerifying) {
                                         CircularProgressIndicator(
-                                            color = Color.White,
+                                            color = glassColoredButtonContentColor(RobiAccent),
                                             strokeWidth = 2.dp,
                                             modifier = Modifier.size(18.dp)
                                         )
@@ -520,10 +523,10 @@ fun RobiVerificationCard(
                     }
 
                     if (otpPendingMsisdn == null) {
-                        Button(
+                        GlassAdaptiveButton(
                             onClick = { onSendOtp(msisdn, baseUrl) },
                             enabled = !isSendingOtp && !isVerifying && msisdn.isNotBlank(),
-                            colors = ButtonDefaults.buttonColors(containerColor = RobiAccent),
+                            accentColor = RobiAccent,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .bringIntoViewRequester(sendOtpBringIntoView)
@@ -532,7 +535,7 @@ fun RobiVerificationCard(
                         ) {
                             if (isSendingOtp) {
                                 CircularProgressIndicator(
-                                    color = Color.White,
+                                    color = glassColoredButtonContentColor(RobiAccent),
                                     strokeWidth = 2.dp,
                                     modifier = Modifier.size(18.dp)
                                 )
@@ -587,13 +590,13 @@ fun RobiVerificationCard(
                                 }
                                 .testTag("robi_session_json_input")
                         )
-                        Button(
+                        GlassAdaptiveButton(
                             onClick = {
                                 onSaveSession(msisdn, tokenInput, cookieInput, jsonInput, baseUrl)
                             },
                             enabled = !isVerifying && msisdn.isNotBlank() &&
                                 (tokenInput.isNotBlank() || cookieInput.isNotBlank() || jsonInput.isNotBlank()),
-                            colors = ButtonDefaults.buttonColors(containerColor = RobiAccent),
+                            accentColor = RobiAccent,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .minimumInteractiveComponentSize()
@@ -601,7 +604,7 @@ fun RobiVerificationCard(
                         ) {
                             if (isVerifying) {
                                 CircularProgressIndicator(
-                                    color = Color.White,
+                                    color = glassColoredButtonContentColor(RobiAccent),
                                     strokeWidth = 2.dp,
                                     modifier = Modifier.size(18.dp)
                                 )

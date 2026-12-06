@@ -184,4 +184,23 @@ class MyBlBalanceParserTest {
         """.trimIndent()
         assertEquals("real_bearer_jwt", MyBlBalanceParser.extractAuthTokens(authJson)?.accessToken)
     }
+
+    @Test
+    fun parseBalanceDetails_parsesLiveBanglalinkAllBalanceDetailsPayload() {
+        val json = """
+            {"status":"SUCCESS","status_code":200,"message":"All Balance Details","data":{"balance":{"connection_type":"PREPAID","remaining_balance":{"amount":0.23,"currency":"Tk.","expires_in":"2027-10-31 17:59:59"},"roaming_balance":{"amount":0,"currency":"TK","expires_in":null},"rate_cutter":null},"internet":[{"package_name":"BONUS","total":0,"remaining":0,"unit":"MB","expires_in":"9999-12-31 17:59:59","is_auto_renewable":false,"auto_renew":false,"product_code":null},{"package_name":"240GB+3000Min-365 Days-2999Tk","total":244794.37,"remaining":244794.37,"unit":"MB","expires_in":"2027-10-31 17:59:59","is_auto_renewable":false,"auto_renew":false,"product_code":"TK2999EV2026R"}],"sms":[],"minute":[{"package_name":"240GB+3000Min-365 Days-2999Tk","total":2833.66,"remaining":2833.66,"unit":"MIN","expires_in":"2027-10-31 17:59:59","is_auto_renewable":false,"auto_renew":false,"product_code":"TK2999EV2026R","is_satellite":false}],"roaming":[],"threshold":{"validity_threshold":86400,"internet_threshold":100,"internet_threshold_unit":"MB","minute_threshold":15,"minute_threshold_unit":"MIN","sms_threshold":10},"paygo":{"status":false,"desc_en":"Use up to 5 MB at Tk. 1.39\/MB when no internet pack is active.","desc_bn":"text","data":5,"amount":5}}}
+        """.trimIndent()
+
+        val summary = MyBlBalanceParser.parseBalanceDetails(json)
+        assertNotNull(summary)
+        assertEquals("৳ 0.23", summary!!.mainBalanceText)
+        assertEquals("PREPAID", summary.connectionType)
+        assertEquals("2027-10-31 17:59:59", summary.expiryText)
+        assertEquals("239.06 GB", summary.internetTotalText)
+        assertEquals("2833.66 MIN", summary.voiceTotalText)
+        assertEquals("", summary.smsTotalText)
+        assertEquals(2, summary.packs.size)
+        assertTrue(summary.packs.any { it.title == "240GB+3000Min-365 Days-2999Tk" && it.amountText == "239.06 GB" })
+        assertTrue(summary.packs.any { it.title == "240GB+3000Min-365 Days-2999Tk" && it.amountText == "2833.66 MIN" })
+    }
 }

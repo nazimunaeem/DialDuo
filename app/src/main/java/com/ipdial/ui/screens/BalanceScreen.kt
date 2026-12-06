@@ -81,6 +81,7 @@ import com.ipdial.ui.screens.balance.GpLineBalanceCard
 import com.ipdial.ui.screens.balance.RobiLineBalanceCard
 import com.ipdial.ui.screens.balance.TeletalkLineBalanceCard
 import com.ipdial.ui.screens.balance.mergeBalanceCardOrder
+import com.ipdial.ui.theme.GlassAdaptiveButton
 import com.ipdial.ui.theme.GlassMode
 import com.ipdial.ui.theme.LocalGlassMode
 import com.ipdial.ui.theme.glass
@@ -239,12 +240,13 @@ fun BalanceScreen(
                             )
                         }
 
-                        FilledTonalButton(
+                        GlassAdaptiveButton(
                             onClick = { onOpenOperatorLogin("", "") },
+                            tonal = true,
                             modifier = Modifier
                                 .minimumInteractiveComponentSize()
                                 .testTag("balance_open_operator_login_button"),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
                         ) {
                             Icon(
                                 imageVector = Icons.AutoMirrored.Filled.Login,

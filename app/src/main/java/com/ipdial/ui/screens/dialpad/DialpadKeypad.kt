@@ -1,9 +1,14 @@
 package com.ipdial.ui.screens.dialpad
 
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -28,11 +33,14 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -40,12 +48,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import com.ipdial.data.model.KeypadDesign
 import com.ipdial.ui.theme.ForestGreen
 import com.ipdial.ui.theme.GlassBlurredButtonBackdrop
 import com.ipdial.ui.theme.GlassColoredButtonBackdrop
 import com.ipdial.ui.theme.GlassMode
 import com.ipdial.ui.theme.LocalGlassMode
+import com.ipdial.ui.theme.glassColoredButtonContentColor
 
 fun KeypadDesign.isOneHanded(): Boolean =
     this == KeypadDesign.OneHandLeft || this == KeypadDesign.OneHandRight
@@ -184,7 +194,7 @@ fun DialpadKeypad(
                     GlassColoredButtonBackdrop(
                         color = ForestGreen,
                         shape = CircleShape,
-                        modifier = Modifier.matchParentSize()
+                        modifier = Modifier.matchParentSize().zIndex(0f)
                     )
                 }
                 Surface(
@@ -193,13 +203,14 @@ fun DialpadKeypad(
                     color = if (isGlass) Color.Transparent else ForestGreen,
                     modifier = Modifier
                         .matchParentSize()
+                        .zIndex(1f)
                         .then(if (isGlass) Modifier else Modifier.shadow(elevation = 12.dp, shape = CircleShape))
                 ) {
                     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         Icon(
                             imageVector = Icons.Default.Call,
                             contentDescription = "Call",
-                            tint = Color.White,
+                            tint = glassColoredButtonContentColor(ForestGreen),
                             modifier = Modifier.size(centerSize * 0.42f)
                         )
                     }
@@ -326,18 +337,27 @@ fun DialKeyRounded(
     modifier: Modifier = Modifier
 ) {
     val isGlass = LocalGlassMode.current != GlassMode.None
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val pressScale by animateFloatAsState(
+        targetValue = if (isPressed && isGlass) 0.94f else 1f,
+        animationSpec = spring(stiffness = Spring.StiffnessMedium),
+        label = "dial_rounded_scale"
+    )
     Box(
         modifier = modifier.height(keySize),
         contentAlignment = Alignment.Center
     ) {
         Box(
             contentAlignment = Alignment.Center,
-            modifier = Modifier.size(keySize)
+            modifier = Modifier
+                .size(keySize)
+                .graphicsLayer { scaleX = pressScale; scaleY = pressScale }
         ) {
             if (isGlass) {
                 GlassBlurredButtonBackdrop(
                     shape = CircleShape,
-                    modifier = Modifier.matchParentSize(),
+                    modifier = Modifier.matchParentSize().zIndex(0f),
                     fillBlurRadius = 10.dp,
                     edgeBlurRadius = 14.dp,
                     rimBlurRadius = 3.dp
@@ -348,8 +368,11 @@ fun DialKeyRounded(
                 color = if (isGlass) Color.Transparent else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
                 modifier = Modifier
                     .matchParentSize()
+                    .zIndex(1f)
                     .clip(CircleShape)
                     .combinedClickable(
+                        interactionSource = interactionSource,
+                        indication = androidx.compose.material3.ripple(bounded = true),
                         onClick = onClick,
                         onLongClick = onLongClick
                     )
@@ -363,7 +386,7 @@ fun DialKeyRounded(
                         Text(
                             text = digit,
                             style = MaterialTheme.typography.displaySmall.copy(
-                                fontWeight = FontWeight.Normal,
+                                fontWeight = if (isGlass) FontWeight.Light else FontWeight.Normal,
                                 fontSize = if (keySize > 70.dp) 38.sp else 32.sp
                             ),
                             color = MaterialTheme.colorScheme.onSurface,
@@ -373,10 +396,17 @@ fun DialKeyRounded(
                     if (subLabel.isNotBlank() && digit.any { it.isDigit() }) {
                         Text(
                             text = subLabel,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.9f),
-                            fontSize = if (keySize > 70.dp) 14.sp else 12.sp,
-                            lineHeight = if (keySize > 70.dp) 14.sp else 12.sp
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontWeight = FontWeight.Medium,
+                                letterSpacing = 0.6.sp
+                            ),
+                            color = if (isGlass) {
+                                MaterialTheme.colorScheme.onSurface.copy(alpha = 0.78f)
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.9f)
+                            },
+                            fontSize = if (keySize > 70.dp) 13.sp else 11.sp,
+                            lineHeight = if (keySize > 70.dp) 13.sp else 11.sp
                         )
                     }
                 }
@@ -399,14 +429,23 @@ fun RotaryKey(
 ) {
     val isGlass = LocalGlassMode.current != GlassMode.None
     val ringColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val pressScale by animateFloatAsState(
+        targetValue = if (isPressed && isGlass) 0.94f else 1f,
+        animationSpec = spring(stiffness = Spring.StiffnessMedium),
+        label = "rotary_scale"
+    )
     Box(
-        modifier = modifier.size(keySize),
+        modifier = modifier
+            .size(keySize)
+            .graphicsLayer { scaleX = pressScale; scaleY = pressScale },
         contentAlignment = Alignment.Center
     ) {
         if (isGlass) {
             GlassBlurredButtonBackdrop(
                 shape = CircleShape,
-                modifier = Modifier.matchParentSize(),
+                modifier = Modifier.matchParentSize().zIndex(0f),
                 fillBlurRadius = 9.dp,
                 edgeBlurRadius = 13.dp,
                 rimBlurRadius = 3.dp
@@ -415,6 +454,7 @@ fun RotaryKey(
         Box(
             modifier = Modifier
                 .fillMaxSize()
+                .zIndex(1f)
                 .clip(CircleShape)
                 .then(
                     if (isGlass) {
@@ -426,6 +466,8 @@ fun RotaryKey(
                     }
                 )
                 .combinedClickable(
+                    interactionSource = interactionSource,
+                    indication = androidx.compose.material3.ripple(bounded = true),
                     onClick = onClick,
                     onLongClick = onLongClick
                 ),
@@ -439,7 +481,7 @@ fun RotaryKey(
                     Text(
                         text = digit,
                         style = MaterialTheme.typography.titleLarge.copy(
-                            fontWeight = FontWeight.SemiBold,
+                            fontWeight = if (isGlass) FontWeight.Normal else FontWeight.SemiBold,
                             fontSize = if (keySize > 45.dp) 24.sp else 20.sp
                         ),
                         color = MaterialTheme.colorScheme.onSurface,
@@ -449,8 +491,12 @@ fun RotaryKey(
                 if (subLabel.isNotBlank() && digit.any { it.isDigit() }) {
                     Text(
                         text = subLabel,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
+                        style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.4.sp),
+                        color = if (isGlass) {
+                            MaterialTheme.colorScheme.onSurface.copy(alpha = 0.78f)
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f)
+                        },
                         fontSize = if (keySize > 45.dp) 10.sp else 9.sp,
                         lineHeight = if (keySize > 45.dp) 10.sp else 9.sp
                     )
@@ -525,15 +571,24 @@ fun DialKeyOneHand(
     modifier: Modifier = Modifier
 ) {
     val isGlass = LocalGlassMode.current != GlassMode.None
-    val shape = RoundedCornerShape(18.dp)
+    val shape = if (isGlass) RoundedCornerShape(50) else RoundedCornerShape(18.dp)
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val pressScale by animateFloatAsState(
+        targetValue = if (isPressed && isGlass) 0.94f else 1f,
+        animationSpec = spring(stiffness = Spring.StiffnessMedium),
+        label = "onehand_scale"
+    )
     Box(
-        modifier = modifier.height(height),
+        modifier = modifier
+            .height(height)
+            .graphicsLayer { scaleX = pressScale; scaleY = pressScale },
         contentAlignment = Alignment.Center
     ) {
         if (isGlass) {
             GlassBlurredButtonBackdrop(
                 shape = shape,
-                modifier = Modifier.matchParentSize(),
+                modifier = Modifier.matchParentSize().zIndex(0f),
                 fillBlurRadius = 10.dp,
                 edgeBlurRadius = 14.dp,
                 rimBlurRadius = 3.dp
@@ -544,8 +599,11 @@ fun DialKeyOneHand(
             color = if (isGlass) Color.Transparent else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f),
             modifier = Modifier
                 .fillMaxSize()
+                .zIndex(1f)
                 .clip(shape)
                 .combinedClickable(
+                    interactionSource = interactionSource,
+                    indication = androidx.compose.material3.ripple(bounded = true),
                     onClick = onClick,
                     onLongClick = onLongClick
                 )
@@ -559,7 +617,7 @@ fun DialKeyOneHand(
                     Text(
                         text = digit,
                         style = MaterialTheme.typography.headlineMedium.copy(
-                            fontWeight = FontWeight.Normal,
+                            fontWeight = if (isGlass) FontWeight.Light else FontWeight.Normal,
                             fontSize = if (height >= 54.dp) 26.sp else 22.sp
                         ),
                         color = MaterialTheme.colorScheme.onSurface,
@@ -569,8 +627,15 @@ fun DialKeyOneHand(
                 if (subLabel.isNotBlank() && digit.any { it.isDigit() }) {
                     Text(
                         text = subLabel,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontWeight = FontWeight.Medium,
+                            letterSpacing = 0.5.sp
+                        ),
+                        color = if (isGlass) {
+                            MaterialTheme.colorScheme.onSurface.copy(alpha = 0.78f)
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f)
+                        },
                         fontSize = if (height >= 54.dp) 11.sp else 10.sp,
                         lineHeight = if (height >= 54.dp) 11.sp else 10.sp
                     )

@@ -110,6 +110,11 @@ import com.ipdial.ui.screens.call.formatHistoryDurationSuffix
 import com.ipdial.ui.screens.home.CompactLineBadge
 import com.ipdial.ui.screens.home.callDirectionColor
 import com.ipdial.ui.screens.home.historyDividerColor
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.zIndex
+import com.ipdial.ui.theme.EndRed
+import com.ipdial.ui.theme.GlassAdaptiveButton
+import com.ipdial.ui.theme.GlassBlurredButtonBackdrop
 import com.ipdial.ui.theme.GlassMode
 import com.ipdial.ui.theme.LocalGlassMode
 import com.ipdial.ui.theme.glass
@@ -585,7 +590,7 @@ fun ContactDetailsContent(
 
                         if (isUnsaved) {
                             Spacer(Modifier.height(16.dp))
-                            Button(
+                            GlassAdaptiveButton(
                                 onClick = {
                                     launchSystemAddContact(
                                         context = context,
@@ -593,7 +598,6 @@ fun ContactDetailsContent(
                                         suggestedName = suggestedContactName
                                     )
                                 },
-                                shape = RoundedCornerShape(14.dp),
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .heightIn(min = 48.dp)
@@ -608,7 +612,7 @@ fun ContactDetailsContent(
                                 Text(
                                     text = "Add to Contact",
                                     style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = FontWeight.SemiBold
+                                    fontWeight = FontWeight.Medium
                                 )
                             }
                         }
@@ -1215,11 +1219,8 @@ fun ContactDetailsContent(
                 Text("Open ${contact.name} in your device Contacts app to delete or manage it.")
             },
             confirmButton = {
-                Button(
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.error,
-                        contentColor = MaterialTheme.colorScheme.onError
-                    ),
+                GlassAdaptiveButton(
+                    accentColor = EndRed,
                     onClick = {
                         showDeleteDialog = false
                         launchSystemViewContact(context, contact.id)
@@ -1245,25 +1246,50 @@ private fun QuickHeroAction(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val glassMode = LocalGlassMode.current
+    val isGlass = glassMode != GlassMode.None
+    val isQuartz = glassMode == GlassMode.Quartz
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = modifier
-            .clip(RoundedCornerShape(14.dp))
+            .clip(RoundedCornerShape(if (isGlass) 22.dp else 14.dp))
             .clickableWithRipple { onClick() }
             .padding(horizontal = 12.dp, vertical = 6.dp)
     ) {
-        Surface(
-            shape = RoundedCornerShape(16.dp),
-            color = MaterialTheme.colorScheme.primaryContainer,
-            modifier = Modifier.size(48.dp)
-        ) {
-            Box(contentAlignment = Alignment.Center) {
+        if (isGlass) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier.size(50.dp)
+            ) {
+                GlassBlurredButtonBackdrop(
+                    shape = CircleShape,
+                    modifier = Modifier.matchParentSize().zIndex(0f),
+                    alpha = 0.84f,
+                    tintColor = MaterialTheme.colorScheme.primary,
+                    isActive = true,
+                    activeTintAlpha = 0.20f
+                )
                 Icon(
                     imageVector = icon,
                     contentDescription = label,
-                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                    modifier = Modifier.size(22.dp)
+                    tint = if (isQuartz) Color(0xFF1E3A8A) else Color(0xFFBFDBFE),
+                    modifier = Modifier.zIndex(1f).size(22.dp)
                 )
+            }
+        } else {
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.primaryContainer,
+                modifier = Modifier.size(48.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = label,
+                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
             }
         }
         Spacer(Modifier.height(6.dp))

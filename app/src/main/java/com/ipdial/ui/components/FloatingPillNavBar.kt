@@ -48,6 +48,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import androidx.navigation.NavController
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import com.ipdial.NavDest
@@ -101,20 +102,20 @@ fun FloatingPillNavBar(
     val borderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.18f)
 
     val activeIndicatorBg = when {
-        isQuartz -> Color.White.copy(alpha = 0.95f)
+        isQuartz -> Color.White.copy(alpha = 0.96f)
         isGlass -> Color.White.copy(alpha = 0.22f)
         else -> MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
     }
 
     val activeContentColor = when {
-        isQuartz -> Color(0xFF007AFF)
+        isQuartz -> Color(0xFF0058C4)
         isGlass -> Color.White
         else -> MaterialTheme.colorScheme.primary
     }
 
     val inactiveContentColor = when {
-        isQuartz -> Color.Black.copy(alpha = 0.50f)
-        isGlass -> Color.White.copy(alpha = 0.60f)
+        isQuartz -> Color(0xFF1E293B).copy(alpha = 0.80f)
+        isGlass -> Color.White.copy(alpha = 0.86f)
         else -> MaterialTheme.colorScheme.onSurfaceVariant
     }
 
@@ -148,8 +149,8 @@ fun FloatingPillNavBar(
             if (isGlass) {
                 GlassBlurredButtonBackdrop(
                     shape = containerShape,
-                    modifier = Modifier.matchParentSize(),
-                    alpha = 0.72f,
+                    modifier = Modifier.matchParentSize().zIndex(0f),
+                    alpha = 0.84f,
                     fillBlurRadius = 11.dp,
                     edgeBlurRadius = 15.dp,
                     rimBlurRadius = 3.dp
@@ -158,6 +159,7 @@ fun FloatingPillNavBar(
             Surface(
                 modifier = Modifier
                     .matchParentSize()
+                    .zIndex(1f)
                     .then(
                         if (isGlass) {
                             Modifier
@@ -191,12 +193,48 @@ fun FloatingPillNavBar(
                         .offset(x = tabWidth * scrollPosition)
                         .width(tabWidth)
                         .fillMaxHeight()
-                        .clip(RoundedCornerShape(22.dp))
-                        .background(activeIndicatorBg)
                         .then(
-                            if (isQuartz) Modifier.border(0.5.dp, Color.Black.copy(alpha = 0.08f), RoundedCornerShape(22.dp))
-                            else if (isGlass) Modifier.border(0.5.dp, Color.White.copy(alpha = 0.25f), RoundedCornerShape(22.dp))
-                            else Modifier
+                            if (isQuartz) {
+                                Modifier
+                                    .shadow(
+                                        elevation = 4.dp,
+                                        shape = RoundedCornerShape(22.dp),
+                                        ambientColor = Color(0xFF60A5FA).copy(alpha = 0.18f),
+                                        spotColor = Color(0xFF94A3B8).copy(alpha = 0.16f)
+                                    )
+                                    .clip(RoundedCornerShape(22.dp))
+                                    .background(
+                                        Brush.linearGradient(
+                                            listOf(
+                                                Color.White.copy(alpha = 0.96f),
+                                                Color(0xFFE6F1FF).copy(alpha = 0.94f)
+                                            )
+                                        )
+                                    )
+                                    .border(
+                                        0.75.dp,
+                                        Color(0xFFDBEAFE).copy(alpha = 0.85f),
+                                        RoundedCornerShape(22.dp)
+                                    )
+                            } else if (isGlass) {
+                                Modifier
+                                    .clip(RoundedCornerShape(22.dp))
+                                    .background(activeIndicatorBg)
+                                    .border(
+                                        0.75.dp,
+                                        Brush.linearGradient(
+                                            listOf(
+                                                Color.White.copy(alpha = 0.44f),
+                                                Color(0xFF93C5FD).copy(alpha = 0.22f)
+                                            )
+                                        ),
+                                        RoundedCornerShape(22.dp)
+                                    )
+                            } else {
+                                Modifier
+                                    .clip(RoundedCornerShape(22.dp))
+                                    .background(activeIndicatorBg)
+                            }
                         )
                 )
 
@@ -259,8 +297,8 @@ fun FloatingPillNavBar(
             if (isGlass) {
                 GlassBlurredButtonBackdrop(
                     shape = CircleShape,
-                    modifier = Modifier.matchParentSize(),
-                    alpha = 0.72f,
+                    modifier = Modifier.matchParentSize().zIndex(0f),
+                    alpha = 0.80f,
                     fillBlurRadius = 11.dp,
                     edgeBlurRadius = 15.dp,
                     rimBlurRadius = 3.dp
@@ -270,6 +308,7 @@ fun FloatingPillNavBar(
                 onClick = onOpenMenu,
                 modifier = Modifier
                     .matchParentSize()
+                    .zIndex(1f)
                     .testTag("nav_menu_button")
                     .then(
                         if (isGlass) {

@@ -1,8 +1,8 @@
 package com.ipdial.ui.components
 
 import android.content.Intent
-import android.os.Build
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -45,7 +45,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -58,21 +57,27 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.DialogWindowProvider
-import androidx.core.view.WindowInsetsControllerCompat
+import androidx.compose.ui.zIndex
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.ipdial.NavDest
 import com.ipdial.data.model.RegStatus
 import com.ipdial.data.scheduler.ScheduledCallStatus
 import com.ipdial.ui.SipViewModel
+import com.ipdial.ui.theme.ConfigureGlassSheetWindow
+import com.ipdial.ui.theme.EndRed
+import com.ipdial.ui.theme.GlassAdaptiveButton
+import com.ipdial.ui.theme.GlassColoredButtonBackdrop
 import com.ipdial.ui.theme.GlassMode
 import com.ipdial.ui.theme.LocalGlassMode
+import com.ipdial.ui.theme.glass
+import com.ipdial.ui.theme.glassColoredButtonContentColor
+import com.ipdial.ui.theme.glassMenuContainerColor
+import com.ipdial.ui.theme.glassMenuScrimColor
 import com.ipdial.util.AppShareHelper
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -88,14 +93,12 @@ fun AppMenuBottomSheet(
     val activeAccount by vm.activeAccount.collectAsState()
     val scheduledCalls by vm.scheduledCalls.collectAsState()
     val glassMode = LocalGlassMode.current
+    val isGlass = glassMode != GlassMode.None
     val isQuartz = glassMode == GlassMode.Quartz
-    val isObsidian = glassMode == GlassMode.Obsidian
 
-    val sheetBgColor = when {
-        isQuartz -> Color(0xF7FFFFFF)
-        isObsidian -> Color(0xF71C1C1E)
-        else -> MaterialTheme.colorScheme.surface
-    }
+    val sheetBgColor = glassMenuContainerColor(glassMode, MaterialTheme.colorScheme.surface)
+    val sheetScrimColor = glassMenuScrimColor(glassMode, BottomSheetDefaults.ScrimColor)
+    val cardShape = RoundedCornerShape(if (isGlass) 28.dp else 14.dp)
 
     var showExitDialog by remember { mutableStateOf(false) }
 
@@ -124,27 +127,15 @@ fun AppMenuBottomSheet(
         sheetState = sheetState,
         dragHandle = { BottomSheetDefaults.DragHandle() },
         containerColor = sheetBgColor,
+        scrimColor = sheetScrimColor,
+        tonalElevation = 0.dp,
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
         modifier = Modifier.fillMaxWidth()
     ) {
-        val view = LocalView.current
-        if (!view.isInEditMode) {
-            val isLight = sheetBgColor.luminance() > 0.5f
-            val sheetWindow = remember {
-                (view.parent as? DialogWindowProvider)?.window
-                    ?: (view.context as? android.app.Activity)?.window
-            }
-            LaunchedEffect(sheetWindow, isLight) {
-                val window = sheetWindow ?: return@LaunchedEffect
-                @Suppress("DEPRECATION")
-                window.navigationBarColor = android.graphics.Color.TRANSPARENT
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    window.isNavigationBarContrastEnforced = false
-                }
-                val insetsController = WindowInsetsControllerCompat(window, window.decorView)
-                insetsController.isAppearanceLightNavigationBars = isLight
-            }
-        }
+        ConfigureGlassSheetWindow(
+            isLightBackground = sheetBgColor.luminance() > 0.5f,
+            enableGlassBlur = isGlass
+        )
 
         Column(
             modifier = Modifier
@@ -186,7 +177,7 @@ fun AppMenuBottomSheet(
                     icon = Icons.Default.Schedule,
                     title = "Call Scheduler",
                     subtitle = if (upcomingCount > 0) "$upcomingCount upcoming" else "Plan calls",
-                    tint = Color(0xFF26A69A),
+                    tint = if (isQuartz) Color(0xFF0F766E) else Color(0xFF2DD4BF),
                     onClick = {
                         onDismissRequest()
                         onNavigate(NavDest.CallScheduler.route)
@@ -212,7 +203,7 @@ fun AppMenuBottomSheet(
                     icon = Icons.Default.Mic,
                     title = "Recordings",
                     subtitle = "Audio files",
-                    tint = Color(0xFFE57373),
+                    tint = if (isQuartz) Color(0xFFC62828) else Color(0xFFF87171),
                     onClick = {
                         onDismissRequest()
                         onNavigate(NavDest.Recordings.route)
@@ -233,7 +224,7 @@ fun AppMenuBottomSheet(
                     icon = Icons.Default.Audiotrack,
                     title = "Codecs",
                     subtitle = "Audio setup",
-                    tint = Color(0xFFFFB74D),
+                    tint = if (isQuartz) Color(0xFFB45309) else Color(0xFFFBBF24),
                     onClick = {
                         onDismissRequest()
                         onNavigate(NavDest.AudioCodecs.route)
@@ -246,7 +237,7 @@ fun AppMenuBottomSheet(
                     icon = Icons.Default.Call,
                     title = "Call Style",
                     subtitle = "Answer UI",
-                    tint = Color(0xFF64B5F6),
+                    tint = if (isQuartz) Color(0xFF0066CC) else Color(0xFF60A5FA),
                     onClick = {
                         onDismissRequest()
                         onNavigate(NavDest.IncomingCallStyle.route)
@@ -259,7 +250,7 @@ fun AppMenuBottomSheet(
                     icon = Icons.Default.Dialpad,
                     title = "Dialer Style",
                     subtitle = "Keypad look",
-                    tint = Color(0xFFBA68C8),
+                    tint = if (isQuartz) Color(0xFF7E22CE) else Color(0xFFC084FC),
                     onClick = {
                         onDismissRequest()
                         onNavigate(NavDest.DialpadStyle.route)
@@ -275,11 +266,13 @@ fun AppMenuBottomSheet(
                     onDismissRequest()
                     onNavigate(NavDest.Settings.route)
                 },
-                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
-                shape = RoundedCornerShape(14.dp),
+                color = if (isGlass) Color.Transparent else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+                shape = cardShape,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 48.dp)
+                    .heightIn(min = 50.dp)
+                    .zIndex(1f)
+                    .then(if (isGlass) Modifier.glass(cardShape, alpha = 0.80f) else Modifier)
                     .testTag("menu_settings")
             ) {
                 Row(
@@ -290,7 +283,7 @@ fun AppMenuBottomSheet(
                         modifier = Modifier
                             .size(36.dp)
                             .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.15f)),
+                            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
@@ -303,14 +296,17 @@ fun AppMenuBottomSheet(
                     Spacer(Modifier.width(14.dp))
                     Text(
                         text = "All Settings",
-                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                        style = MaterialTheme.typography.bodyMedium.copy(
+                            fontWeight = FontWeight.Medium,
+                            letterSpacing = 0.2.sp
+                        ),
                         color = MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier.weight(1f)
                     )
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.ArrowForwardIos,
                         contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
                         modifier = Modifier.size(14.dp)
                     )
                 }
@@ -324,11 +320,13 @@ fun AppMenuBottomSheet(
                     onDismissRequest()
                     AppShareHelper.shareApp(context)
                 },
-                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
-                shape = RoundedCornerShape(14.dp),
+                color = if (isGlass) Color.Transparent else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+                shape = cardShape,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 48.dp)
+                    .heightIn(min = 50.dp)
+                    .zIndex(1f)
+                    .then(if (isGlass) Modifier.glass(cardShape, alpha = 0.80f) else Modifier)
                     .testTag("menu_share_app")
             ) {
                 Row(
@@ -339,7 +337,7 @@ fun AppMenuBottomSheet(
                         modifier = Modifier
                             .size(36.dp)
                             .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.secondary.copy(alpha = 0.15f)),
+                            .background(MaterialTheme.colorScheme.secondary.copy(alpha = 0.14f)),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
@@ -352,14 +350,17 @@ fun AppMenuBottomSheet(
                     Spacer(Modifier.width(14.dp))
                     Text(
                         text = "Share App",
-                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                        style = MaterialTheme.typography.bodyMedium.copy(
+                            fontWeight = FontWeight.Medium,
+                            letterSpacing = 0.2.sp
+                        ),
                         color = MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier.weight(1f)
                     )
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.ArrowForwardIos,
                         contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
                         modifier = Modifier.size(14.dp)
                     )
                 }
@@ -368,39 +369,95 @@ fun AppMenuBottomSheet(
             Spacer(Modifier.height(10.dp))
 
             // 4. Exit App Button
-            Surface(
-                onClick = { showExitDialog = true },
-                color = MaterialTheme.colorScheme.error.copy(alpha = 0.1f),
-                shape = RoundedCornerShape(14.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 48.dp)
-                    .testTag("menu_exit_app")
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically
+            if (isGlass) {
+                val exitInk = glassColoredButtonContentColor(EndRed)
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 52.dp)
+                        .zIndex(1f)
                 ) {
-                    Box(
+                    GlassColoredButtonBackdrop(
+                        color = EndRed,
+                        shape = cardShape,
+                        modifier = Modifier.matchParentSize().zIndex(0f)
+                    )
+                    Surface(
+                        onClick = { showExitDialog = true },
+                        color = Color.Transparent,
+                        shape = cardShape,
                         modifier = Modifier
-                            .size(36.dp)
-                            .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.error.copy(alpha = 0.15f)),
-                        contentAlignment = Alignment.Center
+                            .fillMaxWidth()
+                            .heightIn(min = 52.dp)
+                            .zIndex(1f)
+                            .testTag("menu_exit_app")
                     ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ExitToApp,
-                            contentDescription = "Exit",
-                            tint = MaterialTheme.colorScheme.error,
-                            modifier = Modifier.size(20.dp)
+                        Row(
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .clip(CircleShape)
+                                    .background(exitInk.copy(alpha = 0.12f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.ExitToApp,
+                                    contentDescription = "Exit",
+                                    tint = exitInk,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                            Spacer(Modifier.width(14.dp))
+                            Text(
+                                text = "Exit & Stop Background Service",
+                                style = MaterialTheme.typography.bodyMedium.copy(
+                                    fontWeight = FontWeight.Medium,
+                                    letterSpacing = 0.2.sp
+                                ),
+                                color = exitInk
+                            )
+                        }
+                    }
+                }
+            } else {
+                Surface(
+                    onClick = { showExitDialog = true },
+                    color = MaterialTheme.colorScheme.error.copy(alpha = 0.1f),
+                    shape = cardShape,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .zIndex(1f)
+                        .testTag("menu_exit_app")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(36.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.error.copy(alpha = 0.15f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.ExitToApp,
+                                contentDescription = "Exit",
+                                tint = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                        Spacer(Modifier.width(14.dp))
+                        Text(
+                            text = "Exit & Stop Background Service",
+                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = MaterialTheme.colorScheme.error
                         )
                     }
-                    Spacer(Modifier.width(14.dp))
-                    Text(
-                        text = "Exit & Stop Background Service",
-                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-                        color = MaterialTheme.colorScheme.error
-                    )
                 }
             }
 
@@ -414,7 +471,7 @@ fun AppMenuBottomSheet(
             title = { Text("Exit DialDuo?") },
             text = { Text("This will close the app and stop all background processes. You will not receive incoming calls.") },
             confirmButton = {
-                Button(
+                GlassAdaptiveButton(
                     onClick = {
                         showExitDialog = false
                         onDismissRequest()
@@ -425,9 +482,7 @@ fun AppMenuBottomSheet(
                         android.os.Process.killProcess(android.os.Process.myPid())
                         System.exit(0)
                     },
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.error
-                    )
+                    accentColor = EndRed
                 ) {
                     Text("Exit")
                 }
@@ -449,14 +504,19 @@ private fun AccountStatusCard(
     statusText: String,
     onClick: () -> Unit
 ) {
+    val isGlass = LocalGlassMode.current != GlassMode.None
+    val shape = RoundedCornerShape(if (isGlass) 22.dp else 14.dp)
     Surface(
         onClick = onClick,
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
-        shape = RoundedCornerShape(14.dp),
-        modifier = Modifier.fillMaxWidth()
+        color = if (isGlass) Color.Transparent else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+        shape = shape,
+        modifier = Modifier
+            .fillMaxWidth()
+            .zIndex(1f)
+            .then(if (isGlass) Modifier.glass(shape, alpha = 0.80f) else Modifier)
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(
@@ -474,13 +534,13 @@ private fun AccountStatusCard(
                 )
             }
 
-            Spacer(Modifier.width(8.dp))
+            Spacer(Modifier.width(10.dp))
 
             Column(modifier = Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
                         text = accountName,
-                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                         color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -496,7 +556,7 @@ private fun AccountStatusCard(
                 Text(
                     text = "$sipUri • $statusText",
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = if (isGlass) MaterialTheme.colorScheme.onSurface.copy(alpha = 0.78f) else MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -506,7 +566,7 @@ private fun AccountStatusCard(
                 imageVector = Icons.AutoMirrored.Filled.ArrowForwardIos,
                 contentDescription = "Manage",
                 modifier = Modifier.size(12.dp),
-                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f)
             )
         }
     }
@@ -521,20 +581,24 @@ private fun MenuGridItem(
     tint: Color,
     onClick: () -> Unit
 ) {
+    val isGlass = LocalGlassMode.current != GlassMode.None
+    val shape = RoundedCornerShape(if (isGlass) 22.dp else 14.dp)
     Surface(
         onClick = onClick,
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-        shape = RoundedCornerShape(14.dp),
+        color = if (isGlass) Color.Transparent else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+        shape = shape,
         modifier = modifier
+            .zIndex(1f)
+            .then(if (isGlass) Modifier.glass(shape, alpha = 0.78f) else Modifier)
     ) {
         Column(
-            modifier = Modifier.padding(10.dp)
+            modifier = Modifier.padding(12.dp)
         ) {
             Box(
                 modifier = Modifier
-                    .size(32.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(tint.copy(alpha = 0.15f)),
+                    .size(34.dp)
+                    .clip(CircleShape)
+                    .background(tint.copy(alpha = if (isGlass) 0.16f else 0.15f)),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
@@ -548,7 +612,7 @@ private fun MenuGridItem(
             Text(
                 text = title,
                 style = MaterialTheme.typography.titleSmall.copy(
-                    fontWeight = FontWeight.Bold,
+                    fontWeight = FontWeight.Medium,
                     fontSize = 13.sp
                 ),
                 color = MaterialTheme.colorScheme.onSurface,
@@ -560,7 +624,7 @@ private fun MenuGridItem(
                 style = MaterialTheme.typography.labelSmall.copy(
                     fontSize = 10.sp
                 ),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = if (isGlass) MaterialTheme.colorScheme.onSurface.copy(alpha = 0.76f) else MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )

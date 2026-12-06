@@ -35,9 +35,11 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.ipdial.data.model.*
 import com.ipdial.ui.SipViewModel
+import com.ipdial.ui.theme.GlassAdaptiveButton
 import com.ipdial.ui.theme.GlassMode
 import com.ipdial.ui.theme.LocalGlassMode
 import com.ipdial.ui.theme.glass
+import com.ipdial.ui.theme.glassColoredButtonContentColor
 import com.ipdial.ui.theme.glassTopBar
 import com.ipdial.ui.theme.glassTopBarColors
 
@@ -167,7 +169,7 @@ fun ServerInspectorScreen(
             }
 
             // Run button
-            Button(
+            GlassAdaptiveButton(
                 onClick = {
                     kbController?.hide()
                     focusManager.clearFocus()
@@ -180,7 +182,7 @@ fun ServerInspectorScreen(
                     CircularProgressIndicator(
                         modifier = Modifier.size(18.dp),
                         strokeWidth = 2.dp,
-                        color = MaterialTheme.colorScheme.onPrimary,
+                        color = glassColoredButtonContentColor(MaterialTheme.colorScheme.primary),
                     )
                     Spacer(Modifier.width(8.dp))
                     Text("Inspecting…")

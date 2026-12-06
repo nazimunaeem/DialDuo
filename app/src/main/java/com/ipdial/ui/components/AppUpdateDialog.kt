@@ -36,6 +36,7 @@ import androidx.core.net.toUri
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.ipdial.ui.theme.GlassAdaptiveButton
 import com.ipdial.ui.theme.GlassMode
 import com.ipdial.ui.theme.LocalGlassMode
 import com.ipdial.ui.theme.glass
@@ -236,7 +237,7 @@ fun AppUpdateDialog(
         confirmButton = {
             when (val state = downloadState) {
                 is UpdateChecker.DownloadState.Idle -> {
-                    Button(
+                    GlassAdaptiveButton(
                         onClick = startDownload,
                         modifier = Modifier.testTag("update_download_button")
                     ) {
@@ -257,7 +258,7 @@ fun AppUpdateDialog(
                 }
                 is UpdateChecker.DownloadState.ReadyToInstall -> {
                     if (!hasInstallPermission) {
-                        Button(
+                        GlassAdaptiveButton(
                             onClick = {
                                 awaitingInstallPermission = true
                                 if (!UpdateChecker.openUnknownSourcesSettings(context)) {
@@ -269,7 +270,7 @@ fun AppUpdateDialog(
                             Text("Allow & Install")
                         }
                     } else {
-                        Button(
+                        GlassAdaptiveButton(
                             onClick = { tryLaunchInstaller(state.apkFile) },
                             modifier = Modifier.testTag("update_install_now_button")
                         ) {
@@ -278,7 +279,7 @@ fun AppUpdateDialog(
                     }
                 }
                 is UpdateChecker.DownloadState.Failed -> {
-                    Button(
+                    GlassAdaptiveButton(
                         onClick = startDownload,
                         modifier = Modifier.testTag("update_retry_button")
                     ) {

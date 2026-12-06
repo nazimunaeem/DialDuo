@@ -27,7 +27,6 @@ import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -48,7 +47,6 @@ import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -58,9 +56,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
-import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.window.DialogWindowProvider
-import androidx.core.view.WindowInsetsControllerCompat
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
@@ -77,9 +72,14 @@ import com.ipdial.data.model.Transport
 import com.ipdial.ui.components.IPDialTopBar
 import com.ipdial.ui.components.RegStatusIndicator
 import com.ipdial.ui.SipViewModel
+import com.ipdial.ui.theme.ConfigureGlassSheetWindow
+import com.ipdial.ui.theme.GlassAdaptiveButton
+import com.ipdial.ui.theme.GlassDropdownMenu
 import com.ipdial.ui.theme.GlassMode
 import com.ipdial.ui.theme.LocalGlassMode
 import com.ipdial.ui.theme.glass
+import com.ipdial.ui.theme.glassMenuContainerColor
+import com.ipdial.ui.theme.glassMenuScrimColor
 import androidx.compose.ui.platform.LocalUriHandler
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -106,7 +106,7 @@ fun AccountsScreen(
             modifier = Modifier.fillMaxSize().padding(padding)
         ) {
             item {
-                Button(
+                GlassAdaptiveButton(
                     onClick = {
                         editingAccount = null
                         showEditSheet = true
@@ -264,7 +264,7 @@ fun AccountSettingsRow(
                 ) {
                     Icon(Icons.Default.MoreVert, contentDescription = "Account options")
                 }
-                DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
+                GlassDropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
                     DropdownMenuItem(
                         text = { Text("Edit") },
                         onClick = { showMenu = false; onEdit() }
@@ -386,41 +386,25 @@ fun AccountEditSheet(
         }
     }
 
-    val glassMode = com.ipdial.ui.theme.LocalGlassMode.current
-    val isQuartz = glassMode == com.ipdial.ui.theme.GlassMode.Quartz
-    val isObsidian = glassMode == com.ipdial.ui.theme.GlassMode.Obsidian
-
-    val sheetBgColor = when {
-        isQuartz -> Color(0xF7FFFFFF)
-        isObsidian -> Color(0xF71C1C1E)
-        else -> MaterialTheme.colorScheme.surface
-    }
+    val glassMode = LocalGlassMode.current
+    val isGlass = glassMode != GlassMode.None
+    val sheetBgColor = glassMenuContainerColor(glassMode, MaterialTheme.colorScheme.surface)
+    val sheetScrimColor = glassMenuScrimColor(glassMode, BottomSheetDefaults.ScrimColor)
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         dragHandle = { BottomSheetDefaults.DragHandle() },
         containerColor = sheetBgColor,
+        scrimColor = sheetScrimColor,
+        tonalElevation = 0.dp,
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
         modifier = Modifier.fillMaxWidth()
     ) {
-        val view = LocalView.current
-        if (!view.isInEditMode) {
-            val isLight = sheetBgColor.luminance() > 0.5f
-            SideEffect {
-                val window = (view.parent as? DialogWindowProvider)?.window
-                    ?: (view.context as? android.app.Activity)?.window
-                if (window != null) {
-                    @Suppress("DEPRECATION")
-                    window.navigationBarColor = android.graphics.Color.TRANSPARENT
-                    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
-                        window.isNavigationBarContrastEnforced = false
-                    }
-                    val insetsController = WindowInsetsControllerCompat(window, window.decorView)
-                    insetsController.isAppearanceLightNavigationBars = isLight
-                }
-            }
-        }
+        ConfigureGlassSheetWindow(
+            isLightBackground = sheetBgColor.luminance() > 0.5f,
+            enableGlassBlur = isGlass
+        )
 
         Column(
             modifier = Modifier
@@ -555,10 +539,14 @@ fun AccountEditSheet(
             }
 
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                OutlinedButton(onClick = { keyboard?.hide(); onDismiss() }, modifier = Modifier.weight(1f)) {
+                GlassAdaptiveButton(
+                    onClick = { keyboard?.hide(); onDismiss() },
+                    outlined = true,
+                    modifier = Modifier.weight(1f)
+                ) {
                     Text("Cancel")
                 }
-                Button(
+                GlassAdaptiveButton(
                     onClick = {
                         keyboard?.hide()
                         val trimmedUser = username.trim()
@@ -568,7 +556,7 @@ fun AccountEditSheet(
                         usernameError = trimmedUser.isBlank()
                         passwordError = trimmedPass.isBlank()
                         domainError = trimmedDomain.isBlank()
-                        if (usernameError || passwordError || domainError) return@Button
+                        if (usernameError || passwordError || domainError) return@GlassAdaptiveButton
 
                         val currentAccounts = vm.accounts.value
                         val isFirstAccount = existing == null && currentAccounts.isEmpty()

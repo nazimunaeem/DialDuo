@@ -1,11 +1,17 @@
 package com.ipdial.ui.screens.call
 
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -28,19 +34,23 @@ import androidx.compose.material.icons.filled.RadioButtonChecked
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.draw.blur
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import com.ipdial.data.model.AudioDeviceMode
 import com.ipdial.data.model.CallSession
 import com.ipdial.data.model.CallTransport
-import com.ipdial.ui.screens.clickableNoRipple
 import com.ipdial.ui.theme.GlassBlurredButtonBackdrop
 import com.ipdial.ui.theme.GlassMode
 import com.ipdial.ui.theme.LocalGlassMode
@@ -57,6 +67,24 @@ fun CallControls(
     audioDeviceMode: AudioDeviceMode = AudioDeviceMode.EARPIECE,
     photoMode: Boolean = false
 ) {
+    val glassMode = LocalGlassMode.current
+    val isQuartz = glassMode == GlassMode.Quartz && !photoMode
+    val isObsidianGlass = glassMode == GlassMode.Obsidian || (glassMode == GlassMode.Quartz && photoMode)
+    val activeGreen = when {
+        isQuartz -> Color(0xFF065F46)
+        isObsidianGlass -> Color(0xFF6EE7B7)
+        else -> Color(0xFF35B978)
+    }
+    val activeAmber = when {
+        isQuartz -> Color(0xFF9A3412)
+        isObsidianGlass -> Color(0xFFFCD34D)
+        else -> Color(0xFFF59E0B)
+    }
+    val activeRed = when {
+        isQuartz -> Color(0xFF9F1239)
+        isObsidianGlass -> Color(0xFFFDA4AF)
+        else -> Color(0xFFE05252)
+    }
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -84,7 +112,7 @@ fun CallControls(
                 icon = if (session.isMuted) Icons.Default.MicOff else Icons.Default.Mic,
                 label = if (session.isMuted) "Unmute" else "Mute",
                 active = session.isMuted,
-                activeColor = Color(0xFF35B978),
+                activeColor = activeGreen,
                 modifier = Modifier.weight(1f),
                 photoMode = photoMode,
                 onClick = onMute
@@ -93,7 +121,7 @@ fun CallControls(
                 icon = audioIcon,
                 label = audioLabel,
                 active = audioDeviceMode != AudioDeviceMode.EARPIECE,
-                activeColor = Color(0xFF35B978),
+                activeColor = activeGreen,
                 modifier = Modifier.weight(1f),
                 photoMode = photoMode,
                 onClick = onSpeaker
@@ -103,7 +131,7 @@ fun CallControls(
                     icon = if (session.isOnHold) Icons.Default.PlayArrow else Icons.Default.Pause,
                     label = if (session.isOnHold) "Resume" else "Hold",
                     active = session.isOnHold,
-                    activeColor = Color(0xFFF59E0B),
+                    activeColor = activeAmber,
                     enabled = isActive,
                     modifier = Modifier.weight(1f),
                     photoMode = photoMode,
@@ -118,7 +146,7 @@ fun CallControls(
                         else -> "Record"
                     },
                     active = session.isRecording || session.isRecordingPending,
-                    activeColor = Color(0xFFE05252),
+                    activeColor = activeRed,
                     enabled = true,
                     modifier = Modifier.weight(1f),
                     photoMode = photoMode,
@@ -154,22 +182,31 @@ fun CallControlButton(
         isGlass -> MaterialTheme.colorScheme.onSurface
         else -> MaterialTheme.colorScheme.onSurfaceVariant
     }
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val pressScale by animateFloatAsState(
+        targetValue = if (isPressed && enabled && isGlass) 0.93f else 1f,
+        animationSpec = spring(stiffness = Spring.StiffnessMedium),
+        label = "call_ctrl_scale"
+    )
     Column(
         modifier = modifier,
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Box(
             contentAlignment = Alignment.Center,
-            modifier = Modifier.size(60.dp)
+            modifier = Modifier
+                .size(60.dp)
+                .graphicsLayer { scaleX = pressScale; scaleY = pressScale }
         ) {
             if (isGlass) {
                 GlassBlurredButtonBackdrop(
                     shape = CircleShape,
-                    modifier = Modifier.matchParentSize(),
-                    alpha = if (photoMode) 0.48f else 0.64f,
+                    modifier = Modifier.matchParentSize().zIndex(0f),
+                    alpha = if (photoMode) 0.58f else 0.78f,
                     tintColor = activeColor,
                     isActive = active && enabled,
-                    activeTintAlpha = if (label == "Recording") pulse * 0.40f else 0.26f,
+                    activeTintAlpha = if (label == "Recording") pulse * 0.42f else 0.30f,
                     fillBlurRadius = 11.dp,
                     edgeBlurRadius = 16.dp,
                     rimBlurRadius = 3.dp
@@ -179,6 +216,7 @@ fun CallControlButton(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
                     .matchParentSize()
+                    .zIndex(1f)
                     .clip(CircleShape)
                     .then(
                         if (!isGlass) {
@@ -191,7 +229,14 @@ fun CallControlButton(
                             )
                         } else Modifier
                     )
-                    .then(if (enabled) Modifier.clickableNoRipple { onClick() } else Modifier)
+                    .then(
+                        if (enabled) {
+                            Modifier.clickable(
+                                interactionSource = interactionSource,
+                                indication = ripple(bounded = true)
+                            ) { onClick() }
+                        } else Modifier
+                    )
             ) {
                 Icon(
                     imageVector = icon,
@@ -205,12 +250,16 @@ fun CallControlButton(
                 )
             }
         }
-        Spacer(Modifier.height(4.dp))
+        Spacer(Modifier.height(6.dp))
         Text(
             text = label,
-            style = MaterialTheme.typography.labelSmall,
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontWeight = FontWeight.Medium,
+                letterSpacing = 0.2.sp
+            ),
             color = when {
-                photoMode -> Color.White.copy(alpha = if (enabled) 0.92f else 0.45f)
+                photoMode -> Color.White.copy(alpha = if (enabled) 0.94f else 0.45f)
+                isGlass -> MaterialTheme.colorScheme.onSurface.copy(alpha = if (enabled) 0.90f else 0.40f)
                 enabled -> MaterialTheme.colorScheme.onSurfaceVariant
                 else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)
             }

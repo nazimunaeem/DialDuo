@@ -83,6 +83,7 @@ import com.ipdial.data.backup.BackupFrequency
 import com.ipdial.data.backup.BackupManager
 import com.ipdial.data.backup.BackupOptions
 import com.ipdial.ui.SipViewModel
+import com.ipdial.ui.theme.GlassAdaptiveButton
 import com.ipdial.ui.theme.GlassMode
 import com.ipdial.ui.theme.LocalGlassMode
 import com.ipdial.ui.theme.glass
@@ -431,7 +432,7 @@ fun BackupScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
 
-                        Button(
+                        GlassAdaptiveButton(
                             onClick = {
                                 scope.launch {
                                     isBusy = true
@@ -466,12 +467,13 @@ fun BackupScreen(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            OutlinedButton(
+                            GlassAdaptiveButton(
                                 onClick = {
                                     pendingAction = PendingTreeAction.RESTORE_FOLDER
                                     openTreeLauncher.launch(null)
                                 },
                                 enabled = !isBusy,
+                                outlined = true,
                                 modifier = Modifier
                                     .weight(1f)
                                     .heightIn(min = 48.dp)
@@ -486,12 +488,13 @@ fun BackupScreen(
                                 Text("Restore Folder", maxLines = 1)
                             }
                             if (backupSettings.autoBackupTreeUri.isNotBlank()) {
-                                OutlinedButton(
+                                GlassAdaptiveButton(
                                     onClick = {
                                         pendingAction = PendingTreeAction.CHANGE_FOLDER
                                         openTreeLauncher.launch(null)
                                     },
                                     enabled = !isBusy,
+                                    outlined = true,
                                     modifier = Modifier
                                         .heightIn(min = 48.dp)
                                         .testTag("backup_change_folder_button")
@@ -698,7 +701,7 @@ fun BackupScreen(
                 }
             },
             confirmButton = {
-                Button(
+                GlassAdaptiveButton(
                     enabled = restoreOptions.hasAnySelected(),
                     onClick = {
                         val chosenTree = restoreTree
