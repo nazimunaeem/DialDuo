@@ -1,5 +1,12 @@
 # DialDuo Release Notes
 
+## v2.1.0
+
+### Highlights
+- **Balance Tab**: Track SIP account balances alongside Banglalink, Grameenphone, Robi, Airtel/Cirkle, and Teletalk SIM balances in one unified, reorderable grid, with MNP-compatible number support and instant return to the Balance tab after SIM sign-in.
+- **Liquid Glass Themes**: Switch between Quartz (light) and Obsidian (dark) glass modes manually or automatically with system theme, featuring blurred call-screen backdrops, touch-isolated overlays, and frosted blurred-edge buttons across the dialer and call UI.
+- **Updates & Sharing**: Improved reliable in-app APK update checking/installation and added a quick Share App action in the menu, Settings, and About screens.
+
 ## v2.0.1
 
 ### Highlights
