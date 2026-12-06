@@ -69,6 +69,7 @@ import com.ipdial.data.model.ThemeMode
 enum class GlassMode { None, Obsidian, Quartz }
 val LocalGlassMode = staticCompositionLocalOf { GlassMode.None }
 val LocalGlassAlpha = staticCompositionLocalOf { 0.65f }
+val LocalIsDarkTheme = staticCompositionLocalOf { false }
 
 fun resolveGlassMode(themeMode: ThemeMode, systemDark: Boolean): GlassMode = when (themeMode) {
     ThemeMode.Quartz -> GlassMode.Quartz
@@ -471,6 +472,7 @@ private data class PastelGlassButtonSpec(
     val gradientColors: List<Color>,
     val shadowColor: Color,
     val rimColors: List<Color>,
+    val innerRimColors: List<Color>,
     val contentColor: Color
 )
 
@@ -480,79 +482,115 @@ private fun resolvePastelGlassSpec(baseColor: Color, isQuartz: Boolean): PastelG
     val b = baseColor.blue
 
     return when {
-        // Green family (Call, Answer, Online) -> airy pastel mint-aqua gradient + deep emerald ink
+        // Green family (Call, Answer, Online) -> luminous saturated emerald glass + crisp sharp glass edge
         g > r * 1.15f && g >= b -> PastelGlassButtonSpec(
             gradientColors = if (isQuartz) {
                 listOf(
-                    Color(0xFFC5F6DE).copy(alpha = 0.94f),
-                    Color(0xFFDCFCEB).copy(alpha = 0.90f),
-                    Color(0xFFE3F5FF).copy(alpha = 0.88f)
+                    Color(0xFF4BE08B).copy(alpha = 0.94f),
+                    Color(0xFF27C86B).copy(alpha = 0.92f),
+                    Color(0xFF16AE58).copy(alpha = 0.93f)
                 )
             } else {
                 listOf(
-                    Color(0xFFBAF4D8).copy(alpha = 0.92f),
-                    Color(0xFFD5FAEA).copy(alpha = 0.88f),
-                    Color(0xFFDCF2FF).copy(alpha = 0.86f)
+                    Color(0xFF5EEB9C).copy(alpha = 0.92f),
+                    Color(0xFF2FD075).copy(alpha = 0.90f),
+                    Color(0xFF1BB75E).copy(alpha = 0.90f)
                 )
             },
-            shadowColor = Color(0xFF10B981).copy(alpha = if (isQuartz) 0.22f else 0.30f),
-            rimColors = listOf(
-                Color.White.copy(alpha = 0.94f),
-                Color(0xFFA7F3D0).copy(alpha = 0.55f),
-                Color.White.copy(alpha = 0.65f)
+            shadowColor = Color(0xFF059669).copy(alpha = if (isQuartz) 0.30f else 0.36f),
+            rimColors = if (isQuartz) {
+                listOf(
+                    Color.White.copy(alpha = 0.98f),
+                    Color(0xFF059669).copy(alpha = 0.84f),
+                    Color(0xFF047857).copy(alpha = 0.90f)
+                )
+            } else {
+                listOf(
+                    Color.White.copy(alpha = 0.94f),
+                    Color(0xFF6EE7B7).copy(alpha = 0.78f),
+                    Color(0xFF10B981).copy(alpha = 0.85f)
+                )
+            },
+            innerRimColors = listOf(
+                Color.White.copy(alpha = if (isQuartz) 0.72f else 0.56f),
+                Color.Transparent,
+                Color(0xFFA7F3D0).copy(alpha = 0.42f)
             ),
-            contentColor = Color(0xFF065F46)
+            contentColor = Color(0xFF022C16)
         )
-        // Red / Coral family (End Call, Decline) -> airy pastel blush-coral gradient + deep berry-rose ink
+        // Red / Coral family (End Call, Decline) -> frosted blush-coral gradient + sharp rose glass edge
         r > g * 1.3f && r > b * 1.15f && g < 0.45f -> PastelGlassButtonSpec(
             gradientColors = if (isQuartz) {
                 listOf(
-                    Color(0xFFFFD3DC).copy(alpha = 0.94f),
-                    Color(0xFFFFE5EB).copy(alpha = 0.90f),
-                    Color(0xFFFFEFF4).copy(alpha = 0.88f)
+                    Color(0xFFFFB3C1).copy(alpha = 0.95f),
+                    Color(0xFFFFCBD6).copy(alpha = 0.92f),
+                    Color(0xFFFFDCE4).copy(alpha = 0.90f)
                 )
             } else {
                 listOf(
-                    Color(0xFFFFCCD6).copy(alpha = 0.92f),
-                    Color(0xFFFFE0E7).copy(alpha = 0.88f),
-                    Color(0xFFFFECF2).copy(alpha = 0.86f)
+                    Color(0xFFFFACC0).copy(alpha = 0.92f),
+                    Color(0xFFFFC5D2).copy(alpha = 0.89f),
+                    Color(0xFFFFDAE3).copy(alpha = 0.88f)
                 )
             },
-            shadowColor = Color(0xFFF43F5E).copy(alpha = if (isQuartz) 0.20f else 0.28f),
-            rimColors = listOf(
-                Color.White.copy(alpha = 0.94f),
-                Color(0xFFFECDD3).copy(alpha = 0.55f),
-                Color.White.copy(alpha = 0.65f)
+            shadowColor = Color(0xFFF43F5E).copy(alpha = if (isQuartz) 0.24f else 0.30f),
+            rimColors = if (isQuartz) {
+                listOf(
+                    Color.White.copy(alpha = 0.98f),
+                    Color(0xFFE11D48).copy(alpha = 0.48f),
+                    Color(0xFFFB7185).copy(alpha = 0.62f)
+                )
+            } else {
+                listOf(
+                    Color.White.copy(alpha = 0.94f),
+                    Color(0xFFFDA4AF).copy(alpha = 0.62f),
+                    Color.White.copy(alpha = 0.68f)
+                )
+            },
+            innerRimColors = listOf(
+                Color.White.copy(alpha = 0.65f),
+                Color.Transparent,
+                Color(0xFFFFE4E6).copy(alpha = 0.40f)
             ),
-            contentColor = Color(0xFF9F1239)
+            contentColor = Color(0xFF881337)
         )
-        // Warm orange / peach family (Banglalink, Warm actions) -> pastel peach-apricot + deep terracotta ink
+        // Warm orange / peach family (Banglalink, Warm actions) -> pastel peach-apricot + crisp glass edge
         r > 0.7f && g in 0.25f..0.72f && b < 0.35f -> PastelGlassButtonSpec(
             gradientColors = listOf(
-                Color(0xFFFFE0C2).copy(alpha = 0.94f),
-                Color(0xFFFFECD9).copy(alpha = 0.90f),
-                Color(0xFFFFF4E6).copy(alpha = 0.88f)
+                Color(0xFFFFD8B0).copy(alpha = 0.95f),
+                Color(0xFFFFE4C9).copy(alpha = 0.91f),
+                Color(0xFFFFEFDC).copy(alpha = 0.89f)
             ),
-            shadowColor = Color(0xFFF97316).copy(alpha = if (isQuartz) 0.18f else 0.26f),
+            shadowColor = Color(0xFFF97316).copy(alpha = if (isQuartz) 0.20f else 0.28f),
             rimColors = listOf(
-                Color.White.copy(alpha = 0.94f),
-                Color(0xFFFED7AA).copy(alpha = 0.55f),
-                Color.White.copy(alpha = 0.65f)
+                Color.White.copy(alpha = 0.96f),
+                Color(0xFFEA580C).copy(alpha = if (isQuartz) 0.45f else 0.55f),
+                Color.White.copy(alpha = 0.72f)
+            ),
+            innerRimColors = listOf(
+                Color.White.copy(alpha = 0.65f),
+                Color.Transparent,
+                Color(0xFFFFEDD5).copy(alpha = 0.40f)
             ),
             contentColor = Color(0xFF9A3412)
         )
-        // Primary / Sky / Periwinkle family -> pastel sky-lavender frosted gradient + deep sapphire ink
+        // Primary / Sky / Periwinkle family -> pastel sky-lavender frosted gradient + crisp glass edge
         else -> PastelGlassButtonSpec(
             gradientColors = listOf(
-                Color(0xFFD5E9FF).copy(alpha = 0.94f),
-                Color(0xFFE5F0FF).copy(alpha = 0.90f),
-                Color(0xFFEEE9FF).copy(alpha = 0.88f)
+                Color(0xFFCDE4FF).copy(alpha = 0.95f),
+                Color(0xFFDFEEFF).copy(alpha = 0.91f),
+                Color(0xFFEAE5FF).copy(alpha = 0.89f)
             ),
-            shadowColor = Color(0xFF60A5FA).copy(alpha = if (isQuartz) 0.22f else 0.28f),
+            shadowColor = Color(0xFF3B82F6).copy(alpha = if (isQuartz) 0.24f else 0.30f),
             rimColors = listOf(
-                Color.White.copy(alpha = 0.94f),
-                Color(0xFFBFDBFE).copy(alpha = 0.55f),
-                Color.White.copy(alpha = 0.68f)
+                Color.White.copy(alpha = 0.96f),
+                Color(0xFF2563EB).copy(alpha = if (isQuartz) 0.42f else 0.52f),
+                Color.White.copy(alpha = 0.74f)
+            ),
+            innerRimColors = listOf(
+                Color.White.copy(alpha = 0.68f),
+                Color.Transparent,
+                Color(0xFFDBEAFE).copy(alpha = 0.42f)
             ),
             contentColor = Color(0xFF1E3A8A)
         )
@@ -760,15 +798,18 @@ fun GlassColoredButtonBackdrop(
     val bodyBrush = Brush.linearGradient(colors = spec.gradientColors)
     val sheenBrush = Brush.verticalGradient(
         colors = listOf(
-            Color.White.copy(alpha = 0.45f),
+            Color.White.copy(alpha = if (isQuartz) 0.42f else 0.34f),
+            Color.White.copy(alpha = 0.06f),
             Color.Transparent
         )
     )
-    val silkyRimBrush = Brush.linearGradient(colors = spec.rimColors)
+    val sharpOuterRimBrush = Brush.linearGradient(colors = spec.rimColors)
+    val innerCatchlightBrush = Brush.linearGradient(colors = spec.innerRimColors)
+    val outerRimWidth = if (isQuartz) 1.4.dp else 1.15.dp
     val shadowBlur = edgeBlurRadius.coerceIn(10.dp, 18.dp)
 
     Box(modifier = modifier) {
-        // Subtle smooth pastel ambient depth shadow behind button (zero jagged edges)
+        // Subtle smooth ambient depth shadow behind button (zero jagged edges)
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -796,7 +837,7 @@ fun GlassColoredButtonBackdrop(
                     }
                 }
         )
-        // Rounded frosted pastel gradient body + silky edge highlight
+        // Rounded frosted gradient body + dual-layer sharp glass bevel edge
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -804,7 +845,9 @@ fun GlassColoredButtonBackdrop(
                 .clip(shape)
                 .background(bodyBrush, shape)
                 .background(sheenBrush, shape)
-                .border(0.8.dp, silkyRimBrush, shape)
+                .border(outerRimWidth, sharpOuterRimBrush, shape)
+                .padding(outerRimWidth)
+                .border(0.75.dp, innerCatchlightBrush, shape)
         )
     }
 }
@@ -1366,7 +1409,8 @@ fun IPDialTheme(
 
     CompositionLocalProvider(
         LocalGlassMode provides glassMode,
-        LocalGlassAlpha provides (if (glassMode != GlassMode.None) 0.62f else 0f)
+        LocalGlassAlpha provides (if (glassMode != GlassMode.None) 0.62f else 0f),
+        LocalIsDarkTheme provides !isLight
     ) {
         MaterialTheme(
             colorScheme = colors,

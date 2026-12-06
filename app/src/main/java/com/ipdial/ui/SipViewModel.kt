@@ -237,6 +237,12 @@ class SipViewModel @JvmOverloads constructor(
     val balanceCardOrder: StateFlow<List<String>> = repo.balanceCardOrder
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
+    val headerBalanceSelections: StateFlow<Set<String>> = repo.headerBalanceSelections
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptySet())
+
+    val headerBalanceCustomized: StateFlow<Boolean> = repo.headerBalanceCustomized
+        .stateIn(viewModelScope, SharingStarted.Eagerly, false)
+
     // Audio device state (SIP side; combined with SimCallManager below)
     private val _sipAudioDeviceMode = MutableStateFlow(AudioDeviceMode.EARPIECE)
     private val _sipHasBluetoothDevice = MutableStateFlow(false)
@@ -1881,6 +1887,54 @@ class SipViewModel @JvmOverloads constructor(
     fun saveBalanceCardOrder(order: List<String>) {
         viewModelScope.launch {
             repo.saveBalanceCardOrder(order)
+        }
+    }
+
+    fun saveHeaderBalanceSelections(keys: Set<String>) {
+        viewModelScope.launch {
+            repo.saveHeaderBalanceSelections(keys)
+        }
+    }
+
+    fun toggleHeaderBalanceSelection(key: String, defaultFallbackKeys: Set<String> = emptySet()) {
+        val base = if (headerBalanceCustomized.value) {
+            headerBalanceSelections.value
+        } else {
+            defaultFallbackKeys
+        }
+        val next = if (key in base) base - key else base + key
+        saveHeaderBalanceSelections(next)
+    }
+
+    fun refreshHeaderSelectedBalances(context: Context? = null) {
+        val customized = headerBalanceCustomized.value
+        val selected = headerBalanceSelections.value
+        if (!customized || selected.isEmpty()) {
+            activeAccount.value?.let { fetchBalance(it, context) }
+            if (myBlSession.value.isSignedIn && selected.any { it.startsWith("banglalink:") }) {
+                fetchMyBlBalance()
+            }
+            return
+        }
+        val sourcePrefixes = selected.map { it.substringBeforeLast(':') }.toSet()
+        if (sourcePrefixes.any { it == "banglalink" } && myBlSession.value.isSignedIn) {
+            fetchMyBlBalance()
+        }
+        sourcePrefixes.filter { it.startsWith("gp:") }.forEach {
+            refreshGpLine(it.removePrefix("gp:"))
+        }
+        sourcePrefixes.filter { it.startsWith("robi:") }.forEach {
+            refreshRobiLine(it.removePrefix("robi:"))
+        }
+        sourcePrefixes.filter { it.startsWith("cirkle:") }.forEach {
+            refreshCirkleLine(it.removePrefix("cirkle:"))
+        }
+        sourcePrefixes.filter { it.startsWith("teletalk:") }.forEach {
+            refreshTeletalkLine(it.removePrefix("teletalk:"))
+        }
+        val sipIds = sourcePrefixes.filter { it.startsWith("sip:") }.map { it.removePrefix("sip:") }.toSet()
+        accounts.value.filter { it.id in sipIds }.forEach { acc ->
+            fetchBalance(acc, context)
         }
     }
 

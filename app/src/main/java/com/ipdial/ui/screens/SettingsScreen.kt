@@ -645,7 +645,7 @@ fun SettingsScreen(
                     subtitle = when (mode) {
                         IncomingCallMode.Slider -> "Slider"
                         IncomingCallMode.Buttons -> "Buttons"
-                        IncomingCallMode.MinimalWhite -> "Minimal White"
+                        IncomingCallMode.MinimalWhite -> "Pebble"
                     },
                     onClick = {
                         onNavigateToIncomingCallStyle()

@@ -82,11 +82,16 @@ fun IncomingCallScreen(
                     }
                 }
         ) {
+            val isDark = com.ipdial.ui.theme.LocalIsDarkTheme.current
             when {
-                incomingCallMode == IncomingCallMode.MinimalWhite -> {
-                    Box(modifier = Modifier.fillMaxSize().background(Color.White))
-                }
                 isGlass -> GlassCallBackdrop(mode = glassMode)
+                incomingCallMode == IncomingCallMode.MinimalWhite -> {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(if (isDark) com.ipdial.ui.screens.call.MinimalDarkBackground else Color.White)
+                    )
+                }
                 else -> Box(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background))
             }
         }

@@ -27,6 +27,7 @@ import androidx.compose.material.icons.automirrored.filled.Login
 import androidx.compose.material.icons.filled.DragIndicator
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.SimCard
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
@@ -58,6 +59,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ipdial.data.cirkle.CirkleLineAccount
 import com.ipdial.data.gp.GpLineAccount
+import com.ipdial.data.model.HeaderBalanceResolver
 import com.ipdial.data.model.RegStatus
 import com.ipdial.data.model.SipAccount
 import com.ipdial.data.mybl.MyBlBalanceParser
@@ -78,6 +80,7 @@ import com.ipdial.ui.screens.balance.BalanceTwoColumnDragGrid
 import com.ipdial.ui.screens.balance.CirkleAccent
 import com.ipdial.ui.screens.balance.CirkleLineBalanceCard
 import com.ipdial.ui.screens.balance.GpLineBalanceCard
+import com.ipdial.ui.screens.balance.HeaderBalancePickerSheet
 import com.ipdial.ui.screens.balance.RobiLineBalanceCard
 import com.ipdial.ui.screens.balance.TeletalkLineBalanceCard
 import com.ipdial.ui.screens.balance.mergeBalanceCardOrder
@@ -144,8 +147,12 @@ fun BalanceScreen(
     val robiStates by vm.robiStates.collectAsState()
 
     val savedOrder by vm.balanceCardOrder.collectAsState()
+    val headerSelections by vm.headerBalanceSelections.collectAsState()
+    val headerCustomized by vm.headerBalanceCustomized.collectAsState()
+    val activeSipAccount by vm.activeAccount.collectAsState()
 
     var activeDetailTarget by remember { mutableStateOf<BalanceDetailTarget?>(null) }
+    var showHeaderPicker by remember { mutableStateOf(false) }
 
     val sortedAccounts = remember(accounts) {
         accounts.sortedWith(
@@ -226,7 +233,20 @@ fun BalanceScreen(
                         )
                     }
 
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        IconButton(
+                            onClick = { showHeaderPicker = true },
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("balance_header_picker_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Tune,
+                                contentDescription = "Configure header balances",
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                        }
+
                         IconButton(
                             onClick = { vm.refreshAllBalances() },
                             modifier = Modifier
@@ -446,6 +466,53 @@ fun BalanceScreen(
             onReloadRobi = { vm.refreshRobiLine(it) },
             onReverifyRobi = { msisdn -> onOpenOperatorLogin("robi", msisdn) },
             onRemoveRobi = { vm.removeRobiLine(it) }
+        )
+    }
+
+    if (showHeaderPicker) {
+        val headerGroups = remember(
+            sortedAccounts,
+            balances,
+            sipBalanceStates,
+            myBlSession,
+            myBlBalance,
+            gpLines,
+            gpStates,
+            robiLines,
+            robiStates,
+            cirkleLines,
+            cirkleStates,
+            teletalkLines,
+            teletalkStates
+        ) {
+            HeaderBalanceResolver.buildSourceGroups(
+                accounts = sortedAccounts,
+                balances = balances,
+                sipBalanceStates = sipBalanceStates,
+                myBlSession = myBlSession,
+                myBlBalance = myBlBalance,
+                gpLines = gpLines,
+                gpStates = gpStates,
+                robiLines = robiLines,
+                robiStates = robiStates,
+                cirkleLines = cirkleLines,
+                cirkleStates = cirkleStates,
+                teletalkLines = teletalkLines,
+                teletalkStates = teletalkStates
+            )
+        }
+        val fallbackKeys = remember(headerGroups, activeSipAccount?.id) {
+            HeaderBalanceResolver.defaultFallbackKeys(headerGroups, activeSipAccount?.id)
+        }
+        HeaderBalancePickerSheet(
+            groups = headerGroups,
+            selectedKeys = headerSelections,
+            isCustomized = headerCustomized,
+            activeSipAccountId = activeSipAccount?.id,
+            onToggleKey = { key -> vm.toggleHeaderBalanceSelection(key, fallbackKeys) },
+            onSelectKeys = { keys -> vm.saveHeaderBalanceSelections(keys) },
+            onRefreshAll = { vm.refreshAllBalances() },
+            onDismiss = { showHeaderPicker = false }
         )
     }
 }

@@ -54,6 +54,9 @@ import com.ipdial.ui.SipViewModel
 import com.ipdial.ui.components.ContactAvatar
 import com.ipdial.ui.screens.call.MinimalAnswerGreen
 import com.ipdial.ui.screens.call.MinimalAnswerPebbleShape
+import com.ipdial.ui.screens.call.MinimalDarkAnswerGreen
+import com.ipdial.ui.screens.call.MinimalDarkBackground
+import com.ipdial.ui.screens.call.MinimalDarkDeclineRed
 import com.ipdial.ui.screens.call.MinimalDeclineBlobShape
 import com.ipdial.ui.screens.call.MinimalDeclineRed
 import com.ipdial.ui.theme.EndRed
@@ -62,6 +65,7 @@ import com.ipdial.ui.theme.GlassBlurredButtonBackdrop
 import com.ipdial.ui.theme.GlassColoredButtonBackdrop
 import com.ipdial.ui.theme.GlassMode
 import com.ipdial.ui.theme.LocalGlassMode
+import com.ipdial.ui.theme.LocalIsDarkTheme
 import com.ipdial.ui.theme.glass
 import com.ipdial.ui.theme.glassColoredButtonContentColor
 import com.ipdial.ui.theme.glassTopBar
@@ -118,33 +122,32 @@ fun IncomingCallSettingsScreen(
 
                 Spacer(Modifier.height(16.dp))
 
-                // Preview card
                 val previewShape = RoundedCornerShape(20.dp)
+                val isDark = LocalIsDarkTheme.current
+                val isPebbleMode = incomingCallMode == IncomingCallMode.MinimalWhite
                 Card(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 24.dp)
                         .then(
-                            if (isGlass && incomingCallMode != IncomingCallMode.MinimalWhite) {
-                                Modifier.glass(previewShape)
-                            } else Modifier
+                            if (isGlass) Modifier.glass(previewShape) else Modifier
                         ),
                     shape = previewShape,
                     colors = CardDefaults.cardColors(
                         containerColor = when {
-                            incomingCallMode == IncomingCallMode.MinimalWhite -> Color.White
                             isGlass -> Color.Transparent
+                            isPebbleMode -> if (isDark) MinimalDarkBackground else Color.White
                             else -> MaterialTheme.colorScheme.surface
                         }
                     ),
-                    border = if (incomingCallMode == IncomingCallMode.MinimalWhite) {
+                    border = if (isPebbleMode && !isGlass) {
                         CardDefaults.outlinedCardBorder().copy(
-                            brush = SolidColor(Color(0xFFE6E8EC))
+                            brush = SolidColor(if (isDark) Color(0xFF2B313C) else Color(0xFFE6E8EC))
                         )
                     } else null
                 ) {
-                    if (incomingCallMode == IncomingCallMode.MinimalWhite) {
-                        MinimalWhitePreviewCard()
+                    if (isPebbleMode) {
+                        PebblePreviewCard()
                     } else {
                         Column(
                             modifier = Modifier
@@ -359,8 +362,8 @@ fun IncomingCallSettingsScreen(
                 )
 
                 IncomingStyleOptionCard(
-                    title = "Minimal White",
-                    subtitle = "Full white minimal screen with line details only",
+                    title = "Pebble",
+                    subtitle = "Organic pebble buttons with minimal line details",
                     selected = incomingCallMode == IncomingCallMode.MinimalWhite,
                     isGlass = isGlass,
                     testTag = "incoming_style_minimal_white",
@@ -378,27 +381,58 @@ fun IncomingCallSettingsScreen(
 }
 
 @Composable
-private fun MinimalWhitePreviewCard() {
+private fun PebblePreviewCard() {
+    val glassMode = LocalGlassMode.current
+    val isGlass = glassMode != GlassMode.None
+    val isQuartz = glassMode == GlassMode.Quartz
+    val isDark = LocalIsDarkTheme.current
+
+    val primaryColor = when {
+        isQuartz -> Color(0xFF0F172A)
+        isGlass || isDark -> Color(0xFFF3F4F6)
+        else -> Color(0xFF1F2229)
+    }
+    val secondaryColor = when {
+        isQuartz -> Color(0xFF475569)
+        isGlass || isDark -> Color(0xFF9CA3AF)
+        else -> Color(0xFF8A8F99)
+    }
+    val avatarOutline = when {
+        isQuartz -> Color.White.copy(alpha = 0.88f)
+        isGlass -> Color.White.copy(alpha = 0.34f)
+        isDark -> Color(0xFF343B48)
+        else -> Color(0xFFD2D6DE)
+    }
+    val avatarBg = when {
+        isGlass -> Color.Transparent
+        isDark -> Color(0xFF151922)
+        else -> Color.White
+    }
+
     Box(
         modifier = Modifier
             .fillMaxWidth()
             .height(360.dp)
-            .background(Color.White)
-            .padding(18.dp)
+            .then(
+                if (isGlass) Modifier else Modifier.background(
+                    if (isDark) MinimalDarkBackground else Color.White
+                )
+            )
     ) {
         Icon(
             imageVector = Icons.Default.Close,
             contentDescription = null,
-            tint = Color(0xFF1F2229),
+            tint = primaryColor,
             modifier = Modifier
                 .align(Alignment.TopEnd)
+                .padding(top = 18.dp, end = 18.dp)
                 .size(18.dp)
         )
 
         Column(
             modifier = Modifier
                 .align(Alignment.TopCenter)
-                .padding(top = 28.dp),
+                .padding(top = 46.dp, start = 18.dp, end = 18.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Box(
@@ -406,18 +440,26 @@ private fun MinimalWhitePreviewCard() {
                     .size(72.dp)
                     .border(
                         width = 1.5.dp,
-                        color = Color(0xFFD2D6DE),
+                        color = avatarOutline,
                         shape = CircleShape
                     )
                     .clip(CircleShape),
                 contentAlignment = Alignment.Center
             ) {
+                if (isGlass) {
+                    GlassBlurredButtonBackdrop(
+                        shape = CircleShape,
+                        modifier = Modifier.matchParentSize().zIndex(0f),
+                        alpha = if (isQuartz) 0.78f else 0.70f
+                    )
+                }
                 ContactAvatar(
                     name = "Simon",
                     photoUri = null,
                     size = 72.dp,
-                    backgroundColor = Color.White,
-                    contentColor = Color(0xFF1F2229)
+                    backgroundColor = avatarBg,
+                    contentColor = primaryColor,
+                    modifier = Modifier.zIndex(1f)
                 )
             }
             Spacer(Modifier.height(12.dp))
@@ -427,52 +469,83 @@ private fun MinimalWhitePreviewCard() {
                     fontWeight = FontWeight.Medium,
                     fontSize = 20.sp
                 ),
-                color = Color(0xFF1F2229),
+                color = primaryColor,
                 textAlign = TextAlign.Center
             )
             Spacer(Modifier.height(2.dp))
             Text(
                 text = "SIM 1",
                 style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
-                color = Color(0xFF8A8F99),
+                color = secondaryColor,
                 textAlign = TextAlign.Center
             )
         }
 
+        // Flush bottom-left Hangup Pebble in preview
         Box(
             modifier = Modifier
                 .align(Alignment.BottomStart)
-                .size(108.dp)
-                .clip(MinimalDeclineBlobShape)
-                .background(MinimalDeclineRed),
+                .width(142.dp)
+                .height(122.dp),
             contentAlignment = Alignment.Center
         ) {
+            if (isGlass) {
+                GlassColoredButtonBackdrop(
+                    color = EndRed,
+                    shape = MinimalDeclineBlobShape,
+                    modifier = Modifier.matchParentSize().zIndex(0f)
+                )
+            } else {
+                Box(
+                    modifier = Modifier
+                        .matchParentSize()
+                        .zIndex(0f)
+                        .clip(MinimalDeclineBlobShape)
+                        .background(if (isDark) MinimalDarkDeclineRed else MinimalDeclineRed)
+                )
+            }
             Icon(
                 imageVector = Icons.Default.CallEnd,
                 contentDescription = null,
-                tint = Color.White,
+                tint = if (isGlass) glassColoredButtonContentColor(EndRed) else Color.White,
                 modifier = Modifier
-                    .padding(start = 4.dp, top = 6.dp)
-                    .size(24.dp)
+                    .zIndex(1f)
+                    .padding(end = 6.dp, top = 8.dp)
+                    .size(26.dp)
             )
         }
 
+        // Enlarged Green Answer Pebble in preview
         Box(
             modifier = Modifier
                 .align(Alignment.BottomEnd)
-                .padding(end = 16.dp, bottom = 58.dp)
-                .size(82.dp)
-                .clip(MinimalAnswerPebbleShape)
-                .background(MinimalAnswerGreen),
+                .padding(end = 14.dp, bottom = 52.dp)
+                .size(96.dp),
             contentAlignment = Alignment.Center
         ) {
+            if (isGlass) {
+                GlassColoredButtonBackdrop(
+                    color = ForestGreen,
+                    shape = MinimalAnswerPebbleShape,
+                    modifier = Modifier.matchParentSize().zIndex(0f)
+                )
+            } else {
+                Box(
+                    modifier = Modifier
+                        .matchParentSize()
+                        .zIndex(0f)
+                        .clip(MinimalAnswerPebbleShape)
+                        .background(if (isDark) MinimalDarkAnswerGreen else MinimalAnswerGreen)
+                )
+            }
             Icon(
                 imageVector = Icons.Default.Call,
                 contentDescription = null,
-                tint = Color.White,
+                tint = if (isGlass) glassColoredButtonContentColor(ForestGreen) else Color.White,
                 modifier = Modifier
-                    .padding(bottom = 3.dp)
-                    .size(22.dp)
+                    .zIndex(1f)
+                    .padding(bottom = 2.dp)
+                    .size(24.dp)
             )
         }
     }

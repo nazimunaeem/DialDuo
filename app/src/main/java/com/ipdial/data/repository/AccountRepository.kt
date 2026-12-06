@@ -118,6 +118,8 @@ class AccountRepository(private val context: Context) {
     private val robiLinesKey = stringPreferencesKey("robi_lines_json")
     private val teletalkLinesKey = stringPreferencesKey("teletalk_lines_json")
     private val balanceCardOrderKey = stringPreferencesKey("balance_card_order_json")
+    private val headerBalanceSelectionsKey = stringPreferencesKey("header_balance_selections_json")
+    private val headerBalanceCustomizedKey = booleanPreferencesKey("header_balance_customized")
 
     val savedLabels: Flow<List<String>> = context.dataStore.data.map { prefs ->
         val json = prefs[savedLabelsKey] ?: "[]"
@@ -553,6 +555,26 @@ class AccountRepository(private val context: Context) {
         }
     }
 
+    val headerBalanceSelections: Flow<Set<String>> = context.dataStore.data.map { prefs ->
+        val json = prefs[headerBalanceSelectionsKey] ?: return@map emptySet()
+        val type = object : TypeToken<List<String>>() {}.type
+        val list = runCatching { gson.fromJson<List<String>>(json, type) }.getOrNull() ?: emptyList()
+        list.map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+    }
+
+    val headerBalanceCustomized: Flow<Boolean> = context.dataStore.data.map { prefs ->
+        prefs[headerBalanceCustomizedKey] ?: false
+    }
+
+    suspend fun saveHeaderBalanceSelections(keys: Set<String>) {
+        val cleaned = keys.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        val json = gson.toJson(cleaned)
+        context.dataStore.edit { prefs ->
+            prefs[headerBalanceSelectionsKey] = json
+            prefs[headerBalanceCustomizedKey] = true
+        }
+    }
+
     suspend fun getOrCreateDeviceId(): String {
         val current = context.dataStore.data.map { it[deviceIdKey] }.first()
         if (!current.isNullOrBlank()) return current
@@ -726,6 +748,8 @@ class AccountRepository(private val context: Context) {
             addProperty("openDialpadAtLaunch", prefs[openDialpadAtLaunchKey] ?: false)
             addProperty("groupSubsequentCalls", prefs[groupSubsequentCallsKey] ?: true)
             addProperty("disableProximitySensor", prefs[disableProximityKey] ?: false)
+            prefs[headerBalanceSelectionsKey]?.let { addProperty("headerBalanceSelectionsJson", it) }
+            addProperty("headerBalanceCustomized", prefs[headerBalanceCustomizedKey] ?: false)
             prefs[ringtoneKey]?.let { addProperty("globalRingtone", it) }
         }
     }
@@ -788,6 +812,13 @@ class AccountRepository(private val context: Context) {
             if (json.has("openDialpadAtLaunch")) prefs[openDialpadAtLaunchKey] = bool("openDialpadAtLaunch", false)
             if (json.has("groupSubsequentCalls")) prefs[groupSubsequentCallsKey] = bool("groupSubsequentCalls", true)
             if (json.has("disableProximitySensor")) prefs[disableProximityKey] = bool("disableProximitySensor", false)
+            if (json.has("headerBalanceSelectionsJson")) {
+                val rawJson = str("headerBalanceSelectionsJson")
+                if (rawJson.isNotBlank()) prefs[headerBalanceSelectionsKey] = rawJson
+            }
+            if (json.has("headerBalanceCustomized")) {
+                prefs[headerBalanceCustomizedKey] = bool("headerBalanceCustomized", false)
+            }
             if (json.has("globalRingtone")) {
                 val uri = str("globalRingtone")
                 if (uri.isNotBlank()) {

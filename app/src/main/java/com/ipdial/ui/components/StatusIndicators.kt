@@ -1,17 +1,21 @@
 package com.ipdial.ui.components
 
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.tween
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -19,8 +23,15 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.filled.Checklist
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -28,6 +39,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -37,14 +49,19 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.ipdial.data.model.HeaderBalanceOptionItem
+import com.ipdial.data.model.HeaderBalanceResolver
 import com.ipdial.data.model.RegStatus
 import com.ipdial.data.model.SipAccount
 import com.ipdial.ui.SipViewModel
+import com.ipdial.ui.screens.balance.HeaderBalancePickerSheet
+import com.ipdial.ui.theme.GlassDropdownMenu
 import com.ipdial.ui.theme.GlassMode
 import com.ipdial.ui.theme.LocalGlassMode
 import com.ipdial.ui.theme.glass
@@ -64,53 +81,390 @@ fun TopBarBalanceChip(
     onClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
-    if (account == null || vm == null) return
+    if (vm == null) return
 
     val context = LocalContext.current
+    val accounts by vm.accounts.collectAsState()
     val balanceMap by vm.balances.collectAsState()
-    val balance = balanceMap[account.id] ?: balanceMap[account.username.trim()]
+    val sipBalanceStates by vm.sipBalanceStates.collectAsState()
+    val myBlSession by vm.myBlSession.collectAsState()
+    val myBlBalance by vm.myBlBalance.collectAsState()
+    val gpLines by vm.gpLines.collectAsState()
+    val gpStates by vm.gpStates.collectAsState()
+    val robiLines by vm.robiLines.collectAsState()
+    val robiStates by vm.robiStates.collectAsState()
+    val cirkleLines by vm.cirkleLines.collectAsState()
+    val cirkleStates by vm.cirkleStates.collectAsState()
+    val teletalkLines by vm.teletalkLines.collectAsState()
+    val teletalkStates by vm.teletalkStates.collectAsState()
+    val selectedKeys by vm.headerBalanceSelections.collectAsState()
+    val isCustomized by vm.headerBalanceCustomized.collectAsState()
 
-    LaunchedEffect(account.id, account.username) {
-        vm.fetchBalance(account, context)
+    val groups = remember(
+        accounts,
+        balanceMap,
+        sipBalanceStates,
+        myBlSession,
+        myBlBalance,
+        gpLines,
+        gpStates,
+        robiLines,
+        robiStates,
+        cirkleLines,
+        cirkleStates,
+        teletalkLines,
+        teletalkStates
+    ) {
+        HeaderBalanceResolver.buildSourceGroups(
+            accounts = accounts,
+            balances = balanceMap,
+            sipBalanceStates = sipBalanceStates,
+            myBlSession = myBlSession,
+            myBlBalance = myBlBalance,
+            gpLines = gpLines,
+            gpStates = gpStates,
+            robiLines = robiLines,
+            robiStates = robiStates,
+            cirkleLines = cirkleLines,
+            cirkleStates = cirkleStates,
+            teletalkLines = teletalkLines,
+            teletalkStates = teletalkStates
+        )
+    }
+
+    val selectedItems = remember(groups, selectedKeys, isCustomized, account?.id) {
+        HeaderBalanceResolver.resolveSelectedItems(
+            groups = groups,
+            selectedKeys = selectedKeys,
+            isCustomized = isCustomized,
+            activeSipAccountId = account?.id
+        )
+    }
+
+    val defaultFallbackKeys = remember(groups, account?.id) {
+        HeaderBalanceResolver.defaultFallbackKeys(groups, account?.id)
+    }
+
+    LaunchedEffect(account?.id, account?.username) {
+        if (account != null) {
+            vm.fetchBalance(account, context)
+        }
+    }
+
+    var menuExpanded by remember { mutableStateOf(false) }
+    var showPickerSheet by remember { mutableStateOf(false) }
+
+    val distinctSourceCount = remember(selectedItems) {
+        selectedItems.map { it.sourceId }.distinct().size
     }
 
     val isGlass = LocalGlassMode.current != GlassMode.None
     val shape = RoundedCornerShape(16.dp)
-    Surface(
-        shape = shape,
-        color = if (isGlass) Color.Transparent else MaterialTheme.colorScheme.primary.copy(alpha = 0.09f),
-        modifier = modifier
-            .then(if (isGlass) Modifier.glass(shape, borderWidth = 0.5.dp, alpha = 0.45f) else Modifier)
-            .clickable {
-                vm.fetchBalance(account, context)
-                onClick?.invoke()
+
+    Box(modifier = modifier, contentAlignment = Alignment.Center) {
+        BoxWithConstraints(contentAlignment = Alignment.Center) {
+            val isWideHeaderSlot = maxWidth >= 184.dp
+            val itemsPerPage = if (isWideHeaderSlot && selectedItems.size >= 2) 2 else 1
+            val pages = remember(selectedItems, itemsPerPage) {
+                if (selectedItems.isEmpty()) emptyList()
+                else selectedItems.chunked(itemsPerPage)
             }
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.Center
+            var pageIndex by remember(pages.size) { mutableIntStateOf(0) }
+
+            LaunchedEffect(pages.size) {
+                if (pages.size > 1) {
+                    while (true) {
+                        delay(3100L)
+                        pageIndex = (pageIndex + 1) % pages.size
+                    }
+                } else {
+                    pageIndex = 0
+                }
+            }
+
+            Surface(
+                shape = shape,
+                color = if (isGlass) Color.Transparent else MaterialTheme.colorScheme.primary.copy(alpha = 0.09f),
+                modifier = Modifier
+                    .widthIn(max = maxWidth)
+                    .then(if (isGlass) Modifier.glass(shape, borderWidth = 0.5.dp, alpha = 0.45f) else Modifier)
+                    .clip(shape)
+                    .clickable {
+                        vm.refreshHeaderSelectedBalances(context)
+                        menuExpanded = true
+                    }
+                    .testTag("top_bar_balance_chip")
+            ) {
+                if (selectedItems.isEmpty()) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Tune,
+                            contentDescription = "Select header balances",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Text(
+                            text = "Balance",
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 12.sp
+                            ),
+                            color = MaterialTheme.colorScheme.primary,
+                            maxLines = 1
+                        )
+                    }
+                } else {
+                    val safePage = pageIndex.coerceIn(0, (pages.size - 1).coerceAtLeast(0))
+                    val currentPage = pages[safePage]
+
+                    Column(
+                        modifier = Modifier.padding(
+                            horizontal = 10.dp,
+                            vertical = if (pages.size > 1) 4.dp else 6.dp
+                        ),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        AnimatedContent(
+                            targetState = currentPage,
+                            transitionSpec = {
+                                (slideInVertically { it / 2 } + fadeIn()) togetherWith
+                                    (slideOutVertically { -it / 2 } + fadeOut())
+                            },
+                            label = "header_balance_ticker"
+                        ) { visibleItems ->
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                visibleItems.forEachIndexed { idx, item ->
+                                    if (idx > 0) {
+                                        Text(
+                                            text = "·",
+                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f)
+                                        )
+                                    }
+                                    HeaderBalanceChipEntry(
+                                        item = item,
+                                        showSourceTag = item.isSim || distinctSourceCount > 1
+                                    )
+                                }
+                            }
+                        }
+
+                        if (pages.size > 1) {
+                            Spacer(Modifier.height(2.dp))
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                val dotCount = pages.size.coerceAtMost(6)
+                                val activeDot = safePage % dotCount
+                                repeat(dotCount) { dotIdx ->
+                                    Box(
+                                        modifier = Modifier
+                                            .size(width = if (dotIdx == activeDot) 7.dp else 3.dp, height = 3.dp)
+                                            .clip(CircleShape)
+                                            .background(
+                                                if (dotIdx == activeDot) MaterialTheme.colorScheme.primary
+                                                else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
+                                            )
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        GlassDropdownMenu(
+            expanded = menuExpanded,
+            onDismissRequest = { menuExpanded = false },
+            modifier = Modifier
+                .widthIn(min = 232.dp, max = 300.dp)
+                .testTag("top_bar_balance_menu")
         ) {
-            Text(
-                text = "৳",
-                style = MaterialTheme.typography.labelMedium.copy(
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 13.sp
-                ),
-                color = MaterialTheme.colorScheme.primary
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 14.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = "Header Balances",
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                IconButton(
+                    onClick = { vm.refreshHeaderSelectedBalances(context) },
+                    modifier = Modifier.size(34.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Refresh,
+                        contentDescription = "Refresh balances",
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+
+            if (selectedItems.isEmpty()) {
+                Text(
+                    text = "No balances ticked. Choose Main, Data, Minutes, or SMS below.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                )
+            } else {
+                selectedItems.forEach { item ->
+                    val accent = Color(item.accentHex)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = accent.copy(alpha = 0.16f)
+                            ) {
+                                Text(
+                                    text = item.shortTag,
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 10.sp
+                                    ),
+                                    color = accent,
+                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
+                                )
+                            }
+                            Text(
+                                text = item.metric.label,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Text(
+                            text = item.fullValue,
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+
+            DropdownMenuItem(
+                text = { Text("Select Balances (Tick)") },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Default.Checklist,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                },
+                onClick = {
+                    menuExpanded = false
+                    showPickerSheet = true
+                },
+                modifier = Modifier.testTag("top_bar_balance_pick_item")
             )
-            Spacer(Modifier.width(4.dp))
-            val cleanBalance = (balance ?: "...").replace("BDT", "").replace("৳", "").trim()
+
+            if (onClick != null) {
+                DropdownMenuItem(
+                    text = { Text("Open Balances Tab") },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    },
+                    onClick = {
+                        menuExpanded = false
+                        onClick()
+                    },
+                    modifier = Modifier.testTag("top_bar_balance_open_tab_item")
+                )
+            }
+        }
+    }
+
+    if (showPickerSheet) {
+        HeaderBalancePickerSheet(
+            groups = groups,
+            selectedKeys = selectedKeys,
+            isCustomized = isCustomized,
+            activeSipAccountId = account?.id,
+            onToggleKey = { key ->
+                vm.toggleHeaderBalanceSelection(key, defaultFallbackKeys)
+            },
+            onSelectKeys = { keys ->
+                vm.saveHeaderBalanceSelections(keys)
+            },
+            onRefreshAll = {
+                vm.refreshAllBalances()
+            },
+            onDismiss = { showPickerSheet = false }
+        )
+    }
+}
+
+@Composable
+private fun HeaderBalanceChipEntry(
+    item: HeaderBalanceOptionItem,
+    showSourceTag: Boolean
+) {
+    val accent = Color(item.accentHex)
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(6.dp)
+                .clip(CircleShape)
+                .background(accent)
+        )
+        if (showSourceTag) {
             Text(
-                text = cleanBalance,
-                style = MaterialTheme.typography.labelMedium.copy(
+                text = item.shortTag,
+                style = MaterialTheme.typography.labelSmall.copy(
                     fontWeight = FontWeight.Bold,
-                    fontSize = 13.sp
+                    fontSize = 10.sp
                 ),
-                color = MaterialTheme.colorScheme.primary,
+                color = accent,
                 maxLines = 1
             )
         }
+        Text(
+            text = item.compactValue,
+            style = MaterialTheme.typography.labelMedium.copy(
+                fontWeight = FontWeight.Bold,
+                fontSize = 12.sp
+            ),
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
 
@@ -162,7 +516,7 @@ fun TopBarAccountIndicator(
                 color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.widthIn(max = 110.dp)
+                modifier = Modifier.widthIn(max = 96.dp)
             )
 
             Spacer(Modifier.width(6.dp))
@@ -262,14 +616,14 @@ fun RegStatusIndicator(
                 )
             }
             if (activeAccount != null) {
-                Spacer(Modifier.width(6.dp)) // Increased from 4
+                Spacer(Modifier.width(6.dp))
                 Text(
                     text = activeAccount.displayName,
-                    style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.sp), // Increased from 9.sp
+                    style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.sp),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.widthIn(max = 140.dp) // Increased from 120
+                    modifier = Modifier.widthIn(max = 140.dp)
                 )
             }
         }

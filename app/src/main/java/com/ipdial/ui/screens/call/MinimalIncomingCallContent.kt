@@ -13,13 +13,17 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.GenericShape
@@ -50,25 +54,40 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import androidx.core.view.WindowCompat
 import com.ipdial.ui.components.ContactAvatar
+import com.ipdial.ui.theme.EndRed
+import com.ipdial.ui.theme.ForestGreen
+import com.ipdial.ui.theme.GlassBlurredButtonBackdrop
+import com.ipdial.ui.theme.GlassCallBackdrop
+import com.ipdial.ui.theme.GlassColoredButtonBackdrop
+import com.ipdial.ui.theme.GlassMode
+import com.ipdial.ui.theme.LocalGlassMode
+import com.ipdial.ui.theme.LocalIsDarkTheme
+import com.ipdial.ui.theme.glassColoredButtonContentColor
 
 internal val MinimalDeclineRed = Color(0xFFEE5B5B)
 internal val MinimalAnswerGreen = Color(0xFF42844B)
+internal val MinimalDarkDeclineRed = Color(0xFFE54D4D)
+internal val MinimalDarkAnswerGreen = Color(0xFF338A4B)
+internal val MinimalDarkBackground = Color(0xFF0E1116)
 private val MinimalPrimaryText = Color(0xFF1F2229)
 private val MinimalSecondaryText = Color(0xFF8A8F99)
 private val MinimalAvatarBg = Color(0xFFF1F3F5)
 
+/**
+ * Flush bottom-left organic decline pebble extending cleanly to the left & bottom screen edges
+ * with generous rightward sweep for comfortable single-handed & right-hand reach.
+ */
 internal val MinimalDeclineBlobShape = GenericShape { size, _ ->
     val w = size.width
     val h = size.height
-    moveTo(w * 0.04f, h * 0.26f)
-    cubicTo(w * 0.04f, h * 0.11f, w * 0.14f, h * 0.05f, w * 0.28f, h * 0.06f)
-    cubicTo(w * 0.48f, h * 0.08f, w * 0.64f, h * 0.16f, w * 0.76f, h * 0.30f)
-    cubicTo(w * 0.90f, h * 0.44f, w * 0.98f, h * 0.55f, w * 0.97f, h * 0.68f)
-    cubicTo(w * 0.96f, h * 0.84f, w * 0.84f, h * 0.98f, w * 0.66f, h * 0.98f)
-    cubicTo(w * 0.48f, h * 0.98f, w * 0.28f, h * 0.99f, w * 0.16f, h * 0.96f)
-    cubicTo(w * 0.03f, h * 0.90f, w * 0.02f, h * 0.52f, w * 0.04f, h * 0.26f)
+    moveTo(0f, h * 0.06f)
+    cubicTo(w * 0.28f, 0f, w * 0.56f, h * 0.08f, w * 0.74f, h * 0.25f)
+    cubicTo(w * 0.92f, h * 0.43f, w * 1.00f, h * 0.62f, w * 0.96f, h * 0.82f)
+    cubicTo(w * 0.93f, h * 0.94f, w * 0.84f, h, w * 0.68f, h)
+    lineTo(0f, h)
     close()
 }
 
@@ -99,24 +118,57 @@ internal fun MinimalIncomingCallContent(
     onDecline: () -> Unit,
     onDismiss: (() -> Unit)? = null
 ) {
+    val glassMode = LocalGlassMode.current
+    val isGlass = glassMode != GlassMode.None
+    val isQuartz = glassMode == GlassMode.Quartz
+    val isDark = LocalIsDarkTheme.current
+    val lightSystemBars = if (isGlass) isQuartz else !isDark
+
+    val primaryTextColor = when {
+        isQuartz -> Color(0xFF0F172A)
+        isGlass || isDark -> Color(0xFFF3F4F6)
+        else -> MinimalPrimaryText
+    }
+    val secondaryTextColor = when {
+        isQuartz -> Color(0xFF475569)
+        isGlass || isDark -> Color(0xFF9CA3AF)
+        else -> MinimalSecondaryText
+    }
+    val avatarOutlineColor = when {
+        isQuartz -> Color.White.copy(alpha = 0.88f)
+        isGlass -> Color.White.copy(alpha = 0.34f)
+        isDark -> Color(0xFF343B48)
+        else -> Color(0xFFD2D6DE)
+    }
+    val avatarBgColor = when {
+        isGlass -> Color.Transparent
+        photoUri != null && !isDark -> MinimalAvatarBg
+        isDark -> Color(0xFF151922)
+        else -> Color.White
+    }
+
     val view = LocalView.current
-    DisposableEffect(view) {
+    DisposableEffect(view, lightSystemBars) {
         val window = view.context.findActivity()?.window
         val controller = window?.let { WindowCompat.getInsetsController(it, view) }
         val prevLightStatus = controller?.isAppearanceLightStatusBars
         val prevLightNav = controller?.isAppearanceLightNavigationBars
-        controller?.isAppearanceLightStatusBars = true
-        controller?.isAppearanceLightNavigationBars = true
+        controller?.isAppearanceLightStatusBars = lightSystemBars
+        controller?.isAppearanceLightNavigationBars = lightSystemBars
         onDispose {
             if (prevLightStatus != null) controller.isAppearanceLightStatusBars = prevLightStatus
             if (prevLightNav != null) controller.isAppearanceLightNavigationBars = prevLightNav
         }
     }
 
-    Box(
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.White)
+            .then(
+                if (isGlass) Modifier else Modifier.background(
+                    if (isDark) MinimalDarkBackground else Color.White
+                )
+            )
             .pointerInput(Unit) {
                 awaitPointerEventScope {
                     while (true) {
@@ -125,6 +177,20 @@ internal fun MinimalIncomingCallContent(
                 }
             }
     ) {
+        if (isGlass) {
+            GlassCallBackdrop(mode = glassMode)
+        }
+
+        val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+        val isCompactHeight = (maxHeight - navBottom) < 580.dp
+        val avatarSize = if (isCompactHeight) 104.dp else 138.dp
+        val topSpacer = if (isCompactHeight) 32.dp else 104.dp
+
+        val declineWidth = minOf(if (isCompactHeight) 202.dp else 238.dp, maxWidth * 0.62f)
+        val declineHeight = (if (isCompactHeight) 170.dp else 200.dp) + navBottom
+        val answerSize = if (isCompactHeight) 128.dp else 156.dp
+        val answerBottomOffset = (if (isCompactHeight) 96.dp else 128.dp) + navBottom
+
         if (onDismiss != null) {
             IconButton(
                 onClick = onDismiss,
@@ -133,138 +199,197 @@ internal fun MinimalIncomingCallContent(
                     .statusBarsPadding()
                     .padding(top = 8.dp, end = 8.dp)
                     .size(48.dp)
+                    .zIndex(3f)
                     .testTag("incoming_minimize_button")
             ) {
+                if (isGlass) {
+                    GlassBlurredButtonBackdrop(
+                        shape = CircleShape,
+                        modifier = Modifier.size(38.dp).zIndex(0f),
+                        alpha = if (isQuartz) 0.72f else 0.64f
+                    )
+                }
                 Icon(
                     imageVector = Icons.Default.Close,
                     contentDescription = "Minimize incoming call",
-                    tint = MinimalPrimaryText,
-                    modifier = Modifier.size(24.dp)
+                    tint = primaryTextColor,
+                    modifier = Modifier.size(22.dp).zIndex(1f)
                 )
             }
         }
 
-        BoxWithConstraints(
+        Column(
             modifier = Modifier
-                .fillMaxSize()
+                .fillMaxWidth()
+                .widthIn(max = 520.dp)
+                .align(Alignment.TopCenter)
                 .statusBarsPadding()
-                .navigationBarsPadding()
+                .padding(horizontal = 32.dp)
+                .zIndex(2f),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Top
         ) {
-            val isCompactHeight = maxHeight < 580.dp
-            val avatarSize = if (isCompactHeight) 104.dp else 138.dp
-            val topSpacer = if (isCompactHeight) 32.dp else 104.dp
-            val declineSize = if (isCompactHeight) 146.dp else 178.dp
-            val answerSize = if (isCompactHeight) 106.dp else 132.dp
-            val answerBottomOffset = if (isCompactHeight) 112.dp else 152.dp
-
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .widthIn(max = 520.dp)
-                    .align(Alignment.TopCenter)
-                    .padding(horizontal = 32.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Top
-            ) {
-                Spacer(Modifier.height(topSpacer))
-
-                Box(
-                    modifier = Modifier
-                        .size(avatarSize)
-                        .then(
-                            if (photoUri != null) {
-                                Modifier.shadow(
-                                    elevation = 18.dp,
-                                    shape = CircleShape,
-                                    ambientColor = Color.Black.copy(alpha = 0.16f),
-                                    spotColor = Color.Black.copy(alpha = 0.22f)
-                                )
-                            } else {
-                                Modifier.border(
-                                    width = 1.5.dp,
-                                    color = Color(0xFFD2D6DE),
-                                    shape = CircleShape
-                                )
-                            }
-                        )
-                        .clip(CircleShape),
-                    contentAlignment = Alignment.Center
-                ) {
-                    ContactAvatar(
-                        name = primaryLabel,
-                        photoUri = photoUri,
-                        size = avatarSize,
-                        backgroundColor = if (photoUri != null) MinimalAvatarBg else Color.White,
-                        contentColor = MinimalPrimaryText
-                    )
-                }
-
-                Spacer(Modifier.height(if (isCompactHeight) 16.dp else 28.dp))
-
-                Text(
-                    text = primaryLabel,
-                    style = MaterialTheme.typography.headlineMedium.copy(
-                        fontWeight = FontWeight.Medium,
-                        fontSize = if (primaryLabel.length > 16) 24.sp else 28.sp
-                    ),
-                    color = MinimalPrimaryText,
-                    textAlign = TextAlign.Center,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-
-                if (lineDetails.isNotBlank()) {
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        text = lineDetails,
-                        style = MaterialTheme.typography.bodyMedium.copy(
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Normal
-                        ),
-                        color = MinimalSecondaryText,
-                        textAlign = TextAlign.Center,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
+            Spacer(Modifier.height(topSpacer))
 
             Box(
                 modifier = Modifier
-                    .align(Alignment.BottomStart)
-                    .padding(start = 12.dp, bottom = 28.dp)
-                    .size(declineSize)
+                    .size(avatarSize)
+                    .then(
+                        when {
+                            photoUri != null -> Modifier.shadow(
+                                elevation = 18.dp,
+                                shape = CircleShape,
+                                ambientColor = Color.Black.copy(alpha = if (isDark || (isGlass && !isQuartz)) 0.45f else 0.16f),
+                                spotColor = Color.Black.copy(alpha = if (isDark || (isGlass && !isQuartz)) 0.55f else 0.22f)
+                            )
+                            isGlass -> Modifier.border(
+                                width = 1.5.dp,
+                                color = avatarOutlineColor,
+                                shape = CircleShape
+                            )
+                            else -> Modifier.border(
+                                width = 1.5.dp,
+                                color = avatarOutlineColor,
+                                shape = CircleShape
+                            )
+                        }
+                    )
+                    .clip(CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                if (photoUri == null && isGlass) {
+                    GlassBlurredButtonBackdrop(
+                        shape = CircleShape,
+                        modifier = Modifier.matchParentSize().zIndex(0f),
+                        alpha = if (isQuartz) 0.78f else 0.70f
+                    )
+                }
+                ContactAvatar(
+                    name = primaryLabel,
+                    photoUri = photoUri,
+                    size = avatarSize,
+                    backgroundColor = avatarBgColor,
+                    contentColor = primaryTextColor,
+                    modifier = Modifier.zIndex(1f)
+                )
+            }
+
+            Spacer(Modifier.height(if (isCompactHeight) 16.dp else 28.dp))
+
+            Text(
+                text = primaryLabel,
+                style = MaterialTheme.typography.headlineMedium.copy(
+                    fontWeight = FontWeight.Medium,
+                    fontSize = if (primaryLabel.length > 16) 24.sp else 28.sp
+                ),
+                color = primaryTextColor,
+                textAlign = TextAlign.Center,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+
+            if (lineDetails.isNotBlank()) {
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = lineDetails,
+                    style = MaterialTheme.typography.bodyMedium.copy(
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Normal
+                    ),
+                    color = secondaryTextColor,
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+
+        // Flush bottom-left Hangup Pebble (expanded to screen left & bottom edge + extra right reach)
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .width(declineWidth)
+                .height(declineHeight)
+                .zIndex(2f),
+            contentAlignment = Alignment.Center
+        ) {
+            if (isGlass) {
+                GlassColoredButtonBackdrop(
+                    color = EndRed,
+                    shape = MinimalDeclineBlobShape,
+                    modifier = Modifier.matchParentSize().zIndex(0f)
+                )
+            } else {
+                Box(
+                    modifier = Modifier
+                        .matchParentSize()
+                        .zIndex(0f)
+                        .clip(MinimalDeclineBlobShape)
+                        .background(if (isDark) MinimalDarkDeclineRed else MinimalDeclineRed)
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .zIndex(1f)
                     .clip(MinimalDeclineBlobShape)
-                    .background(MinimalDeclineRed)
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
-                        indication = ripple(color = Color.White),
+                        indication = ripple(
+                            color = if (isGlass) glassColoredButtonContentColor(EndRed) else Color.White
+                        ),
                         role = Role.Button,
                         onClick = onDecline
                     )
+                    .navigationBarsPadding()
                     .testTag("incoming_decline_button"),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = Icons.Default.CallEnd,
                     contentDescription = "Decline",
-                    tint = Color.White,
+                    tint = if (isGlass) glassColoredButtonContentColor(EndRed) else Color.White,
                     modifier = Modifier
-                        .padding(start = 8.dp, top = 10.dp)
-                        .size(if (isCompactHeight) 30.dp else 34.dp)
+                        .padding(end = 10.dp, top = 12.dp)
+                        .size(if (isCompactHeight) 32.dp else 36.dp)
                 )
             }
+        }
 
+        // Enlarged Green Answer Pebble positioned for balanced right-hand thumb reach
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(end = 22.dp, bottom = answerBottomOffset)
+                .size(answerSize)
+                .zIndex(2f),
+            contentAlignment = Alignment.Center
+        ) {
+            if (isGlass) {
+                GlassColoredButtonBackdrop(
+                    color = ForestGreen,
+                    shape = MinimalAnswerPebbleShape,
+                    modifier = Modifier.matchParentSize().zIndex(0f)
+                )
+            } else {
+                Box(
+                    modifier = Modifier
+                        .matchParentSize()
+                        .zIndex(0f)
+                        .clip(MinimalAnswerPebbleShape)
+                        .background(if (isDark) MinimalDarkAnswerGreen else MinimalAnswerGreen)
+                )
+            }
             Box(
                 modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(end = 34.dp, bottom = answerBottomOffset)
-                    .size(answerSize)
+                    .matchParentSize()
+                    .zIndex(1f)
                     .clip(MinimalAnswerPebbleShape)
-                    .background(MinimalAnswerGreen)
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
-                        indication = ripple(color = Color.White),
+                        indication = ripple(
+                            color = if (isGlass) glassColoredButtonContentColor(ForestGreen) else Color.White
+                        ),
                         role = Role.Button,
                         onClick = onAnswer
                     )
@@ -274,10 +399,10 @@ internal fun MinimalIncomingCallContent(
                 Icon(
                     imageVector = Icons.Default.Call,
                     contentDescription = "Answer",
-                    tint = Color.White,
+                    tint = if (isGlass) glassColoredButtonContentColor(ForestGreen) else Color.White,
                     modifier = Modifier
-                        .padding(bottom = 4.dp)
-                        .size(if (isCompactHeight) 26.dp else 30.dp)
+                        .padding(bottom = 3.dp)
+                        .size(if (isCompactHeight) 28.dp else 32.dp)
                 )
             }
         }
