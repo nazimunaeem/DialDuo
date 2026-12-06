@@ -41,9 +41,9 @@ import com.ipdial.data.model.AudioDeviceMode
 import com.ipdial.data.model.CallSession
 import com.ipdial.data.model.CallTransport
 import com.ipdial.ui.screens.clickableNoRipple
+import com.ipdial.ui.theme.GlassBlurredButtonBackdrop
 import com.ipdial.ui.theme.GlassMode
 import com.ipdial.ui.theme.LocalGlassMode
-import com.ipdial.ui.theme.glass
 
 @Composable
 fun CallControls(
@@ -160,49 +160,50 @@ fun CallControlButton(
     ) {
         Box(
             contentAlignment = Alignment.Center,
-            modifier = Modifier
-                .size(60.dp)
-                .clip(CircleShape)
-                .then(if (enabled) Modifier.clickableNoRipple { onClick() } else Modifier)
+            modifier = Modifier.size(60.dp)
         ) {
             if (isGlass) {
-                Box(
-                    modifier = Modifier
-                        .matchParentSize()
-                        .glass(
-                            shape = CircleShape,
-                            borderWidth = 0.85.dp,
-                            alpha = if (photoMode) 0.42f else 0.58f
-                        )
-                        .then(
-                            if (active && enabled) {
-                                Modifier.background(activeColor.copy(alpha = if (label == "Recording") pulse * 0.35f else 0.20f))
-                            } else Modifier
-                        )
-                )
-            } else {
-                Box(
-                    modifier = Modifier
-                        .matchParentSize()
-                        .background(
-                            when {
-                                !enabled -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)
-                                active   -> activeColor.copy(alpha = if (label == "Recording") pulse else 0.18f)
-                                else     -> MaterialTheme.colorScheme.surfaceVariant
-                            }
-                        )
+                GlassBlurredButtonBackdrop(
+                    shape = CircleShape,
+                    modifier = Modifier.matchParentSize(),
+                    alpha = if (photoMode) 0.48f else 0.64f,
+                    tintColor = activeColor,
+                    isActive = active && enabled,
+                    activeTintAlpha = if (label == "Recording") pulse * 0.40f else 0.26f,
+                    fillBlurRadius = 11.dp,
+                    edgeBlurRadius = 16.dp,
+                    rimBlurRadius = 3.dp
                 )
             }
-            Icon(
-                imageVector = icon,
-                contentDescription = label,
-                tint = when {
-                    !enabled -> MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)
-                    active   -> activeColor
-                    else     -> defaultTint
-                },
-                modifier = Modifier.size(24.dp)
-            )
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .matchParentSize()
+                    .clip(CircleShape)
+                    .then(
+                        if (!isGlass) {
+                            Modifier.background(
+                                when {
+                                    !enabled -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)
+                                    active -> activeColor.copy(alpha = if (label == "Recording") pulse else 0.18f)
+                                    else -> MaterialTheme.colorScheme.surfaceVariant
+                                }
+                            )
+                        } else Modifier
+                    )
+                    .then(if (enabled) Modifier.clickableNoRipple { onClick() } else Modifier)
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = label,
+                    tint = when {
+                        !enabled -> MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)
+                        active -> activeColor
+                        else -> defaultTint
+                    },
+                    modifier = Modifier.size(24.dp)
+                )
+            }
         }
         Spacer(Modifier.height(4.dp))
         Text(

@@ -33,9 +33,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.ipdial.ui.SipViewModel
 import com.ipdial.ui.screens.clickableNoRipple
+import com.ipdial.ui.theme.GlassBlurredButtonBackdrop
 import com.ipdial.ui.theme.GlassMode
 import com.ipdial.ui.theme.LocalGlassMode
-import com.ipdial.ui.theme.glass
 
 @Composable
 fun InCallDialpad(vm: SipViewModel, onHide: () -> Unit) {
@@ -105,25 +105,57 @@ fun InCallDialpad(vm: SipViewModel, onHide: () -> Unit) {
                 ) {
                     row.forEach { digit ->
                         val shape = RoundedCornerShape(50)
-                        Surface(
-                            shape = shape,
-                            color = if (isGlass) Color.Transparent else MaterialTheme.colorScheme.surfaceVariant,
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(keyHeight)
-                                .then(if (isGlass) Modifier.glass(shape, borderWidth = 0.75.dp) else Modifier)
-                                .clip(shape)
-                                .clickableNoRipple {
-                                    dtmfString += digit
-                                    vm.sendDtmf(digit[0])
-                                }
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Text(
-                                    digit,
-                                    style = keyStyle,
-                                    color = MaterialTheme.colorScheme.onBackground
+                        if (isGlass) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(keyHeight)
+                            ) {
+                                GlassBlurredButtonBackdrop(
+                                    shape = shape,
+                                    modifier = Modifier.matchParentSize(),
+                                    fillBlurRadius = 10.dp,
+                                    edgeBlurRadius = 14.dp,
+                                    rimBlurRadius = 3.dp
                                 )
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .matchParentSize()
+                                        .clip(shape)
+                                        .clickableNoRipple {
+                                            dtmfString += digit
+                                            vm.sendDtmf(digit[0])
+                                        }
+                                ) {
+                                    Text(
+                                        digit,
+                                        style = keyStyle,
+                                        color = MaterialTheme.colorScheme.onBackground
+                                    )
+                                }
+                            }
+                        } else {
+                            Surface(
+                                shape = shape,
+                                color = MaterialTheme.colorScheme.surfaceVariant,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(keyHeight)
+                                    .clip(shape)
+                                    .clickableNoRipple {
+                                        dtmfString += digit
+                                        vm.sendDtmf(digit[0])
+                                    }
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Text(
+                                        digit,
+                                        style = keyStyle,
+                                        color = MaterialTheme.colorScheme.onBackground
+                                    )
+                                }
                             }
                         }
                     }

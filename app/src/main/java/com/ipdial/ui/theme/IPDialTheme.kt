@@ -7,12 +7,15 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.BlurredEdgeTreatment
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
@@ -329,13 +332,284 @@ fun GlassBackground(mode: GlassMode) {
     }
 }
 
+fun glassFallbackSurfaceColor(mode: GlassMode): Color = when (mode) {
+    GlassMode.Obsidian -> Color(0xFF0A0F17)
+    GlassMode.Quartz -> Color(0xFFEDF4FC)
+    GlassMode.None -> Color.Transparent
+}
+
+/**
+ * Heavily frosted, non-transparent blurred atmospheric backdrop for full-screen call overlays
+ * in Glass themes so underlying UI layers cannot show through sharply or conflict visually.
+ */
+@Composable
+fun GlassCallBackdrop(
+    mode: GlassMode,
+    modifier: Modifier = Modifier
+) {
+    if (mode == GlassMode.None) return
+
+    val obsidian = mode == GlassMode.Obsidian
+    Box(modifier = modifier.fillMaxSize()) {
+        // High-opacity frosted scrim over any underlying screen blur
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    if (obsidian) Color(0xEC080D14) else Color(0xECEDF4FC)
+                )
+        )
+
+        // Large heavily-blurred atmospheric chromatic orbs
+        Canvas(
+            modifier = Modifier
+                .fillMaxSize()
+                .blur(72.dp, BlurredEdgeTreatment.Rectangle)
+        ) {
+            val w = size.width
+            val h = size.height
+            if (w <= 0f || h <= 0f) return@Canvas
+
+            drawRect(
+                brush = Brush.radialGradient(
+                    colors = if (obsidian) {
+                        listOf(Color(0xFF10B981).copy(alpha = 0.30f), Color.Transparent)
+                    } else {
+                        listOf(Color(0xFF38BDF8).copy(alpha = 0.30f), Color.Transparent)
+                    },
+                    center = Offset(w * 0.16f, h * 0.16f),
+                    radius = maxOf(w, h) * 0.62f
+                )
+            )
+            drawRect(
+                brush = Brush.radialGradient(
+                    colors = if (obsidian) {
+                        listOf(Color(0xFF3B82F6).copy(alpha = 0.28f), Color.Transparent)
+                    } else {
+                        listOf(Color(0xFF818CF8).copy(alpha = 0.22f), Color.Transparent)
+                    },
+                    center = Offset(w * 0.86f, h * 0.45f),
+                    radius = maxOf(w, h) * 0.58f
+                )
+            )
+            drawRect(
+                brush = Brush.radialGradient(
+                    colors = if (obsidian) {
+                        listOf(Color(0xFF8B5CF6).copy(alpha = 0.22f), Color.Transparent)
+                    } else {
+                        listOf(Color(0xFF2DD4BF).copy(alpha = 0.22f), Color.Transparent)
+                    },
+                    center = Offset(w * 0.24f, h * 0.84f),
+                    radius = maxOf(w, h) * 0.65f
+                )
+            )
+        }
+
+        // Frosted top-down diffusion veil for crisp foreground contrast
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        colors = if (obsidian) {
+                            listOf(
+                                Color.White.copy(alpha = 0.06f),
+                                Color(0xFF0A0F17).copy(alpha = 0.18f),
+                                Color.Black.copy(alpha = 0.34f)
+                            )
+                        } else {
+                            listOf(
+                                Color.White.copy(alpha = 0.48f),
+                                Color(0xFFF3F8FE).copy(alpha = 0.26f),
+                                Color(0xFFDCE7F5).copy(alpha = 0.42f)
+                            )
+                        }
+                    )
+                )
+        )
+    }
+}
+
+/**
+ * Frosted glass button backdrop with soft blurred interior and feathered blurred edges.
+ * Render behind crisp foreground Icon/Text so button content stays sharp.
+ */
+@Composable
+fun GlassBlurredButtonBackdrop(
+    shape: Shape = CircleShape,
+    modifier: Modifier = Modifier,
+    alpha: Float = LocalGlassAlpha.current,
+    tintColor: Color? = null,
+    isActive: Boolean = false,
+    activeTintAlpha: Float = 0.28f,
+    fillBlurRadius: Dp = 10.dp,
+    edgeBlurRadius: Dp = 14.dp,
+    rimBlurRadius: Dp = 3.dp
+) {
+    val mode = LocalGlassMode.current
+    if (mode == GlassMode.None) return
+
+    val isQuartz = mode == GlassMode.Quartz
+    val topAlpha = if (isQuartz) (alpha + 0.14f).coerceAtMost(0.90f) else (alpha * 0.88f).coerceIn(0.32f, 0.82f)
+    val bottomAlpha = if (isQuartz) (alpha - 0.08f).coerceAtLeast(0.28f) else (alpha * 0.64f).coerceIn(0.24f, 0.68f)
+
+    val frostBrush = if (isQuartz) {
+        Brush.verticalGradient(
+            colors = listOf(
+                Color.White.copy(alpha = topAlpha),
+                Color(0xFFEAF2FB).copy(alpha = bottomAlpha)
+            )
+        )
+    } else {
+        Brush.verticalGradient(
+            colors = listOf(
+                Color(0xFF2D3746).copy(alpha = topAlpha),
+                Color(0xFF151B24).copy(alpha = bottomAlpha)
+            )
+        )
+    }
+
+    val haloColor = when {
+        isActive && tintColor != null -> tintColor.copy(alpha = (activeTintAlpha * 1.15f).coerceIn(0.18f, 0.48f))
+        isQuartz -> Color(0xFF94A3B8).copy(alpha = 0.24f)
+        else -> Color.White.copy(alpha = 0.14f)
+    }
+
+    val softRimBrush = when {
+        isActive && tintColor != null -> Brush.verticalGradient(
+            colors = listOf(
+                tintColor.copy(alpha = 0.65f),
+                tintColor.copy(alpha = 0.22f)
+            )
+        )
+        isQuartz -> Brush.verticalGradient(
+            colors = listOf(
+                Color.White.copy(alpha = 0.85f),
+                Color(0xFF64748B).copy(alpha = 0.16f)
+            )
+        )
+        else -> Brush.verticalGradient(
+            colors = listOf(
+                Color.White.copy(alpha = 0.34f),
+                Color.White.copy(alpha = 0.06f)
+            )
+        )
+    }
+
+    Box(modifier = modifier) {
+        // 1. Diffused outer edge blur halo
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .blur(edgeBlurRadius, BlurredEdgeTreatment.Unbounded)
+                .background(haloColor, shape)
+        )
+        // 2. Blurred frosted button fill (feathered edges)
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .blur(fillBlurRadius, BlurredEdgeTreatment.Unbounded)
+                .background(frostBrush, shape)
+                .then(
+                    if (isActive && tintColor != null) {
+                        Modifier.background(tintColor.copy(alpha = activeTintAlpha), shape)
+                    } else Modifier
+                )
+        )
+        // 3. Soft blurred specular glass rim
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .blur(rimBlurRadius, BlurredEdgeTreatment.Unbounded)
+                .border(1.25.dp, softRimBrush, shape)
+        )
+    }
+}
+
+/**
+ * Colored glass action button backdrop (e.g. End Call, Answer, Call) with blurred body and blurred edges.
+ */
+@Composable
+fun GlassColoredButtonBackdrop(
+    color: Color,
+    shape: Shape = CircleShape,
+    modifier: Modifier = Modifier,
+    fillBlurRadius: Dp = 6.dp,
+    edgeBlurRadius: Dp = 14.dp,
+    rimBlurRadius: Dp = 2.5.dp
+) {
+    val mode = LocalGlassMode.current
+    if (mode == GlassMode.None) {
+        Box(modifier = modifier.clip(shape).background(color))
+        return
+    }
+
+    val bodyBrush = Brush.verticalGradient(
+        colors = listOf(
+            color.copy(alpha = 0.92f),
+            color.copy(alpha = 0.78f)
+        )
+    )
+    val specularRim = Brush.verticalGradient(
+        colors = listOf(
+            Color.White.copy(alpha = 0.62f),
+            Color.White.copy(alpha = 0.10f)
+        )
+    )
+
+    Box(modifier = modifier) {
+        // 1. Colored blurred edge glow
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .blur(edgeBlurRadius, BlurredEdgeTreatment.Unbounded)
+                .background(color.copy(alpha = 0.44f), shape)
+        )
+        // 2. Softened blurred button body
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .blur(fillBlurRadius, BlurredEdgeTreatment.Unbounded)
+                .background(bodyBrush, shape)
+        )
+        // 3. Soft blurred glass rim highlight
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .blur(rimBlurRadius, BlurredEdgeTreatment.Unbounded)
+                .border(1.2.dp, specularRim, shape)
+        )
+    }
+}
+
+/**
+ * Blurred frosted surface backdrop for cards/headers/floating bars without blurring child text.
+ */
+@Composable
+fun GlassBlurredSurfaceBackdrop(
+    shape: Shape = RoundedCornerShape(24.dp),
+    modifier: Modifier = Modifier,
+    alpha: Float = LocalGlassAlpha.current,
+    fillBlurRadius: Dp = 10.dp,
+    edgeBlurRadius: Dp = 16.dp
+) {
+    GlassBlurredButtonBackdrop(
+        shape = shape,
+        modifier = modifier,
+        alpha = alpha,
+        fillBlurRadius = fillBlurRadius,
+        edgeBlurRadius = edgeBlurRadius,
+        rimBlurRadius = 2.5.dp
+    )
+}
+
 /**
  * Applies multi-layered Apple-style Liquid Glassmorphism (Frosted gradient sheen + Specular rim border).
  */
 @Composable
 fun Modifier.glass(
     shape: Shape = RoundedCornerShape(16.dp),
-    borderWidth: Dp = 0.85.dp,
+    borderWidth: Dp = 0.65.dp,
     alpha: Float = LocalGlassAlpha.current
 ): Modifier {
     val mode = LocalGlassMode.current
@@ -364,15 +638,15 @@ fun Modifier.glass(
     val specularBorder = if (isQuartz) {
         Brush.verticalGradient(
             colors = listOf(
-                Color.White.copy(alpha = 0.92f),
-                Color(0xFF0F172A).copy(alpha = 0.12f)
+                Color.White.copy(alpha = 0.78f),
+                Color(0xFF0F172A).copy(alpha = 0.08f)
             )
         )
     } else {
         Brush.verticalGradient(
             colors = listOf(
-                Color.White.copy(alpha = 0.34f),
-                Color.White.copy(alpha = 0.08f)
+                Color.White.copy(alpha = 0.24f),
+                Color.White.copy(alpha = 0.05f)
             )
         )
     }

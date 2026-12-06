@@ -1,7 +1,9 @@
 package com.ipdial.ui.theme
 
+import androidx.compose.ui.graphics.Color
 import com.ipdial.data.model.ThemeMode
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class IPDialThemeTest {
@@ -39,5 +41,12 @@ class IPDialThemeTest {
         assertEquals("Auto Glass", darkAuto.label)
         assertEquals(obsidian.background, darkAuto.background)
         assertEquals(obsidian.primary, darkAuto.primary)
+    }
+
+    @Test
+    fun glassFallbackSurfaceColor_isOpaqueForGlassModes() {
+        assertTrue(glassFallbackSurfaceColor(GlassMode.Quartz).alpha == 1f)
+        assertTrue(glassFallbackSurfaceColor(GlassMode.Obsidian).alpha == 1f)
+        assertEquals(Color.Transparent, glassFallbackSurfaceColor(GlassMode.None))
     }
 }

@@ -17,6 +17,7 @@ import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -101,12 +102,15 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.BlurredEdgeTreatment
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
@@ -989,38 +993,65 @@ fun IPDialApp(
     }
 
     val showingInAppOverlay = inAppCallVisible && isHostedInMain && callSession != null
+    val backgroundOverlayBlur by animateDpAsState(
+        targetValue = if (showingInAppOverlay) (if (isGlass) 36.dp else 20.dp) else 0.dp,
+        animationSpec = tween(durationMillis = 220),
+        label = "callOverlayBgBlur"
+    )
 
     Box(modifier = Modifier.fillMaxSize()) {
-        AppScaffold(
-            vm = vm,
-            navController = navController,
-            pagerState = pagerState,
-            currentRoute = currentRoute,
-            callSession = callSession,
-            activeScheduledAlert = activeScheduledAlert,
-            showFullIncomingScreen = showFullIncomingScreen,
-            isMenuOpen = showMenuBottomSheet,
-            showReturnToCallBanner = isCallScreenVisible(callSession) && (!isHostedInMain || !inAppCallVisible),
-            onOpenMenu = { showMenuBottomSheet = true },
-            onShowFullIncoming = {
-                val activeSession = callSession
-                if (activeSession != null) {
-                    if (com.ipdial.service.CallPresentationTracker.isCallHostedInMainActivity(activeSession)) {
-                        lastHostedSession = activeSession
-                        showMenuBottomSheet = false
-                        inAppCallVisible = true
-                        com.ipdial.service.CallPresentationTracker.onCallUiForegrounded(activeSession)
-                    } else {
-                        com.ipdial.service.IncomingCallPresentationHelper.launchCallActivity(
-                            context = context,
-                            callId = activeSession.callId,
-                            isIncomingRinging = activeSession.direction == CallDirection.INCOMING &&
-                                (activeSession.state == CallState.INCOMING || activeSession.state == CallState.EARLY)
-                        )
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .then(
+                    if (backgroundOverlayBlur > 0.dp) {
+                        Modifier.blur(backgroundOverlayBlur, BlurredEdgeTreatment.Rectangle)
+                    } else Modifier
+                )
+                .then(
+                    if (showingInAppOverlay) {
+                        Modifier.pointerInput(Unit) {
+                            awaitPointerEventScope {
+                                while (true) {
+                                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                                    event.changes.forEach { it.consume() }
+                                }
+                            }
+                        }
+                    } else Modifier
+                )
+        ) {
+            AppScaffold(
+                vm = vm,
+                navController = navController,
+                pagerState = pagerState,
+                currentRoute = currentRoute,
+                callSession = callSession,
+                activeScheduledAlert = activeScheduledAlert,
+                showFullIncomingScreen = showFullIncomingScreen,
+                isMenuOpen = showMenuBottomSheet,
+                showReturnToCallBanner = isCallScreenVisible(callSession) && (!isHostedInMain || !inAppCallVisible),
+                onOpenMenu = { showMenuBottomSheet = true },
+                onShowFullIncoming = {
+                    val activeSession = callSession
+                    if (activeSession != null) {
+                        if (com.ipdial.service.CallPresentationTracker.isCallHostedInMainActivity(activeSession)) {
+                            lastHostedSession = activeSession
+                            showMenuBottomSheet = false
+                            inAppCallVisible = true
+                            com.ipdial.service.CallPresentationTracker.onCallUiForegrounded(activeSession)
+                        } else {
+                            com.ipdial.service.IncomingCallPresentationHelper.launchCallActivity(
+                                context = context,
+                                callId = activeSession.callId,
+                                isIncomingRinging = activeSession.direction == CallDirection.INCOMING &&
+                                    (activeSession.state == CallState.INCOMING || activeSession.state == CallState.EARLY)
+                            )
+                        }
                     }
                 }
-            }
-        )
+            )
+        }
 
         if (showMenuBottomSheet && !showingInAppOverlay) {
             AppMenuBottomSheet(

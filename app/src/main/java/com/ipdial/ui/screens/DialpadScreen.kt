@@ -72,6 +72,7 @@ import com.ipdial.ui.screens.dialpad.T9_MAP
 import com.ipdial.ui.screens.dialpad.isOneHanded
 import com.ipdial.ui.screens.dialpad.oneHandKeypadWidth
 import com.ipdial.ui.theme.ForestGreen
+import com.ipdial.ui.theme.GlassColoredButtonBackdrop
 import com.ipdial.ui.theme.GlassMode
 import com.ipdial.ui.theme.LocalGlassMode
 import com.ipdial.ui.theme.glassBottomPanel
@@ -332,29 +333,30 @@ fun DialpadScreen(
                                 Spacer(Modifier.width(8.dp))
                                 Box(
                                     contentAlignment = Alignment.Center,
-                                    modifier = Modifier
-                                        .size(60.dp)
-                                        .clip(CircleShape)
-                                        .background(ForestGreen)
-                                        .then(
-                                            if (isGlass) {
-                                                Modifier.border(
-                                                    0.75.dp,
-                                                    androidx.compose.ui.graphics.Brush.verticalGradient(
-                                                        listOf(Color.White.copy(alpha = 0.55f), Color.White.copy(alpha = 0.12f))
-                                                    ),
-                                                    CircleShape
-                                                )
-                                            } else Modifier
-                                        )
-                                        .clickableWithRipple(onClick = callAction)
+                                    modifier = Modifier.size(60.dp)
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.Default.Call,
-                                        contentDescription = "Call",
-                                        tint = Color.White,
-                                        modifier = Modifier.size(30.dp)
-                                    )
+                                    if (isGlass) {
+                                        GlassColoredButtonBackdrop(
+                                            color = ForestGreen,
+                                            shape = CircleShape,
+                                            modifier = Modifier.matchParentSize()
+                                        )
+                                    }
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier
+                                            .matchParentSize()
+                                            .clip(CircleShape)
+                                            .then(if (isGlass) Modifier else Modifier.background(ForestGreen))
+                                            .clickableWithRipple(onClick = callAction)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Call,
+                                            contentDescription = "Call",
+                                            tint = Color.White,
+                                            modifier = Modifier.size(30.dp)
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -679,27 +681,29 @@ fun DialpadScreen(
                                     modifier = Modifier
                                         .width(if (isWide) 180.dp else 136.dp)
                                         .height(if (isWide) 64.dp else 56.dp)
-                                        .clip(CircleShape)
-                                        .background(ForestGreen)
-                                        .then(
-                                            if (isGlass) {
-                                                Modifier.border(
-                                                    0.75.dp,
-                                                    androidx.compose.ui.graphics.Brush.verticalGradient(
-                                                        listOf(Color.White.copy(alpha = 0.55f), Color.White.copy(alpha = 0.12f))
-                                                    ),
-                                                    CircleShape
-                                                )
-                                            } else Modifier
-                                        )
-                                        .clickableWithRipple(onClick = callAction)
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.Default.Call,
-                                        contentDescription = "Call",
-                                        tint = Color.White,
-                                        modifier = Modifier.size(if (isWide) 32.dp else 26.dp)
-                                    )
+                                    if (isGlass) {
+                                        GlassColoredButtonBackdrop(
+                                            color = ForestGreen,
+                                            shape = CircleShape,
+                                            modifier = Modifier.matchParentSize()
+                                        )
+                                    }
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier
+                                            .matchParentSize()
+                                            .clip(CircleShape)
+                                            .then(if (isGlass) Modifier else Modifier.background(ForestGreen))
+                                            .clickableWithRipple(onClick = callAction)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Call,
+                                            contentDescription = "Call",
+                                            tint = Color.White,
+                                            modifier = Modifier.size(if (isWide) 32.dp else 26.dp)
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -709,27 +713,29 @@ fun DialpadScreen(
                             modifier = Modifier
                                 .width(if (isWide) 220.dp else 150.dp)
                                 .height(if (isWide) 72.dp else 62.dp)
-                                .clip(CircleShape)
-                                .background(ForestGreen)
-                                .then(
-                                    if (isGlass) {
-                                        Modifier.border(
-                                            0.75.dp,
-                                            androidx.compose.ui.graphics.Brush.verticalGradient(
-                                                listOf(Color.White.copy(alpha = 0.55f), Color.White.copy(alpha = 0.12f))
-                                            ),
-                                            CircleShape
-                                        )
-                                    } else Modifier
-                                )
-                                .clickableWithRipple(onClick = callAction)
                         ) {
-                            Icon(
-                                imageVector = Icons.Default.Call,
-                                contentDescription = "Call",
-                                tint = Color.White,
-                                modifier = Modifier.size(if (isWide) 34.dp else 28.dp)
-                            )
+                            if (isGlass) {
+                                GlassColoredButtonBackdrop(
+                                    color = ForestGreen,
+                                    shape = CircleShape,
+                                    modifier = Modifier.matchParentSize()
+                                )
+                            }
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .matchParentSize()
+                                    .clip(CircleShape)
+                                    .then(if (isGlass) Modifier else Modifier.background(ForestGreen))
+                                    .clickableWithRipple(onClick = callAction)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Call,
+                                    contentDescription = "Call",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(if (isWide) 34.dp else 28.dp)
+                                )
+                            }
                         }
                     }
                 }

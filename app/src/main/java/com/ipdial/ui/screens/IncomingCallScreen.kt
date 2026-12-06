@@ -37,6 +37,8 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import com.ipdial.data.model.CallSession
 import com.ipdial.data.model.CallState
 import com.ipdial.data.model.IncomingCallMode
@@ -46,7 +48,11 @@ import com.ipdial.ui.screens.call.HdAudioBadge
 import com.ipdial.ui.screens.call.PulsingStateLabel
 import com.ipdial.ui.theme.EndRed
 import com.ipdial.ui.theme.ForestGreen
-import com.ipdial.ui.theme.glass
+import com.ipdial.ui.theme.GlassBlurredButtonBackdrop
+import com.ipdial.ui.theme.GlassCallBackdrop
+import com.ipdial.ui.theme.GlassColoredButtonBackdrop
+import com.ipdial.ui.theme.GlassMode
+import com.ipdial.ui.theme.LocalGlassMode
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
@@ -55,13 +61,26 @@ import kotlin.math.roundToInt
 fun IncomingCallScreen(vm: SipViewModel, session: CallSession) {
     val liveSession by vm.callSession.collectAsState()
     val currentSnapshot = liveSession ?: session
+    val glassMode = LocalGlassMode.current
+    val isGlass = glassMode != GlassMode.None
     if (currentSnapshot.state == CallState.DISCONNECTED || currentSnapshot.state == CallState.IDLE || liveSession == null) {
-        val fallbackBg = if (MaterialTheme.colorScheme.background == Color.Transparent) {
-            MaterialTheme.colorScheme.surface
-        } else {
-            MaterialTheme.colorScheme.background
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .pointerInput(Unit) {
+                    awaitPointerEventScope {
+                        while (true) {
+                            awaitPointerEvent(PointerEventPass.Main).changes.forEach { it.consume() }
+                        }
+                    }
+                }
+        ) {
+            if (isGlass) {
+                GlassCallBackdrop(mode = glassMode)
+            } else {
+                Box(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background))
+            }
         }
-        Box(modifier = Modifier.fillMaxSize().background(fallbackBg))
         return
     }
     Log.d("IncomingCallScreen", "Rendering IncomingCallScreen for ${currentSnapshot.remoteUri}")
@@ -103,11 +122,9 @@ fun IncomingCallScreen(vm: SipViewModel, session: CallSession) {
     val incomingCallMode by vm.incomingCallMode.collectAsState()
     val themeMode by vm.themeMode.collectAsState()
     val fullScreenPhotoEnabled by vm.fullScreenContactPhoto.collectAsState()
-    val glassMode = com.ipdial.ui.theme.LocalGlassMode.current
-    val isGlass = glassMode != com.ipdial.ui.theme.GlassMode.None
     val systemDark = androidx.compose.foundation.isSystemInDarkTheme()
     val isDarkOrObsidian = themeMode == ThemeMode.Dark ||
-        glassMode == com.ipdial.ui.theme.GlassMode.Obsidian ||
+        glassMode == GlassMode.Obsidian ||
         ((themeMode == ThemeMode.System || themeMode == ThemeMode.Dynamic) && systemDark)
 
     // Resolve the caller's hi-res photo for full-screen mode off the main thread.
@@ -138,44 +155,57 @@ fun IncomingCallScreen(vm: SipViewModel, session: CallSession) {
     ) else null
 
     Box(modifier = Modifier.fillMaxSize()) {
-        // Background: full-screen hi-res contact photo when enabled, else the theme
-        // background. Includes gentle breathing zoom and contrast gradient scrim.
-        if (showFullScreenPhoto) {
-            val photoTransition = rememberInfiniteTransition(label = "incomingPhotoZoom")
-            val photoScale by photoTransition.animateFloat(
-                initialValue = 1.0f,
-                targetValue = 1.06f,
-                animationSpec = infiniteRepeatable(
-                    animation = tween(durationMillis = 5000, easing = FastOutSlowInEasing),
-                    repeatMode = RepeatMode.Reverse
-                ),
-                label = "photoScale"
-            )
+        // Pointer-blocking background layer so back layers behind call screen are never accessible
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .pointerInput(Unit) {
+                    awaitPointerEventScope {
+                        while (true) {
+                            awaitPointerEvent(PointerEventPass.Main).changes.forEach { it.consume() }
+                        }
+                    }
+                }
+        ) {
+            if (showFullScreenPhoto) {
+                val photoTransition = rememberInfiniteTransition(label = "incomingPhotoZoom")
+                val photoScale by photoTransition.animateFloat(
+                    initialValue = 1.0f,
+                    targetValue = 1.06f,
+                    animationSpec = infiniteRepeatable(
+                        animation = tween(durationMillis = 5000, easing = FastOutSlowInEasing),
+                        repeatMode = RepeatMode.Reverse
+                    ),
+                    label = "photoScale"
+                )
 
-            coil.compose.AsyncImage(
-                model = fullScreenPhotoUri,
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .graphicsLayer(scaleX = photoScale, scaleY = photoScale)
-            )
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(
-                        Brush.verticalGradient(
-                            colors = listOf(
-                                Color.Black.copy(alpha = 0.65f),
-                                Color.Black.copy(alpha = 0.35f),
-                                Color.Black.copy(alpha = 0.55f),
-                                Color.Black.copy(alpha = 0.85f)
+                coil.compose.AsyncImage(
+                    model = fullScreenPhotoUri,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer(scaleX = photoScale, scaleY = photoScale)
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(
+                                    Color.Black.copy(alpha = 0.65f),
+                                    Color.Black.copy(alpha = 0.35f),
+                                    Color.Black.copy(alpha = 0.55f),
+                                    Color.Black.copy(alpha = 0.85f)
+                                )
                             )
                         )
-                    )
-            )
-        } else {
-            Box(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background))
+                )
+            } else if (isGlass) {
+                GlassCallBackdrop(mode = glassMode)
+            } else {
+                Box(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background))
+            }
         }
 
         Column(
@@ -274,18 +304,28 @@ fun IncomingCallScreen(vm: SipViewModel, session: CallSession) {
                     modifier = Modifier
                         .width(320.dp)
                         .height(80.dp)
-                        .clip(RoundedCornerShape(40.dp))
                         .then(
                             if (isGlass) {
-                                Modifier.glass(RoundedCornerShape(40.dp))
+                                Modifier
                             } else {
                                 Modifier
+                                    .clip(RoundedCornerShape(40.dp))
                                     .background(Color.White.copy(alpha = 0.18f))
                                     .border(1.dp, Color.White.copy(alpha = 0.35f), RoundedCornerShape(40.dp))
                             }
                         ),
                     contentAlignment = Alignment.Center
                 ) {
+                    if (isGlass) {
+                        GlassBlurredButtonBackdrop(
+                            shape = RoundedCornerShape(40.dp),
+                            modifier = Modifier.matchParentSize(),
+                            alpha = 0.62f,
+                            fillBlurRadius = 12.dp,
+                            edgeBlurRadius = 18.dp,
+                            rimBlurRadius = 3.dp
+                        )
+                    }
                     val infiniteTransition = rememberInfiniteTransition(label = "iconScale")
                     val scale by infiniteTransition.animateFloat(
                         initialValue = 1f,
@@ -349,18 +389,25 @@ fun IncomingCallScreen(vm: SipViewModel, session: CallSession) {
 
                         Box(
                             modifier = Modifier
-                                .shadow(elevation = 12.dp, shape = CircleShape)
                                 .size(96.dp)
-                                .clip(CircleShape)
-                                .background(
-                                    when {
-                                        offsetX < -40 -> EndRed
-                                        offsetX > 40 -> ForestGreen
-                                        isDarkOrObsidian -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.8f)
-                                        else -> MaterialTheme.colorScheme.surfaceVariant
+                                .then(
+                                    if (isGlass) {
+                                        Modifier
+                                    } else {
+                                        Modifier
+                                            .shadow(elevation = 12.dp, shape = CircleShape)
+                                            .clip(CircleShape)
+                                            .background(
+                                                when {
+                                                    offsetX < -40 -> EndRed
+                                                    offsetX > 40 -> ForestGreen
+                                                    isDarkOrObsidian -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.8f)
+                                                    else -> MaterialTheme.colorScheme.surfaceVariant
+                                                }
+                                            )
+                                            .border(2.dp, if (isDarkOrObsidian) Color.White.copy(alpha = 0.4f) else Color.White.copy(alpha = 0.5f), CircleShape)
                                     }
                                 )
-                                .border(2.dp, if (isDarkOrObsidian) Color.White.copy(alpha = 0.4f) else Color.White.copy(alpha = 0.5f), CircleShape)
                                 .testTag("incoming_call_slider")
                                 .draggable(
                                     orientation = Orientation.Horizontal,
@@ -377,16 +424,35 @@ fun IncomingCallScreen(vm: SipViewModel, session: CallSession) {
                                 ),
                             contentAlignment = Alignment.Center
                         ) {
+                            if (isGlass) {
+                                when {
+                                    offsetX < -40 -> GlassColoredButtonBackdrop(
+                                        color = EndRed,
+                                        shape = CircleShape,
+                                        modifier = Modifier.matchParentSize()
+                                    )
+                                    offsetX > 40 -> GlassColoredButtonBackdrop(
+                                        color = ForestGreen,
+                                        shape = CircleShape,
+                                        modifier = Modifier.matchParentSize()
+                                    )
+                                    else -> GlassBlurredButtonBackdrop(
+                                        shape = CircleShape,
+                                        modifier = Modifier.matchParentSize(),
+                                        alpha = 0.78f,
+                                        fillBlurRadius = 11.dp,
+                                        edgeBlurRadius = 16.dp,
+                                        rimBlurRadius = 3.dp
+                                    )
+                                }
+                            }
                             Icon(
                                 imageVector = when {
                                     offsetX < -40 -> Icons.Default.CallEnd
                                     else -> Icons.Default.Call
                                 },
                                 contentDescription = null,
-                                tint = if (isDarkOrObsidian) Color.White else when {
-                                    offsetX < -40 -> EndRed
-                                    else -> ForestGreen
-                                },
+                                tint = if (isDarkOrObsidian || offsetX < -40 || offsetX > 40) Color.White else ForestGreen,
                                 modifier = Modifier.size(36.dp)
                             )
                         }
@@ -408,21 +474,34 @@ fun IncomingCallScreen(vm: SipViewModel, session: CallSession) {
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        IconButton(
-                            onClick = { vm.hangup() },
-                            modifier = Modifier
-                                .shadow(8.dp, CircleShape)
-                                .size(64.dp)
-                                .clip(CircleShape)
-                                .background(EndRed)
-                                .testTag("incoming_decline_button")
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier.size(64.dp)
                         ) {
-                            Icon(
-                                Icons.Default.CallEnd,
-                                contentDescription = "Decline",
-                                tint = Color.White,
-                                modifier = Modifier.size(28.dp)
-                            )
+                            if (isGlass) {
+                                GlassColoredButtonBackdrop(
+                                    color = EndRed,
+                                    shape = CircleShape,
+                                    modifier = Modifier.matchParentSize()
+                                )
+                            }
+                            IconButton(
+                                onClick = { vm.hangup() },
+                                modifier = Modifier
+                                    .matchParentSize()
+                                    .then(
+                                        if (isGlass) Modifier.clip(CircleShape)
+                                        else Modifier.shadow(8.dp, CircleShape).clip(CircleShape).background(EndRed)
+                                    )
+                                    .testTag("incoming_decline_button")
+                            ) {
+                                Icon(
+                                    Icons.Default.CallEnd,
+                                    contentDescription = "Decline",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(28.dp)
+                                )
+                            }
                         }
                         Spacer(Modifier.height(6.dp))
                         Text(
@@ -432,21 +511,34 @@ fun IncomingCallScreen(vm: SipViewModel, session: CallSession) {
                         )
                     }
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        IconButton(
-                            onClick = { vm.answerCall() },
-                            modifier = Modifier
-                                .shadow(8.dp, CircleShape)
-                                .size(64.dp)
-                                .clip(CircleShape)
-                                .background(ForestGreen)
-                                .testTag("incoming_answer_button")
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier.size(64.dp)
                         ) {
-                            Icon(
-                                Icons.Default.Call,
-                                contentDescription = "Answer",
-                                tint = Color.White,
-                                modifier = Modifier.size(28.dp)
-                            )
+                            if (isGlass) {
+                                GlassColoredButtonBackdrop(
+                                    color = ForestGreen,
+                                    shape = CircleShape,
+                                    modifier = Modifier.matchParentSize()
+                                )
+                            }
+                            IconButton(
+                                onClick = { vm.answerCall() },
+                                modifier = Modifier
+                                    .matchParentSize()
+                                    .then(
+                                        if (isGlass) Modifier.clip(CircleShape)
+                                        else Modifier.shadow(8.dp, CircleShape).clip(CircleShape).background(ForestGreen)
+                                    )
+                                    .testTag("incoming_answer_button")
+                            ) {
+                                Icon(
+                                    Icons.Default.Call,
+                                    contentDescription = "Answer",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(28.dp)
+                                )
+                            }
                         }
                         Spacer(Modifier.height(6.dp))
                         Text(

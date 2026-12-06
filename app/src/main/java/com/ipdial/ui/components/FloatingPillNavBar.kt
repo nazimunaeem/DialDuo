@@ -53,9 +53,9 @@ import androidx.navigation.NavGraph.Companion.findStartDestination
 import com.ipdial.NavDest
 import com.ipdial.data.model.CallSession
 import com.ipdial.data.model.CallState
+import com.ipdial.ui.theme.GlassBlurredButtonBackdrop
 import com.ipdial.ui.theme.GlassMode
 import com.ipdial.ui.theme.LocalGlassMode
-import com.ipdial.ui.theme.glass
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 
@@ -100,39 +100,6 @@ fun FloatingPillNavBar(
     val containerBgColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.95f)
     val borderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.18f)
 
-    // Authentic Apple iOS Liquid Glass backgrounds & specular borders
-    val iosGlassBackground = when {
-        isQuartz -> Brush.verticalGradient(
-            listOf(
-                Color(0xEBFFFFFF),
-                Color(0xD4EDF3FA)
-            )
-        )
-        isGlass -> Brush.verticalGradient(
-            listOf(
-                Color(0xDB242C38),
-                Color(0xCC141A22)
-            )
-        )
-        else -> null
-    }
-
-    val iosSpecularBorder = when {
-        isQuartz -> Brush.verticalGradient(
-            listOf(
-                Color.White.copy(alpha = 0.96f),
-                Color(0xFF0F172A).copy(alpha = 0.14f)
-            )
-        )
-        isGlass -> Brush.verticalGradient(
-            listOf(
-                Color.White.copy(alpha = 0.38f),
-                Color.White.copy(alpha = 0.10f)
-            )
-        )
-        else -> null
-    }
-
     val activeIndicatorBg = when {
         isQuartz -> Color.White.copy(alpha = 0.95f)
         isGlass -> Color.White.copy(alpha = 0.22f)
@@ -173,33 +140,44 @@ fun FloatingPillNavBar(
         verticalAlignment = Alignment.CenterVertically
     ) {
         // 1. Compact Main Navigation Pill with Sliding Background Indicator
-        Surface(
+        Box(
             modifier = Modifier
                 .width(216.dp)
                 .height(50.dp)
-                .shadow(
-                    elevation = if (isGlass) 14.dp else 10.dp,
-                    shape = containerShape,
-                    ambientColor = Color.Black.copy(alpha = if (isGlass) 0.18f else 0.12f),
-                    spotColor = Color.Black.copy(alpha = if (isGlass) 0.25f else 0.18f)
-                )
-                .then(
-                    if (isGlass) {
-                        Modifier
-                            .clip(containerShape)
-                            .background(iosGlassBackground!!)
-                            .border(1.dp, iosSpecularBorder!!, containerShape)
-                    } else {
-                        Modifier
-                            .clip(containerShape)
-                            .background(containerBgColor)
-                            .border(1.dp, borderColor, containerShape)
-                    }
-                ),
-            shape = containerShape,
-            color = Color.Transparent,
-            tonalElevation = 0.dp
         ) {
+            if (isGlass) {
+                GlassBlurredButtonBackdrop(
+                    shape = containerShape,
+                    modifier = Modifier.matchParentSize(),
+                    alpha = 0.72f,
+                    fillBlurRadius = 11.dp,
+                    edgeBlurRadius = 15.dp,
+                    rimBlurRadius = 3.dp
+                )
+            }
+            Surface(
+                modifier = Modifier
+                    .matchParentSize()
+                    .then(
+                        if (isGlass) {
+                            Modifier
+                        } else {
+                            Modifier
+                                .shadow(
+                                    elevation = 10.dp,
+                                    shape = containerShape,
+                                    ambientColor = Color.Black.copy(alpha = 0.12f),
+                                    spotColor = Color.Black.copy(alpha = 0.18f)
+                                )
+                                .clip(containerShape)
+                                .background(containerBgColor)
+                                .border(1.dp, borderColor, containerShape)
+                        }
+                    ),
+                shape = containerShape,
+                color = Color.Transparent,
+                tonalElevation = 0.dp
+            ) {
             BoxWithConstraints(
                 modifier = Modifier
                     .fillMaxSize()
@@ -271,46 +249,59 @@ fun FloatingPillNavBar(
                 }
             }
         }
+        }
 
         // 2. Separate Rounded 3-Dot Button Beside the Navigation Pill
-        Surface(
-            onClick = onOpenMenu,
-            modifier = Modifier
-                .size(50.dp)
-                .testTag("nav_menu_button")
-                .shadow(
-                    elevation = if (isGlass) 14.dp else 10.dp,
-                    shape = CircleShape,
-                    ambientColor = Color.Black.copy(alpha = if (isGlass) 0.18f else 0.12f),
-                    spotColor = Color.Black.copy(alpha = if (isGlass) 0.25f else 0.18f)
-                )
-                .then(
-                    if (isGlass) {
-                        Modifier
-                            .clip(CircleShape)
-                            .background(iosGlassBackground!!)
-                            .border(1.dp, iosSpecularBorder!!, CircleShape)
-                    } else {
-                        Modifier
-                            .clip(CircleShape)
-                            .background(containerBgColor)
-                            .border(1.dp, borderColor, CircleShape)
-                    }
-                ),
-            shape = CircleShape,
-            color = Color.Transparent,
-            tonalElevation = 0.dp
+        Box(
+            modifier = Modifier.size(50.dp),
+            contentAlignment = Alignment.Center
         ) {
-            Box(
-                modifier = Modifier.fillMaxSize(),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = Icons.Default.MoreHoriz,
-                    contentDescription = "Menu",
-                    tint = inactiveContentColor,
-                    modifier = Modifier.size(22.dp)
+            if (isGlass) {
+                GlassBlurredButtonBackdrop(
+                    shape = CircleShape,
+                    modifier = Modifier.matchParentSize(),
+                    alpha = 0.72f,
+                    fillBlurRadius = 11.dp,
+                    edgeBlurRadius = 15.dp,
+                    rimBlurRadius = 3.dp
                 )
+            }
+            Surface(
+                onClick = onOpenMenu,
+                modifier = Modifier
+                    .matchParentSize()
+                    .testTag("nav_menu_button")
+                    .then(
+                        if (isGlass) {
+                            Modifier
+                        } else {
+                            Modifier
+                                .shadow(
+                                    elevation = 10.dp,
+                                    shape = CircleShape,
+                                    ambientColor = Color.Black.copy(alpha = 0.12f),
+                                    spotColor = Color.Black.copy(alpha = 0.18f)
+                                )
+                                .clip(CircleShape)
+                                .background(containerBgColor)
+                                .border(1.dp, borderColor, CircleShape)
+                        }
+                    ),
+                shape = CircleShape,
+                color = Color.Transparent,
+                tonalElevation = 0.dp
+            ) {
+                Box(
+                    modifier = Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.MoreHoriz,
+                        contentDescription = "Menu",
+                        tint = inactiveContentColor,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
             }
         }
     }

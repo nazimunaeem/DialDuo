@@ -41,6 +41,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.BlurredEdgeTreatment
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
@@ -48,6 +50,8 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -69,6 +73,11 @@ import com.ipdial.ui.screens.call.InCallDialpad
 import com.ipdial.ui.screens.call.PulsingStateLabel
 import com.ipdial.ui.screens.call.formatDuration
 import com.ipdial.ui.theme.EndRed
+import com.ipdial.ui.theme.GlassCallBackdrop
+import com.ipdial.ui.theme.GlassBlurredSurfaceBackdrop
+import com.ipdial.ui.theme.GlassColoredButtonBackdrop
+import com.ipdial.ui.theme.GlassMode
+import com.ipdial.ui.theme.LocalGlassMode
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -84,15 +93,28 @@ fun CallScreen(
     val liveCallSession by vm.callSession.collectAsState()
     val isEndingCall by vm.isEndingCall.collectAsState()
     val activeSession = liveCallSession ?: session
+    val glassMode = LocalGlassMode.current
+    val isGlass = glassMode != GlassMode.None
 
     if (activeSession.state == CallState.DISCONNECTED || activeSession.state == CallState.IDLE) {
         Log.d("CallScreen", "Call ended banner shown briefly for callId=${activeSession.callId}")
-        val fallbackBg = if (MaterialTheme.colorScheme.background == Color.Transparent) {
-            MaterialTheme.colorScheme.surface
-        } else {
-            MaterialTheme.colorScheme.background
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .pointerInput(Unit) {
+                    awaitPointerEventScope {
+                        while (true) {
+                            awaitPointerEvent(PointerEventPass.Main).changes.forEach { it.consume() }
+                        }
+                    }
+                }
+        ) {
+            if (isGlass) {
+                GlassCallBackdrop(mode = glassMode)
+            } else {
+                Box(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background))
+            }
         }
-        Box(modifier = Modifier.fillMaxSize().background(fallbackBg))
         return
     }
 
@@ -203,44 +225,59 @@ fun CallScreen(
     Box(
         modifier = Modifier.fillMaxSize()
     ) {
-        // Background: full-screen hi-res contact photo when enabled, else the
-        // theme background. Includes gentle breathing zoom and contrast gradient scrim.
-        if (showFullScreenPhoto) {
-            val photoTransition = rememberInfiniteTransition(label = "fullscreenPhotoZoom")
-            val photoScale by photoTransition.animateFloat(
-                initialValue = 1.0f,
-                targetValue = 1.06f,
-                animationSpec = infiniteRepeatable(
-                    animation = tween(durationMillis = 5000, easing = FastOutSlowInEasing),
-                    repeatMode = RepeatMode.Reverse
-                ),
-                label = "photoScale"
-            )
+        // Pointer-blocking background layer: prevents taps on empty areas from reaching
+        // back layers behind the call overlay, and uses heavily frosted GlassCallBackdrop
+        // in Glass themes so underlying UI is never sharply visible.
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .pointerInput(Unit) {
+                    awaitPointerEventScope {
+                        while (true) {
+                            awaitPointerEvent(PointerEventPass.Main).changes.forEach { it.consume() }
+                        }
+                    }
+                }
+        ) {
+            if (showFullScreenPhoto) {
+                val photoTransition = rememberInfiniteTransition(label = "fullscreenPhotoZoom")
+                val photoScale by photoTransition.animateFloat(
+                    initialValue = 1.0f,
+                    targetValue = 1.06f,
+                    animationSpec = infiniteRepeatable(
+                        animation = tween(durationMillis = 5000, easing = FastOutSlowInEasing),
+                        repeatMode = RepeatMode.Reverse
+                    ),
+                    label = "photoScale"
+                )
 
-            coil.compose.AsyncImage(
-                model = fullScreenPhotoUri,
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .graphicsLayer(scaleX = photoScale, scaleY = photoScale)
-            )
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(
-                        Brush.verticalGradient(
-                            colors = listOf(
-                                Color.Black.copy(alpha = 0.65f),
-                                Color.Black.copy(alpha = 0.35f),
-                                Color.Black.copy(alpha = 0.55f),
-                                Color.Black.copy(alpha = 0.82f)
+                coil.compose.AsyncImage(
+                    model = fullScreenPhotoUri,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer(scaleX = photoScale, scaleY = photoScale)
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(
+                                    Color.Black.copy(alpha = 0.65f),
+                                    Color.Black.copy(alpha = 0.35f),
+                                    Color.Black.copy(alpha = 0.55f),
+                                    Color.Black.copy(alpha = 0.82f)
+                                )
                             )
                         )
-                    )
-            )
-        } else {
-            Box(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background))
+                )
+            } else if (isGlass) {
+                GlassCallBackdrop(mode = glassMode)
+            } else {
+                Box(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background))
+            }
         }
         if (isLandscape) {
             // ── Landscape: two-pane layout. Header left, DTMF keypad / call
@@ -313,19 +350,34 @@ fun CallScreen(
                             .testTag("end_call_button")
                             .width(160.dp)
                             .height(60.dp)
-                            .clip(RoundedCornerShape(30.dp))
-                            .background(EndRed)
-                            .clickableNoRipple {
-                                if (isEndingCall) vm.forceEndCall() else vm.hangup()
-                            }
+                            .then(
+                                if (isGlass) Modifier else Modifier.clip(RoundedCornerShape(30.dp)).background(EndRed)
+                            )
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.Center
+                        if (isGlass) {
+                            GlassColoredButtonBackdrop(
+                                color = EndRed,
+                                shape = RoundedCornerShape(30.dp),
+                                modifier = Modifier.matchParentSize()
+                            )
+                        }
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .matchParentSize()
+                                .clip(RoundedCornerShape(30.dp))
+                                .clickableNoRipple {
+                                    if (isEndingCall) vm.forceEndCall() else vm.hangup()
+                                }
                         ) {
-                            Icon(Icons.Default.CallEnd, contentDescription = "End call", tint = Color.White, modifier = Modifier.size(24.dp))
-                            Spacer(Modifier.width(8.dp))
-                            Text(if (isEndingCall) "Ending…" else "End call", color = Color.White, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.Center
+                            ) {
+                                Icon(Icons.Default.CallEnd, contentDescription = "End call", tint = Color.White, modifier = Modifier.size(24.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text(if (isEndingCall) "Ending…" else "End call", color = Color.White, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                            }
                         }
                     }
                     Spacer(Modifier.weight(1f))
@@ -388,19 +440,34 @@ fun CallScreen(
                     .testTag("end_call_button")
                     .width(160.dp)
                     .height(60.dp)
-                    .clip(RoundedCornerShape(30.dp))
-                    .background(EndRed)
-                    .clickableNoRipple {
-                        if (isEndingCall) vm.forceEndCall() else vm.hangup()
-                    }
+                    .then(
+                        if (isGlass) Modifier else Modifier.clip(RoundedCornerShape(30.dp)).background(EndRed)
+                    )
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.Center
+                if (isGlass) {
+                    GlassColoredButtonBackdrop(
+                        color = EndRed,
+                        shape = RoundedCornerShape(30.dp),
+                        modifier = Modifier.matchParentSize()
+                    )
+                }
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .matchParentSize()
+                        .clip(RoundedCornerShape(30.dp))
+                        .clickableNoRipple {
+                            if (isEndingCall) vm.forceEndCall() else vm.hangup()
+                        }
                 ) {
-                    Icon(Icons.Default.CallEnd, contentDescription = "End call", tint = Color.White, modifier = Modifier.size(24.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text(if (isEndingCall) "Ending…" else "End call", color = Color.White, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center
+                    ) {
+                        Icon(Icons.Default.CallEnd, contentDescription = "End call", tint = Color.White, modifier = Modifier.size(24.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(if (isEndingCall) "Ending…" else "End call", color = Color.White, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    }
                 }
             }
         }
@@ -471,8 +538,17 @@ private fun CallHeader(
                 Spacer(Modifier.height(4.dp))
             }
 
+            val isGlass = LocalGlassMode.current != GlassMode.None
             if (!photoMode) {
                 Box(contentAlignment = Alignment.Center, modifier = Modifier.size(ringFrameSize)) {
+                    if (isGlass) {
+                        Box(
+                            modifier = Modifier
+                                .size(avatarSize + 20.dp)
+                                .blur(18.dp, BlurredEdgeTreatment.Unbounded)
+                                .background(avatarColor.copy(alpha = 0.36f), CircleShape)
+                        )
+                    }
                     if (isActive) {
                         Box(
                             modifier = Modifier
@@ -565,20 +641,53 @@ private fun CallHeader(
         }
     }
 
-    Surface(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 20.dp),
-        shape = RoundedCornerShape(28.dp),
-        color = if (photoMode) Color.Black.copy(alpha = 0.48f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f),
-        border = if (photoMode) BorderStroke(1.dp, Color.White.copy(alpha = 0.22f)) else null,
-        tonalElevation = if (photoMode) 0.dp else 4.dp
-    ) {
-        Column(
-            modifier = Modifier.padding(horizontal = 20.dp, vertical = if (compact) 12.dp else 20.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
+    val isGlassHeader = LocalGlassMode.current != GlassMode.None
+    if (isGlassHeader) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
         ) {
-            headerContent()
+            GlassBlurredSurfaceBackdrop(
+                shape = RoundedCornerShape(28.dp),
+                modifier = Modifier.matchParentSize(),
+                alpha = if (photoMode) 0.44f else 0.66f,
+                fillBlurRadius = 14.dp,
+                edgeBlurRadius = 20.dp
+            )
+            if (photoMode) {
+                Box(
+                    modifier = Modifier
+                        .matchParentSize()
+                        .blur(10.dp, BlurredEdgeTreatment.Unbounded)
+                        .background(Color.Black.copy(alpha = 0.36f), RoundedCornerShape(28.dp))
+                )
+            }
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = if (compact) 12.dp else 20.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                headerContent()
+            }
+        }
+    } else {
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp),
+            shape = RoundedCornerShape(28.dp),
+            color = if (photoMode) Color.Black.copy(alpha = 0.48f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f),
+            border = if (photoMode) BorderStroke(1.dp, Color.White.copy(alpha = 0.22f)) else null,
+            tonalElevation = if (photoMode) 0.dp else 4.dp
+        ) {
+            Column(
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = if (compact) 12.dp else 20.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                headerContent()
+            }
         }
     }
 }

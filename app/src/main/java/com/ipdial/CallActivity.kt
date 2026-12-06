@@ -63,7 +63,11 @@ import com.ipdial.ui.SipViewModel
 import com.ipdial.ui.screens.CallScreen
 import com.ipdial.ui.screens.IncomingCallScreen
 import com.ipdial.ui.theme.EndRed
+import com.ipdial.ui.theme.GlassBlurredSurfaceBackdrop
+import com.ipdial.ui.theme.GlassCallBackdrop
+import com.ipdial.ui.theme.GlassMode
 import com.ipdial.ui.theme.IPDialTheme
+import com.ipdial.ui.theme.LocalGlassMode
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -365,56 +369,67 @@ class CallActivity : ComponentActivity() {
 
 @Composable
 private fun CallEndedSurface(displayName: String) {
-    val bgColor = if (MaterialTheme.colorScheme.background == Color.Transparent) {
-        MaterialTheme.colorScheme.surface
-    } else {
-        MaterialTheme.colorScheme.background
-    }
+    val glassMode = LocalGlassMode.current
+    val isGlass = glassMode != GlassMode.None
     Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(bgColor),
+        modifier = Modifier.fillMaxSize(),
         contentAlignment = Alignment.Center
     ) {
-        Surface(
-            shape = MaterialTheme.shapes.extraLarge,
-            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f),
-            modifier = Modifier.padding(horizontal = 32.dp)
-        ) {
-            Column(
-                modifier = Modifier.padding(horizontal = 28.dp, vertical = 24.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(56.dp)
-                        .clip(CircleShape)
-                        .background(EndRed),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.CallEnd,
-                        contentDescription = null,
-                        tint = Color.White,
-                        modifier = Modifier.size(28.dp)
-                    )
-                }
-                Spacer(Modifier.height(14.dp))
-                if (displayName.isNotBlank()) {
-                    Text(
-                        text = displayName,
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    Spacer(Modifier.height(4.dp))
-                }
-                Text(
-                    text = "Call ended",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+        if (isGlass) {
+            GlassCallBackdrop(mode = glassMode)
+        } else {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(MaterialTheme.colorScheme.background)
+            )
+        }
+        Box(modifier = Modifier.padding(horizontal = 32.dp)) {
+            if (isGlass) {
+                GlassBlurredSurfaceBackdrop(
+                    shape = MaterialTheme.shapes.extraLarge,
+                    modifier = Modifier.matchParentSize()
                 )
+            }
+            Surface(
+                shape = MaterialTheme.shapes.extraLarge,
+                color = if (isGlass) Color.Transparent else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f)
+            ) {
+                Column(
+                    modifier = Modifier.padding(horizontal = 28.dp, vertical = 24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(56.dp)
+                            .clip(CircleShape)
+                            .background(EndRed),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.CallEnd,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(28.dp)
+                        )
+                    }
+                    Spacer(Modifier.height(14.dp))
+                    if (displayName.isNotBlank()) {
+                        Text(
+                            text = displayName,
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Spacer(Modifier.height(4.dp))
+                    }
+                    Text(
+                        text = "Call ended",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             }
         }
     }

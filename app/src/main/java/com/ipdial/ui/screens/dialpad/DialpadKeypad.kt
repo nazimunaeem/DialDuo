@@ -42,9 +42,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ipdial.data.model.KeypadDesign
 import com.ipdial.ui.theme.ForestGreen
+import com.ipdial.ui.theme.GlassBlurredButtonBackdrop
+import com.ipdial.ui.theme.GlassColoredButtonBackdrop
 import com.ipdial.ui.theme.GlassMode
 import com.ipdial.ui.theme.LocalGlassMode
-import com.ipdial.ui.theme.glass
 
 fun KeypadDesign.isOneHanded(): Boolean =
     this == KeypadDesign.OneHandLeft || this == KeypadDesign.OneHandRight
@@ -173,33 +174,35 @@ fun DialpadKeypad(
             }
 
             // Central green call button
-            Surface(
-                onClick = { onCallClick?.invoke() },
-                shape = CircleShape,
-                color = ForestGreen,
+            Box(
+                contentAlignment = Alignment.Center,
                 modifier = Modifier
                     .align(Alignment.Center)
                     .size(centerSize)
-                    .shadow(elevation = if (isGlass) 16.dp else 12.dp, shape = CircleShape)
-                    .then(
-                        if (isGlass) {
-                            Modifier.border(
-                                0.75.dp,
-                                androidx.compose.ui.graphics.Brush.verticalGradient(
-                                    listOf(Color.White.copy(alpha = 0.55f), Color.White.copy(alpha = 0.10f))
-                                ),
-                                CircleShape
-                            )
-                        } else Modifier
-                    )
             ) {
-                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = Icons.Default.Call,
-                        contentDescription = "Call",
-                        tint = Color.White,
-                        modifier = Modifier.size(centerSize * 0.42f)
+                if (isGlass) {
+                    GlassColoredButtonBackdrop(
+                        color = ForestGreen,
+                        shape = CircleShape,
+                        modifier = Modifier.matchParentSize()
                     )
+                }
+                Surface(
+                    onClick = { onCallClick?.invoke() },
+                    shape = CircleShape,
+                    color = if (isGlass) Color.Transparent else ForestGreen,
+                    modifier = Modifier
+                        .matchParentSize()
+                        .then(if (isGlass) Modifier else Modifier.shadow(elevation = 12.dp, shape = CircleShape))
+                ) {
+                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Default.Call,
+                            contentDescription = "Call",
+                            tint = Color.White,
+                            modifier = Modifier.size(centerSize * 0.42f)
+                        )
+                    }
                 }
             }
         }
@@ -327,17 +330,30 @@ fun DialKeyRounded(
         modifier = modifier.height(keySize),
         contentAlignment = Alignment.Center
     ) {
-        Surface(
-            shape = CircleShape,
-            color = if (isGlass) Color.Transparent else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
-            modifier = Modifier
-                .size(keySize)
-                .then(if (isGlass) Modifier.glass(CircleShape, borderWidth = 0.75.dp) else Modifier)
-                .combinedClickable(
-                    onClick = onClick,
-                    onLongClick = onLongClick
-                )
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier.size(keySize)
         ) {
+            if (isGlass) {
+                GlassBlurredButtonBackdrop(
+                    shape = CircleShape,
+                    modifier = Modifier.matchParentSize(),
+                    fillBlurRadius = 10.dp,
+                    edgeBlurRadius = 14.dp,
+                    rimBlurRadius = 3.dp
+                )
+            }
+            Surface(
+                shape = CircleShape,
+                color = if (isGlass) Color.Transparent else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+                modifier = Modifier
+                    .matchParentSize()
+                    .clip(CircleShape)
+                    .combinedClickable(
+                        onClick = onClick,
+                        onLongClick = onLongClick
+                    )
+            ) {
             Box(contentAlignment = Alignment.Center) {
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -366,6 +382,7 @@ fun DialKeyRounded(
                 }
             }
         }
+        }
     }
 }
 
@@ -386,13 +403,22 @@ fun RotaryKey(
         modifier = modifier.size(keySize),
         contentAlignment = Alignment.Center
     ) {
+        if (isGlass) {
+            GlassBlurredButtonBackdrop(
+                shape = CircleShape,
+                modifier = Modifier.matchParentSize(),
+                fillBlurRadius = 9.dp,
+                edgeBlurRadius = 13.dp,
+                rimBlurRadius = 3.dp
+            )
+        }
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .clip(CircleShape)
                 .then(
                     if (isGlass) {
-                        Modifier.glass(CircleShape, borderWidth = 0.75.dp)
+                        Modifier
                     } else {
                         Modifier
                             .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f), CircleShape)
@@ -500,17 +526,30 @@ fun DialKeyOneHand(
 ) {
     val isGlass = LocalGlassMode.current != GlassMode.None
     val shape = RoundedCornerShape(18.dp)
-    Surface(
-        shape = shape,
-        color = if (isGlass) Color.Transparent else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f),
-        modifier = modifier
-            .height(height)
-            .then(if (isGlass) Modifier.glass(shape, borderWidth = 0.75.dp) else Modifier)
-            .combinedClickable(
-                onClick = onClick,
-                onLongClick = onLongClick
-            )
+    Box(
+        modifier = modifier.height(height),
+        contentAlignment = Alignment.Center
     ) {
+        if (isGlass) {
+            GlassBlurredButtonBackdrop(
+                shape = shape,
+                modifier = Modifier.matchParentSize(),
+                fillBlurRadius = 10.dp,
+                edgeBlurRadius = 14.dp,
+                rimBlurRadius = 3.dp
+            )
+        }
+        Surface(
+            shape = shape,
+            color = if (isGlass) Color.Transparent else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f),
+            modifier = Modifier
+                .fillMaxSize()
+                .clip(shape)
+                .combinedClickable(
+                    onClick = onClick,
+                    onLongClick = onLongClick
+                )
+        ) {
         Box(contentAlignment = Alignment.Center) {
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -537,6 +576,7 @@ fun DialKeyOneHand(
                     )
                 }
             }
+        }
         }
     }
 }
