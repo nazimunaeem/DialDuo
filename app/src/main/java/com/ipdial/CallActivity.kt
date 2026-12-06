@@ -177,7 +177,19 @@ class CallActivity : ComponentActivity() {
                         if (active.direction == CallDirection.INCOMING &&
                             (active.state == CallState.INCOMING || active.state == CallState.EARLY)
                         ) {
-                            IncomingCallScreen(vm = vm, session = active)
+                            IncomingCallScreen(
+                                vm = vm,
+                                session = active,
+                                onDismiss = {
+                                    if (!IncomingCallPresentationHelper.isDeviceLockedOrScreenOff(this@CallActivity)) {
+                                        CallPresentationTracker.markUserLeftCallTaskMidCall()
+                                        moveTaskToBack(true)
+                                    } else {
+                                        SipService.silenceRinger(this@CallActivity)
+                                        SimCallManager.silenceRinger()
+                                    }
+                                }
+                            )
                         } else {
                             CallScreen(
                                 vm = vm,

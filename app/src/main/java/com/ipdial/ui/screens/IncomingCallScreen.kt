@@ -58,8 +58,13 @@ import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
 @Composable
-fun IncomingCallScreen(vm: SipViewModel, session: CallSession) {
+fun IncomingCallScreen(
+    vm: SipViewModel,
+    session: CallSession,
+    onDismiss: (() -> Unit)? = null
+) {
     val liveSession by vm.callSession.collectAsState()
+    val incomingCallMode by vm.incomingCallMode.collectAsState()
     val currentSnapshot = liveSession ?: session
     val glassMode = LocalGlassMode.current
     val isGlass = glassMode != GlassMode.None
@@ -75,10 +80,12 @@ fun IncomingCallScreen(vm: SipViewModel, session: CallSession) {
                     }
                 }
         ) {
-            if (isGlass) {
-                GlassCallBackdrop(mode = glassMode)
-            } else {
-                Box(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background))
+            when {
+                incomingCallMode == IncomingCallMode.MinimalWhite -> {
+                    Box(modifier = Modifier.fillMaxSize().background(Color.White))
+                }
+                isGlass -> GlassCallBackdrop(mode = glassMode)
+                else -> Box(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background))
             }
         }
         return
@@ -119,7 +126,6 @@ fun IncomingCallScreen(vm: SipViewModel, session: CallSession) {
     )
     val avatarColor = avatarColors[(displayName.hashCode() and Int.MAX_VALUE) % avatarColors.size]
 
-    val incomingCallMode by vm.incomingCallMode.collectAsState()
     val themeMode by vm.themeMode.collectAsState()
     val fullScreenPhotoEnabled by vm.fullScreenContactPhoto.collectAsState()
     val systemDark = androidx.compose.foundation.isSystemInDarkTheme()
@@ -135,6 +141,18 @@ fun IncomingCallScreen(vm: SipViewModel, session: CallSession) {
     val view = LocalView.current
     LaunchedEffect(effectiveSession.callId, effectiveSession.state) {
         hideSoftKeyboard(context, view, focusManager, keyboardController)
+    }
+
+    if (incomingCallMode == IncomingCallMode.MinimalWhite) {
+        com.ipdial.ui.screens.call.MinimalIncomingCallContent(
+            primaryLabel = displayName,
+            lineDetails = viaLine,
+            photoUri = resolvedContact?.photoUri,
+            onAnswer = { vm.answerCall() },
+            onDecline = { vm.hangup() },
+            onDismiss = onDismiss
+        )
+        return
     }
     var fullScreenPhotoUri by remember { mutableStateOf<android.net.Uri?>(null) }
     LaunchedEffect(resolvedContact?.id, resolvedContact?.photoUri, fullScreenPhotoEnabled) {

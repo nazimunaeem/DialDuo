@@ -10,15 +10,20 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.CallEnd
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -36,11 +41,20 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.ipdial.data.model.IncomingCallMode
 import com.ipdial.ui.SipViewModel
+import com.ipdial.ui.components.ContactAvatar
+import com.ipdial.ui.screens.call.MinimalAnswerGreen
+import com.ipdial.ui.screens.call.MinimalAnswerPebbleShape
+import com.ipdial.ui.screens.call.MinimalDeclineBlobShape
+import com.ipdial.ui.screens.call.MinimalDeclineRed
 import com.ipdial.ui.theme.EndRed
 import com.ipdial.ui.theme.ForestGreen
 import com.ipdial.ui.theme.GlassMode
@@ -56,8 +70,9 @@ fun IncomingCallSettingsScreen(
     onBack: () -> Unit
 ) {
     val incomingCallMode by vm.incomingCallMode.collectAsState()
-    val context = androidx.compose.ui.platform.LocalContext.current
+    val context = LocalContext.current
     val isGlass = LocalGlassMode.current != GlassMode.None
+    val scrollState = rememberScrollState()
 
     Scaffold(
         containerColor = if (isGlass) Color.Transparent else MaterialTheme.colorScheme.background,
@@ -78,265 +93,390 @@ fun IncomingCallSettingsScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
-                .background(MaterialTheme.colorScheme.background),
+                .background(if (isGlass) Color.Transparent else MaterialTheme.colorScheme.background)
+                .verticalScroll(scrollState)
+                .navigationBarsPadding(),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Spacer(Modifier.height(16.dp))
-
-            Text(
-                text = "Preview",
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-
-            Spacer(Modifier.height(16.dp))
-
-            // Preview card
-            val previewShape = RoundedCornerShape(20.dp)
-            Card(
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 24.dp)
-                    .then(if (isGlass) Modifier.glass(previewShape) else Modifier),
-                shape = previewShape,
-                colors = CardDefaults.cardColors(
-                    containerColor = if (isGlass) Color.Transparent else MaterialTheme.colorScheme.surface
-                )
+                    .widthIn(max = 600.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                Column(
+                Spacer(Modifier.height(16.dp))
+
+                Text(
+                    text = "Preview",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                Spacer(Modifier.height(16.dp))
+
+                // Preview card
+                val previewShape = RoundedCornerShape(20.dp)
+                Card(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(400.dp)
-                        .padding(24.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center
-                ) {
-                    Text(
-                        text = "Incoming Call",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Spacer(Modifier.height(24.dp))
-                    Text(
-                        text = "John Doe",
-                        style = MaterialTheme.typography.displaySmall.copy(
-                            fontWeight = FontWeight.SemiBold
+                        .padding(horizontal = 24.dp)
+                        .then(
+                            if (isGlass && incomingCallMode != IncomingCallMode.MinimalWhite) {
+                                Modifier.glass(previewShape)
+                            } else Modifier
                         ),
-                        textAlign = TextAlign.Center,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    Spacer(Modifier.weight(1f))
-
-                    if (incomingCallMode == IncomingCallMode.Slider) {
-                        // Mini slider preview
-                        Box(
-                            modifier = Modifier
-                                .width(240.dp)
-                                .height(56.dp)
-                                .clip(RoundedCornerShape(28.dp))
-                                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(
-                                    Icons.Default.CallEnd,
-                                    contentDescription = null,
-                                    tint = EndRed.copy(alpha = 0.4f),
-                                    modifier = Modifier.size(24.dp)
-                                )
-                                Box(
-                                    modifier = Modifier
-                                        .size(56.dp)
-                                        .clip(CircleShape)
-                                        .background(MaterialTheme.colorScheme.surface)
-                                        .border(
-                                            1.dp,
-                                            MaterialTheme.colorScheme.onSurface.copy(alpha = 0.15f),
-                                            CircleShape
-                                        ),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(
-                                        Icons.Default.Call,
-                                        contentDescription = null,
-                                        tint = ForestGreen,
-                                        modifier = Modifier.size(24.dp)
-                                    )
-                                }
-                                Icon(
-                                    Icons.Default.Call,
-                                    contentDescription = null,
-                                    tint = ForestGreen.copy(alpha = 0.4f),
-                                    modifier = Modifier.size(24.dp)
-                                )
-                            }
+                    shape = previewShape,
+                    colors = CardDefaults.cardColors(
+                        containerColor = when {
+                            incomingCallMode == IncomingCallMode.MinimalWhite -> Color.White
+                            isGlass -> Color.Transparent
+                            else -> MaterialTheme.colorScheme.surface
                         }
+                    ),
+                    border = if (incomingCallMode == IncomingCallMode.MinimalWhite) {
+                        CardDefaults.outlinedCardBorder().copy(
+                            brush = SolidColor(Color(0xFFE6E8EC))
+                        )
+                    } else null
+                ) {
+                    if (incomingCallMode == IncomingCallMode.MinimalWhite) {
+                        MinimalWhitePreviewCard()
                     } else {
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(40.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(360.dp)
+                                .padding(24.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center
                         ) {
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(
+                                text = "Incoming Call",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Spacer(Modifier.height(24.dp))
+                            Text(
+                                text = "John Doe",
+                                style = MaterialTheme.typography.displaySmall.copy(
+                                    fontWeight = FontWeight.SemiBold
+                                ),
+                                textAlign = TextAlign.Center,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Spacer(Modifier.weight(1f))
+
+                            if (incomingCallMode == IncomingCallMode.Slider) {
                                 Box(
                                     modifier = Modifier
-                                        .size(56.dp)
-                                        .clip(CircleShape)
-                                        .background(EndRed),
+                                        .width(240.dp)
+                                        .height(56.dp)
+                                        .clip(RoundedCornerShape(28.dp))
+                                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)),
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    Icon(
-                                        Icons.Default.CallEnd,
-                                        contentDescription = null,
-                                        tint = Color.White,
-                                        modifier = Modifier.size(24.dp)
-                                    )
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(
+                                            Icons.Default.CallEnd,
+                                            contentDescription = null,
+                                            tint = EndRed.copy(alpha = 0.4f),
+                                            modifier = Modifier.size(24.dp)
+                                        )
+                                        Box(
+                                            modifier = Modifier
+                                                .size(56.dp)
+                                                .clip(CircleShape)
+                                                .background(MaterialTheme.colorScheme.surface)
+                                                .border(
+                                                    1.dp,
+                                                    MaterialTheme.colorScheme.onSurface.copy(alpha = 0.15f),
+                                                    CircleShape
+                                                ),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                Icons.Default.Call,
+                                                contentDescription = null,
+                                                tint = ForestGreen,
+                                                modifier = Modifier.size(24.dp)
+                                            )
+                                        }
+                                        Icon(
+                                            Icons.Default.Call,
+                                            contentDescription = null,
+                                            tint = ForestGreen.copy(alpha = 0.4f),
+                                            modifier = Modifier.size(24.dp)
+                                        )
+                                    }
                                 }
-                                Spacer(Modifier.height(6.dp))
-                                Text(
-                                    "Decline",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(56.dp)
-                                        .clip(CircleShape)
-                                        .background(ForestGreen),
-                                    contentAlignment = Alignment.Center
+                            } else {
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(40.dp),
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Icon(
-                                        Icons.Default.Call,
-                                        contentDescription = null,
-                                        tint = Color.White,
-                                        modifier = Modifier.size(24.dp)
-                                    )
+                                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(56.dp)
+                                                .clip(CircleShape)
+                                                .background(EndRed),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                Icons.Default.CallEnd,
+                                                contentDescription = null,
+                                                tint = Color.White,
+                                                modifier = Modifier.size(24.dp)
+                                            )
+                                        }
+                                        Spacer(Modifier.height(6.dp))
+                                        Text(
+                                            "Decline",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(56.dp)
+                                                .clip(CircleShape)
+                                                .background(ForestGreen),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                Icons.Default.Call,
+                                                contentDescription = null,
+                                                tint = Color.White,
+                                                modifier = Modifier.size(24.dp)
+                                            )
+                                        }
+                                        Spacer(Modifier.height(6.dp))
+                                        Text(
+                                            "Answer",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
                                 }
-                                Spacer(Modifier.height(6.dp))
-                                Text(
-                                    "Answer",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
                             }
+
+                            Spacer(Modifier.height(8.dp))
+                            Text(
+                                text = if (incomingCallMode == IncomingCallMode.Slider) {
+                                    "Swipe left to decline, right to answer"
+                                } else {
+                                    "Tap to answer or decline"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                                textAlign = TextAlign.Center
+                            )
                         }
                     }
-
-                    Spacer(Modifier.height(8.dp))
-                    Text(
-                        text = if (incomingCallMode == IncomingCallMode.Slider) "Swipe left to decline, right to answer"
-                        else "Tap to answer or decline",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
-                        textAlign = TextAlign.Center
-                    )
                 }
+
+                Spacer(Modifier.height(28.dp))
+
+                Text(
+                    text = "Choose Style",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp)
+                )
+
+                Spacer(Modifier.height(8.dp))
+
+                IncomingStyleOptionCard(
+                    title = "Slider",
+                    subtitle = "Swipe-to-answer pill with gesture controls",
+                    selected = incomingCallMode == IncomingCallMode.Slider,
+                    isGlass = isGlass,
+                    testTag = "incoming_style_slider",
+                    onClick = { vm.setIncomingCallMode(context, IncomingCallMode.Slider) }
+                )
+
+                IncomingStyleOptionCard(
+                    title = "Buttons",
+                    subtitle = "Two distinct Answer & Decline buttons",
+                    selected = incomingCallMode == IncomingCallMode.Buttons,
+                    isGlass = isGlass,
+                    testTag = "incoming_style_buttons",
+                    onClick = { vm.setIncomingCallMode(context, IncomingCallMode.Buttons) }
+                )
+
+                IncomingStyleOptionCard(
+                    title = "Minimal White",
+                    subtitle = "Full white minimal screen with line details only",
+                    selected = incomingCallMode == IncomingCallMode.MinimalWhite,
+                    isGlass = isGlass,
+                    testTag = "incoming_style_minimal_white",
+                    onClick = { vm.setIncomingCallMode(context, IncomingCallMode.MinimalWhite) }
+                )
+
+                Spacer(Modifier.height(16.dp))
+
+                com.ipdial.ui.components.SupportKoriBanner(
+                    modifier = Modifier.padding(horizontal = 24.dp, vertical = 16.dp)
+                )
             }
+        }
+    }
+}
 
-            Spacer(Modifier.height(32.dp))
+@Composable
+private fun MinimalWhitePreviewCard() {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(360.dp)
+            .background(Color.White)
+            .padding(18.dp)
+    ) {
+        Icon(
+            imageVector = Icons.Default.Close,
+            contentDescription = null,
+            tint = Color(0xFF1F2229),
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .size(18.dp)
+        )
 
+        Column(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .padding(top = 28.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(72.dp)
+                    .border(
+                        width = 1.5.dp,
+                        color = Color(0xFFD2D6DE),
+                        shape = CircleShape
+                    )
+                    .clip(CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                ContactAvatar(
+                    name = "Simon",
+                    photoUri = null,
+                    size = 72.dp,
+                    backgroundColor = Color.White,
+                    contentColor = Color(0xFF1F2229)
+                )
+            }
+            Spacer(Modifier.height(12.dp))
             Text(
-                text = "Choose Style",
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp)
-            )
-
-            Spacer(Modifier.height(8.dp))
-
-            // Slider option
-            val optionShape = RoundedCornerShape(14.dp)
-            Card(
-                onClick = { vm.setIncomingCallMode(context, IncomingCallMode.Slider) },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 24.dp, vertical = 4.dp)
-                    .then(if (isGlass) Modifier.glass(optionShape) else Modifier),
-                shape = optionShape,
-                colors = CardDefaults.cardColors(
-                    containerColor = if (isGlass) Color.Transparent else MaterialTheme.colorScheme.surface
+                text = "Simon",
+                style = MaterialTheme.typography.titleLarge.copy(
+                    fontWeight = FontWeight.Medium,
+                    fontSize = 20.sp
                 ),
-                border = if (incomingCallMode == IncomingCallMode.Slider)
-                    CardDefaults.outlinedCardBorder().copy(
-                        brush = androidx.compose.ui.graphics.SolidColor(MaterialTheme.colorScheme.primary)
-                    )
-                else null
-            ) {
-                Row(
-                    modifier = Modifier.padding(16.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    RadioButton(
-                        selected = incomingCallMode == IncomingCallMode.Slider,
-                        onClick = null
-                    )
-                    Spacer(Modifier.width(12.dp))
-                    Column {
-                        Text(
-                            "Slider",
-                            style = MaterialTheme.typography.bodyLarge,
-                            fontWeight = FontWeight.Medium
-                        )
-                        Text(
-                            "Swipe-to-answer pill with gesture controls",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-            }
-
-            // Buttons option
-            Card(
-                onClick = { vm.setIncomingCallMode(context, IncomingCallMode.Buttons) },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 24.dp, vertical = 4.dp)
-                    .then(if (isGlass) Modifier.glass(optionShape) else Modifier),
-                shape = optionShape,
-                colors = CardDefaults.cardColors(
-                    containerColor = if (isGlass) Color.Transparent else MaterialTheme.colorScheme.surface
-                ),
-                border = if (incomingCallMode == IncomingCallMode.Buttons)
-                    CardDefaults.outlinedCardBorder().copy(
-                        brush = androidx.compose.ui.graphics.SolidColor(MaterialTheme.colorScheme.primary)
-                    )
-                else null
-            ) {
-                Row(
-                    modifier = Modifier.padding(16.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    RadioButton(
-                        selected = incomingCallMode == IncomingCallMode.Buttons,
-                        onClick = null
-                    )
-                    Spacer(Modifier.width(12.dp))
-                    Column {
-                        Text(
-                            "Buttons",
-                            style = MaterialTheme.typography.bodyLarge,
-                            fontWeight = FontWeight.Medium
-                        )
-                        Text(
-                            "Two distinct Answer & Decline buttons",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-            }
-
-            Spacer(Modifier.height(16.dp))
-
-            com.ipdial.ui.components.SupportKoriBanner(
-                modifier = Modifier.padding(horizontal = 24.dp, vertical = 16.dp)
+                color = Color(0xFF1F2229),
+                textAlign = TextAlign.Center
             )
+            Spacer(Modifier.height(2.dp))
+            Text(
+                text = "SIM 1",
+                style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
+                color = Color(0xFF8A8F99),
+                textAlign = TextAlign.Center
+            )
+        }
+
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .size(108.dp)
+                .clip(MinimalDeclineBlobShape)
+                .background(MinimalDeclineRed),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = Icons.Default.CallEnd,
+                contentDescription = null,
+                tint = Color.White,
+                modifier = Modifier
+                    .padding(start = 4.dp, top = 6.dp)
+                    .size(24.dp)
+            )
+        }
+
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(end = 16.dp, bottom = 58.dp)
+                .size(82.dp)
+                .clip(MinimalAnswerPebbleShape)
+                .background(MinimalAnswerGreen),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = Icons.Default.Call,
+                contentDescription = null,
+                tint = Color.White,
+                modifier = Modifier
+                    .padding(bottom = 3.dp)
+                    .size(22.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun IncomingStyleOptionCard(
+    title: String,
+    subtitle: String,
+    selected: Boolean,
+    isGlass: Boolean,
+    testTag: String,
+    onClick: () -> Unit
+) {
+    val optionShape = RoundedCornerShape(14.dp)
+    Card(
+        onClick = onClick,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 24.dp, vertical = 4.dp)
+            .testTag(testTag)
+            .then(if (isGlass) Modifier.glass(optionShape) else Modifier),
+        shape = optionShape,
+        colors = CardDefaults.cardColors(
+            containerColor = if (isGlass) Color.Transparent else MaterialTheme.colorScheme.surface
+        ),
+        border = if (selected) {
+            CardDefaults.outlinedCardBorder().copy(
+                brush = SolidColor(MaterialTheme.colorScheme.primary)
+            )
+        } else null
+    ) {
+        Row(
+            modifier = Modifier.padding(16.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            RadioButton(
+                selected = selected,
+                onClick = null
+            )
+            Spacer(Modifier.width(12.dp))
+            Column {
+                Text(
+                    title,
+                    style = MaterialTheme.typography.bodyLarge,
+                    fontWeight = FontWeight.Medium
+                )
+                Text(
+                    subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
         }
     }
 }

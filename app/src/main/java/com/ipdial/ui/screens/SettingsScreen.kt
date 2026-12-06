@@ -642,7 +642,11 @@ fun SettingsScreen(
                 SettingsRow(
                     icon = Icons.Default.Call,
                     title = "Incoming Call Style",
-                    subtitle = if (mode == IncomingCallMode.Slider) "Slider" else "Buttons",
+                    subtitle = when (mode) {
+                        IncomingCallMode.Slider -> "Slider"
+                        IncomingCallMode.Buttons -> "Buttons"
+                        IncomingCallMode.MinimalWhite -> "Minimal White"
+                    },
                     onClick = {
                         onNavigateToIncomingCallStyle()
                     }
