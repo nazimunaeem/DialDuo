@@ -217,11 +217,10 @@ class SipAccountDelegate(
                         return@runOnPjsipThread
                     }
 
-                    // Single active call at a time (one _callSession StateFlow). If any
-                    // native call is already alive, reject the second incoming call with
-                    // 486 Busy Here instead of ringing it over the active one.
-                    if (callMap.any { it.key != callId }) {
-                        log("Rejecting incoming call #$callId with 486 Busy Here — active call(s): ${callMap.keys}", false)
+                    if (com.ipdial.service.sim.SimCallManager.hasActiveCall() ||
+                        callMap.size > CallConferencePolicy.MAX_SIP_CALLS
+                    ) {
+                        log("Rejecting incoming call #$callId with 486 Busy Here — active SIM or max SIP calls (${callMap.keys})", false)
                         val busyPrm = CallOpParam().apply { statusCode = pjsip_status_code.PJSIP_SC_BUSY_HERE }
                         try { call.answer(busyPrm) } catch (_: Throwable) {}
                         synchronized(SipEngine.pjsipLock) { call.delete() }
@@ -229,9 +228,11 @@ class SipAccountDelegate(
                         return@runOnPjsipThread
                     }
 
+                    val isCallWaiting = callMap.any { it.key != callId }
+
                     val opPrm = CallOpParam().apply { statusCode = pjsip_status_code.PJSIP_SC_RINGING }
                     try {
-                        log("Answering incoming call #$callId with RINGING", false)
+                        log("Answering incoming call #$callId with RINGING (callWaiting=$isCallWaiting)", false)
                         call.answer(opPrm)
                     } catch (e: Throwable) {
                         log("Failed to answer incoming call #$callId with RINGING: ${e.message}", true)
@@ -248,34 +249,42 @@ class SipAccountDelegate(
                             return@runOnPjsipThread
                         }
 
-                        log("Incoming call from ${ci.remoteUri}, state=${ci.stateText}", false)
+                        log("Incoming call from ${ci.remoteUri}, state=${ci.stateText}, callWaiting=$isCallWaiting", false)
 
                         // Clear any stale disconnect info from a previous call so this
                         // call's log entry doesn't inherit the old reason.
                         SipEngine.pendingDisconnectInfo = null
 
+                        val accountLabel = accountConfigs[accountId]?.displayName.orEmpty()
                         val session = CallSession(
                             callId = callId,
                             accountId = accountId,
                             remoteUri = ci.remoteUri ?: "",
                             remoteDisplayName = ci.remoteContact ?: ci.remoteUri ?: "",
                             direction = CallDirection.INCOMING,
-                            state = CallState.INCOMING
+                            state = CallState.INCOMING,
+                            lineLabel = accountLabel
                         )
-                        _callSession.value = session
+                        SipEngine.registerIncomingLeg(session)
 
-                        val handler = SipEngine.onIncomingCall
-                        if (handler == null) {
-                            log("WARNING: onIncomingCall lambda is NULL in SipEngine", true)
+                        if (isCallWaiting) {
+                            val cwHandler = SipEngine.onCallWaitingReceived
+                            if (cwHandler == null) {
+                                log("WARNING: onCallWaitingReceived lambda is NULL in SipEngine", true)
+                            }
+                            cwHandler?.invoke(session)
+                        } else {
+                            val handler = SipEngine.onIncomingCall
+                            if (handler == null) {
+                                log("WARNING: onIncomingCall lambda is NULL in SipEngine", true)
+                            }
+                            handler?.invoke(session)
                         }
-                        handler?.invoke(session)
                     } catch (e: Throwable) {
                         log("Failed to process incoming call info: ${e.message}", true)
                         synchronized(SipEngine.pjsipLock) { call.delete() }
                         callMap.remove(callId)
-                        if (_callSession.value?.callId == callId) {
-                            _callSession.value = null
-                        }
+                        SipEngine.handleLegDisconnected(callId, 0, null, shouldRecordSessionNullGrace = false)
                     }
                 } catch (e: Throwable) {
                     log("onIncomingCall failed: ${e.message}", true)

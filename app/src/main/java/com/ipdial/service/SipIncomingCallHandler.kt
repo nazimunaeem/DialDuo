@@ -70,9 +70,9 @@ class SipIncomingCallHandler(
                 val finalDisplayName = matchedContact?.name ?: cleanNum.ifBlank { displayName }
                 Log.d(TAG, "Final display name: $finalDisplayName")
 
-                SipEngine.updateCallSessionName(finalDisplayName)
+                SipEngine.updateCallSessionName(finalDisplayName, session.callId)
 
-                if (SipEngine.callSession.value?.callId != session.callId || !SipEngine.hasActiveCall(session.callId)) {
+                if (!SipEngine.hasActiveCall(session.callId)) {
                     Log.d(TAG, "onIncomingCall: call ${session.callId} ended during contact lookup, skipping Telecom")
                     return@launch
                 }
@@ -84,14 +84,37 @@ class SipIncomingCallHandler(
                 }
 
                 withContext(Dispatchers.Main) {
-                    if (SipEngine.callSession.value?.callId != session.callId || !SipEngine.hasActiveCall(session.callId)) {
-                        Log.d(TAG, "onIncomingCall: call $${session.callId} ended before Telecom reporting, skipping")
+                    if (!SipEngine.hasActiveCall(session.callId)) {
+                        Log.d(TAG, "onIncomingCall: call ${session.callId} ended before Telecom reporting, skipping")
                         return@withContext
                     }
                     Log.d(TAG, "Reporting incoming call to Telecom")
                     TelecomHelper.reportIncomingCall(context, session.remoteUri, finalDisplayName, session.callId)
                 }
             }
+        }
+    }
+
+    fun handleCallWaiting(session: CallSession, onResolved: () -> Unit = {}) {
+        Log.d(TAG, "onCallWaitingReceived for callId=${session.callId}")
+        scope.launch {
+            val accountsNow = repo.accounts.first()
+            val callAccount = accountsNow.firstOrNull { it.id == session.accountId }
+            if (callAccount == null || !callAccount.isEnabled) {
+                SipEngine.hangupCall(session.callId)
+                return@launch
+            }
+            val displayName = session.remoteDisplayName
+            val cleanNum = com.ipdial.ui.screens.cleanUri(session.remoteUri)
+            val cleanedDigits = cleanNum.filter { it.isDigit() }
+            var matchedContact: com.ipdial.data.model.Contact? = null
+            if (cleanedDigits.length >= 3) {
+                matchedContact = contactsRepo.findContactByNumber(cleanNum)
+                    ?: contactsRepo.lookupDeviceContactByNumber(cleanNum)
+            }
+            val finalDisplayName = matchedContact?.name ?: cleanNum.ifBlank { displayName }
+            SipEngine.updateCallSessionName(finalDisplayName, session.callId)
+            onResolved()
         }
     }
 }

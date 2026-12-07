@@ -154,6 +154,12 @@ object SipEngine {
     internal val callMap = java.util.concurrent.ConcurrentHashMap<Int, SipCallDelegate>()
     internal val registeredThreads = java.util.Collections.synchronizedSet(mutableSetOf<Long>())
     internal val localHangupCauses = java.util.concurrent.ConcurrentHashMap<Int, Int>()
+    internal val sipLegs = java.util.concurrent.ConcurrentHashMap<Int, CallSession>()
+    internal val sipLegConnectedAtMs = java.util.concurrent.ConcurrentHashMap<Int, Long>()
+    internal val conferenceCallIds = java.util.Collections.synchronizedSet(mutableSetOf<Int>())
+    private val stateSyncLock = Any()
+    @Volatile internal var focusedSipCallId: Int? = null
+    @Volatile internal var sipConferenceMuted: Boolean = false
 
     /** Track the native call object for a pending outgoing call (callId == -1) so we can cancel it if user hangs up before makeCall returns. */
     @Volatile internal var pendingOutgoingCall: SipCallDelegate? = null
@@ -175,6 +181,9 @@ object SipEngine {
 
     internal val _callSession = MutableStateFlow<CallSession?>(null)
     val callSession: StateFlow<CallSession?> = _callSession.asStateFlow()
+
+    private val _sipConferenceState = MutableStateFlow(ConferenceUiState())
+    val sipConferenceState: StateFlow<ConferenceUiState> = _sipConferenceState.asStateFlow()
 
     // A2: the audio route as CONFIRMED by Telecom via onCallAudioStateChanged.
     // This only fires once the framework has actually switched the route
@@ -237,9 +246,13 @@ object SipEngine {
     @Volatile
     var onIncomingCall: ((CallSession) -> Unit)? = null
     @Volatile
+    var onCallWaitingReceived: ((CallSession) -> Unit)? = null
+    @Volatile
     var onOutgoingCallStarted: ((CallSession) -> Unit)? = null
     @Volatile
     var onCallDisconnected: ((callId: Int) -> Unit)? = null
+    @Volatile
+    var onSipLegEnded: ((session: CallSession, disconnectCode: Int?, disconnectReason: String?, connectedAtMs: Long) -> Unit)? = null
 
     // Recorder is written/deleted from two threads: the PJSIP worker (call
     // callbacks under pjsipLock) and the PJSIP handler thread (startRecording/
@@ -548,7 +561,7 @@ object SipEngine {
                         }
                         uaConfig.apply {
                             userAgent = "IPDial/1.1 (Android)"
-                            maxCalls = 4
+                            maxCalls = 8
 
                             // STUN servers for NAT traversal (ICE candidate gathering).
                             // Two public servers for redundancy — if one is unreachable
@@ -1019,11 +1032,18 @@ object SipEngine {
     fun startRecordingWhenActive(filePath: String) = startRecording(filePath)
 
     /**
-     * Bridges the active call's media into the recorder. Must be called with
-     * pjsipLock held. New calls connect here in onCallMediaState.
+     * Bridges the active unheld call(s)' media into the recorder. Must be called with
+     * pjsipLock held.
      */
     private fun connectRecordingMedia() {
-        callMap.values.forEach { call ->
+        val rec = recorder ?: return
+        val captureDev = try { endpoint?.audDevManager()?.captureDevMedia } catch (_: Throwable) { null }
+        try {
+            captureDev?.startTransmit(rec)
+        } catch (_: Throwable) {}
+        callMap.forEach { (cid, call) ->
+            val leg = sipLegs[cid]
+            if (leg != null && leg.isOnHold) return@forEach
             try {
                 val ci = call.info
                 for (i in 0 until ci.media.size.toInt()) {
@@ -1031,8 +1051,7 @@ object SipEngine {
                     if (mi.type == pjmedia_type.PJMEDIA_TYPE_AUDIO &&
                         mi.status == pjsua_call_media_status.PJSUA_CALL_MEDIA_ACTIVE) {
                         val aud = AudioMedia.typecastFromMedia(call.getMedia(mi.index.toLong()))
-                        aud.startTransmit(recorder)
-                        endpoint?.audDevManager()?.captureDevMedia?.startTransmit(recorder)
+                        aud.startTransmit(rec)
                         log("startRecording: connected active call ${ci.id} media to recorder")
                     }
                 }
@@ -1070,8 +1089,240 @@ object SipEngine {
         }
     }
 
-    fun updateCallSessionName(name: String) {
-        _callSession.value = _callSession.value?.copy(remoteDisplayName = name)
+    fun updateCallSessionName(name: String, targetCallId: Int = -1) {
+        val id = if (targetCallId >= 0) targetCallId else _callSession.value?.callId ?: -1
+        if (id >= 0 && sipLegs.containsKey(id)) {
+            updateSipLeg(id) { it.copy(remoteDisplayName = name) }
+        } else {
+            _callSession.value = _callSession.value?.copy(remoteDisplayName = name)
+        }
+    }
+
+    internal fun syncSipState(preserveDisconnectedHold: Boolean = true) {
+        synchronized(stateSyncLock) {
+            val legInfos = sipLegs.values.map { leg ->
+                val resolvedLabel = leg.lineLabel.ifBlank {
+                    accountConfigs[leg.accountId]?.displayName.orEmpty()
+                }
+                CallLegInfo(
+                    callId = leg.callId,
+                    accountId = leg.accountId,
+                    lineLabel = resolvedLabel,
+                    remoteUri = leg.remoteUri,
+                    remoteDisplayName = leg.remoteDisplayName,
+                    direction = leg.direction,
+                    state = leg.state,
+                    isOnHold = leg.isOnHold,
+                    isMuted = leg.isMuted,
+                    inConference = leg.callId in conferenceCallIds,
+                    canSplit = leg.callId in conferenceCallIds,
+                    canDrop = true,
+                    transport = CallTransport.SIP,
+                    isHdAudio = leg.isHdAudio,
+                    negotiatedCodec = leg.negotiatedCodec,
+                    connectedAtMs = sipLegConnectedAtMs[leg.callId] ?: 0L,
+                    startedAtMs = leg.startedAtMs
+                )
+            }.sortedBy { it.startedAtMs }
+
+            val confState = CallConferencePolicy.buildSipConferenceState(
+                legs = legInfos,
+                focusCallId = focusedSipCallId,
+                conferenceCallIds = conferenceCallIds.toSet()
+            )
+            _sipConferenceState.value = confState
+
+            val currentSpeaker = _callSession.value?.isSpeaker ?: false
+            val currentRecPending = sipLegs.values.any { it.isRecordingPending } ||
+                (_callSession.value?.isRecordingPending == true)
+
+            if (confState.legs.isEmpty()) {
+                val keepGrace = preserveDisconnectedHold &&
+                    System.currentTimeMillis() < disconnectGraceUntilMs &&
+                    _callSession.value?.state == CallState.DISCONNECTED
+                if (!keepGrace) {
+                    _callSession.value = null
+                }
+                return
+            }
+
+            if (confState.isInConference && confState.primaryLeg?.inConference == true) {
+                val participants = confState.conferenceParticipants
+                val lead = sipLegs[confState.primaryLeg.callId] ?: CallSession(callId = confState.primaryLeg.callId)
+                val distinctAccounts = participants.mapNotNull { it.lineLabel.takeIf(String::isNotBlank) }.distinct()
+                val confLineLabel = when {
+                    distinctAccounts.size > 1 -> "Cross-Account SIP"
+                    distinctAccounts.size == 1 -> distinctAccounts.first()
+                    else -> lead.lineLabel
+                }
+                _callSession.value = lead.copy(
+                    remoteDisplayName = CallConferencePolicy.formatConferenceTitle(participants),
+                    remoteUri = CallConferencePolicy.formatParticipantNamesSummary(participants),
+                    state = CallState.CONFIRMED,
+                    isOnHold = confState.isConferenceOnHold,
+                    isMuted = sipConferenceMuted,
+                    isSpeaker = currentSpeaker,
+                    isRecording = recorder != null,
+                    isRecordingPending = currentRecPending && recorder == null,
+                    isHdAudio = participants.any { it.isHdAudio },
+                    negotiatedCodec = participants.mapNotNull { it.negotiatedCodec }.firstOrNull(),
+                    lineLabel = confLineLabel,
+                    isConference = true,
+                    participantCount = participants.size
+                )
+            } else {
+                val primary = confState.primaryLeg ?: confState.callWaitingLeg
+                val targetLeg = primary?.let { sipLegs[it.callId] }
+                if (targetLeg != null) {
+                    val label = targetLeg.lineLabel.ifBlank {
+                        accountConfigs[targetLeg.accountId]?.displayName.orEmpty()
+                    }
+                    _callSession.value = targetLeg.copy(
+                        lineLabel = label,
+                        isSpeaker = currentSpeaker,
+                        isRecording = recorder != null,
+                        isRecordingPending = (targetLeg.isRecordingPending || currentRecPending) && recorder == null,
+                        isConference = false,
+                        participantCount = 1
+                    )
+                }
+            }
+        }
+    }
+
+    internal fun registerIncomingLeg(session: CallSession) {
+        sipLegs[session.callId] = session
+        if (sipLegs.size == 1) {
+            focusedSipCallId = session.callId
+            sipConferenceMuted = false
+        }
+        syncSipState()
+    }
+
+    internal fun updateSipLeg(callId: Int, transform: (CallSession) -> CallSession) {
+        val current = sipLegs[callId] ?: return
+        val updated = transform(current)
+        if (updated.state == CallState.CONFIRMED && !sipLegConnectedAtMs.containsKey(callId)) {
+            sipLegConnectedAtMs[callId] = System.currentTimeMillis()
+        }
+        sipLegs[callId] = updated
+        syncSipState()
+    }
+
+    internal fun updateAllAudibleLegsMute(muted: Boolean) {
+        sipConferenceMuted = muted
+        val confState = _sipConferenceState.value
+        val inConfForeground = confState.isInConference && confState.primaryLeg?.inConference == true
+        if (inConfForeground) {
+            conferenceCallIds.toList().forEach { cid ->
+                sipLegs[cid]?.let { leg ->
+                    sipLegs[cid] = leg.copy(isMuted = muted)
+                }
+            }
+        } else {
+            val targetId = confState.primaryLeg?.callId ?: _callSession.value?.callId ?: -1
+            if (targetId >= 0) {
+                sipLegs[targetId]?.let { leg ->
+                    sipLegs[targetId] = leg.copy(isMuted = muted)
+                }
+            }
+        }
+        syncSipState()
+    }
+
+    internal fun updateAllAudibleLegsSpeaker(enabled: Boolean) {
+        sipLegs.keys.toList().forEach { cid ->
+            sipLegs[cid]?.let { leg -> sipLegs[cid] = leg.copy(isSpeaker = enabled) }
+        }
+        _callSession.value = _callSession.value?.copy(isSpeaker = enabled)
+        syncSipState()
+    }
+
+    internal fun updateAllAudibleLegsRxVolume(factor: Float) {
+        sipLegs.keys.toList().forEach { cid ->
+            sipLegs[cid]?.let { leg -> sipLegs[cid] = leg.copy(rxVolume = factor) }
+        }
+        syncSipState()
+    }
+
+    internal fun hasAnyLiveSipCall(): Boolean =
+        sipLegs.values.any { it.state != CallState.DISCONNECTED && it.state != CallState.IDLE }
+
+    internal fun handleLegDisconnected(
+        callId: Int,
+        statusCode: Int,
+        statusReason: String?,
+        shouldRecordSessionNullGrace: Boolean
+    ): Boolean {
+        val endedLeg = sipLegs.remove(callId)
+        val connectedAt = sipLegConnectedAtMs.remove(callId) ?: 0L
+        conferenceCallIds.remove(callId)
+        if (conferenceCallIds.size < 2) {
+            conferenceCallIds.clear()
+        }
+        if (focusedSipCallId == callId) {
+            val nextLeg = sipLegs.values.firstOrNull {
+                !CallConferencePolicy.isIncomingRingingLeg(
+                    CallLegInfo(
+                        callId = it.callId,
+                        direction = it.direction,
+                        state = it.state,
+                        isOnHold = it.isOnHold
+                    )
+                ) && !it.isOnHold
+            } ?: sipLegs.values.firstOrNull()
+            focusedSipCallId = nextLeg?.callId
+        }
+
+        val otherLegsRemain = sipLegs.values.any {
+            it.state != CallState.DISCONNECTED && it.state != CallState.IDLE
+        }
+
+        if (endedLeg != null && otherLegsRemain) {
+            try {
+                onSipLegEnded?.invoke(
+                    endedLeg.copy(
+                        state = CallState.DISCONNECTED,
+                        disconnectCode = if (statusCode > 0) statusCode else null,
+                        disconnectReason = statusReason?.takeIf { it.isNotBlank() }
+                    ),
+                    if (statusCode > 0) statusCode else null,
+                    statusReason,
+                    connectedAt
+                )
+            } catch (e: Throwable) {
+                log("onSipLegEnded failed: ${e.message}", true)
+            }
+            runOnPjsipThread {
+                registerCurrentThreadEx()
+                synchronized(pjsipLock) {
+                    rebuildConferenceAudioBridgeLocked()
+                }
+            }
+            syncSipState()
+            return false // NOT final call — keep audio & CallActivity alive
+        }
+
+        // Final call ended
+        conferenceCallIds.clear()
+        sipConferenceMuted = false
+        focusedSipCallId = null
+        if (shouldRecordSessionNullGrace) {
+            val isBusy = statusCode == 486 || statusCode == 487
+            val delayMs = if (isBusy) 2000L else 500L
+            beginDisconnectHold(delayMs)
+        }
+        if (endedLeg != null) {
+            _callSession.value = endedLeg.copy(
+                state = CallState.DISCONNECTED,
+                disconnectCode = if (statusCode > 0) statusCode else null,
+                disconnectReason = statusReason?.takeIf { it.isNotBlank() },
+                isConference = false,
+                participantCount = 1
+            )
+        }
+        _sipConferenceState.value = ConferenceUiState()
+        return true // Final call — proceed with disconnect grace + audio teardown
     }
 
     fun hasActiveCall(callId: Int): Boolean = callMap.containsKey(callId)
@@ -1085,45 +1336,68 @@ object SipEngine {
         // cleanup until the hold expires or is consumed.
         if (System.currentTimeMillis() < disconnectGraceUntilMs) return
 
-        val inMap = callMap.containsKey(session.callId)
-        log("nullSessionIfStale: session callId=${session.callId} state=${session.state} inCallMap=$inMap callMapKeys=${callMap.keys}")
+        val staleIds = sipLegs.keys.filter { cid -> cid >= 0 && !callMap.containsKey(cid) }
+        staleIds.forEach { cid ->
+            log("nullSessionIfStale: removing orphaned sipLeg callId=$cid")
+            handleLegDisconnected(cid, 0, null, shouldRecordSessionNullGrace = false)
+            SipConnectionService.disconnectCall(cid)
+        }
+
+        val currentAfterPrune = _callSession.value ?: return
+        val inMap = callMap.containsKey(currentAfterPrune.callId)
         if (!inMap) {
-            log("nullSessionIfStale: force-nulling session for callId=${session.callId}")
+            log("nullSessionIfStale: force-nulling session for callId=${currentAfterPrune.callId}")
+            sipLegs.remove(currentAfterPrune.callId)
             _callSession.value = null
-            SipConnectionService.disconnectCall(session.callId)
+            _sipConferenceState.value = ConferenceUiState()
+            SipConnectionService.disconnectCall(currentAfterPrune.callId)
             return
         }
-        
-        // Additional check: if session is DISCONNECTED but still in callMap, clean it up
-        if (session.state == CallState.DISCONNECTED) {
-            log("nullSessionIfStale: session is DISCONNECTED but still in callMap, cleaning up callId=${session.callId}")
-            callMap.remove(session.callId)
+
+        if (currentAfterPrune.state == CallState.DISCONNECTED && sipLegs.isEmpty()) {
+            log("nullSessionIfStale: session is DISCONNECTED with empty sipLegs, cleaning up callId=${currentAfterPrune.callId}")
+            callMap.remove(currentAfterPrune.callId)
             _callSession.value = null
-            SipConnectionService.disconnectCall(session.callId)
+            _sipConferenceState.value = ConferenceUiState()
+            SipConnectionService.disconnectCall(currentAfterPrune.callId)
         }
     }
 
-    fun makeCall(accountId: String, destination: String, remoteDisplayName: String = ""): Boolean {
+    fun makeCall(
+        accountId: String,
+        destination: String,
+        remoteDisplayName: String = "",
+        allowMultiple: Boolean = false
+    ): Boolean {
         return runOnPjsipThreadAndWait {
             registerCurrentThreadEx()
-            makeCallOnThread(accountId, destination, remoteDisplayName)
+            makeCallOnThread(accountId, destination, remoteDisplayName, allowMultiple)
         } ?: false
     }
 
-    private fun makeCallOnThread(accountId: String, destination: String, remoteDisplayName: String = ""): Boolean {
+    private fun makeCallOnThread(
+        accountId: String,
+        destination: String,
+        remoteDisplayName: String = "",
+        allowMultiple: Boolean = false
+    ): Boolean {
         return try {
-            // GUARD: never place a second INVITE while a call session is already
-            // active. Direct-to-engine calls (Telecom 3s fallback) and late Telecom
-            // deliveries both route through here; without this check two INVITEs for
-            // the same destination get fired and the failed second one tears the
-            // first (successful) call's session/UI down.
             val existingSession = _callSession.value
-            if (existingSession != null && existingSession.state != CallState.DISCONNECTED) {
+            if (!allowMultiple && existingSession != null && existingSession.state != CallState.DISCONNECTED) {
                 log("makeCall blocked: active session already exists (callId=${existingSession.callId}, state=${existingSession.state})", true)
                 return false
             }
-            // Fresh outgoing call must not replay DTMF digits buffered from a
-            // previously connected/aborted call.
+            if (sipLegs.size >= CallConferencePolicy.MAX_SIP_CALLS) {
+                log("makeCall blocked: max SIP calls (${CallConferencePolicy.MAX_SIP_CALLS}) reached", true)
+                return false
+            }
+
+            if (allowMultiple && sipLegs.isNotEmpty()) {
+                synchronized(pjsipLock) {
+                    holdUnheldCallsExceptLocked(excludeCallId = -1)
+                }
+            }
+
             SipAudioController.clearPendingDtmf()
             val pjAcc = accountMap[accountId] ?: run {
                 log("makeCall failed: accountId $accountId not found in accountMap.", true)
@@ -1143,8 +1417,7 @@ object SipEngine {
                     audioManager = it
                 } ?: return false
             }
-            log("makeCall: destination=$destination -> destUri=$destUri")
-            log("making call to $destUri")
+            log("makeCall: destination=$destination -> destUri=$destUri (allowMultiple=$allowMultiple)")
             val call = SipCallDelegate(
                 acct = pjAcc,
                 accountId = accountId,
@@ -1156,20 +1429,22 @@ object SipEngine {
                 onBalanceDetected = ::reportSipDetectedBalance
             )
 
-            // D5: clear any stale disconnect info from a previous call so the next
-            // call's log entry doesn't inherit the old reason.
             pendingDisconnectInfo = null
 
+            val accountLabel = accountConfigs[accountId]?.displayName.orEmpty()
             val outgoingSession = CallSession(
                 callId = -1,
                 accountId = accountId,
                 remoteUri = destUri,
                 remoteDisplayName = remoteDisplayName,
                 direction = CallDirection.OUTGOING,
-                state = CallState.CALLING
+                state = CallState.CALLING,
+                lineLabel = accountLabel
             )
             onOutgoingCallStarted?.invoke(outgoingSession)
-            _callSession.value = outgoingSession
+            sipLegs[-1] = outgoingSession
+            focusedSipCallId = -1
+            syncSipState()
 
             val prm = CallOpParam(true).apply {
                 opt.audioCount = 1
@@ -1177,32 +1452,36 @@ object SipEngine {
             }
 
             pendingOutgoingCall = call
+            try {
+                call.makeCall(destUri, prm)
+                val realId: Int
                 try {
-                    call.makeCall(destUri, prm)
-                    val realId: Int
-                    try {
-                        realId = call.getId()
-                    } catch (e: Throwable) {
-                        log("makeCall: getId() failed after makeCall returned: ${e.message}", true)
-                        callMap.entries.removeAll { it.value === call }
-                        _callSession.value = null
-                        pendingOutgoingCall = null
-                        return false
-                    }
-
+                    realId = call.getId()
+                } catch (e: Throwable) {
+                    log("makeCall: getId() failed after makeCall returned: ${e.message}", true)
+                    callMap.entries.removeAll { it.value === call }
+                    sipLegs.remove(-1)
                     pendingOutgoingCall = null
-                    callMap[realId] = call
-                    log("call.makeCall returned successfully. assigned call ID = $realId")
-
-                val currentSession = _callSession.value
-                if (currentSession == null || currentSession.state == CallState.DISCONNECTED) {
-                    log("makeCall: user or remote already hung up before makeCall returned — hanging up realId=$realId")
-                    try { call.hangup(CallOpParam()) } catch (_: Throwable) {}
-                    callMap.remove(realId)
+                    syncSipState(preserveDisconnectedHold = false)
                     return false
                 }
 
-                _callSession.value = currentSession.copy(callId = realId)
+                pendingOutgoingCall = null
+                callMap[realId] = call
+                log("call.makeCall returned successfully. assigned call ID = $realId")
+
+                val legSession = sipLegs.remove(-1)
+                if (legSession == null || legSession.state == CallState.DISCONNECTED) {
+                    log("makeCall: user or remote already hung up before makeCall returned — hanging up realId=$realId")
+                    try { call.hangup(CallOpParam()) } catch (_: Throwable) {}
+                    callMap.remove(realId)
+                    syncSipState(preserveDisconnectedHold = false)
+                    return false
+                }
+
+                sipLegs[realId] = legSession.copy(callId = realId)
+                focusedSipCallId = realId
+                syncSipState()
                 true
             } catch (e: Throwable) {
                 log("call.makeCall failed with exception: ${e.message}", true)
@@ -1214,7 +1493,9 @@ object SipEngine {
                 } else {
                     log("makeCall: onCallState already handled cleanup for this call — skipping delete")
                 }
-                _callSession.value = null
+                sipLegs.remove(-1)
+                pendingOutgoingCall = null
+                syncSipState(preserveDisconnectedHold = false)
                 false
             }
         } catch (e: Throwable) {
@@ -1226,10 +1507,12 @@ object SipEngine {
     fun answerCall(callId: Int) {
         runOnPjsipThread {
             registerCurrentThreadEx()
-            _callSession.value?.takeIf { it.callId == callId }?.accountId?.let { accId ->
+            val targetId = if (callId >= 0) callId else _sipConferenceState.value.callWaitingLeg?.callId
+                ?: _callSession.value?.callId ?: -1
+            sipLegs[targetId]?.accountId?.let { accId ->
                 accountConfigs[accId]?.let { configureCodecs(it) }
             }
-            callMap[callId]?.let { call ->
+            callMap[targetId]?.let { call ->
                 try {
                     val prm = CallOpParam(true).apply { statusCode = pjsip_status_code.PJSIP_SC_OK }
                     call.answer(prm)
@@ -1240,13 +1523,231 @@ object SipEngine {
         }
     }
 
+    fun answerCallWaitingHoldCurrent(waitingCallId: Int) {
+        runOnPjsipThread {
+            registerCurrentThreadEx()
+            synchronized(pjsipLock) {
+                holdUnheldCallsExceptLocked(excludeCallId = waitingCallId)
+            }
+            focusedSipCallId = waitingCallId
+            syncSipState()
+            sipLegs[waitingCallId]?.accountId?.let { accId ->
+                accountConfigs[accId]?.let { configureCodecs(it) }
+            }
+            callMap[waitingCallId]?.let { call ->
+                try {
+                    val prm = CallOpParam(true).apply { statusCode = pjsip_status_code.PJSIP_SC_OK }
+                    call.answer(prm)
+                } catch (e: Throwable) {
+                    log("answerCallWaitingHoldCurrent failed: ${e.message}", true)
+                }
+            }
+        }
+    }
+
+    fun answerCallWaitingEndCurrent(waitingCallId: Int) {
+        runOnPjsipThread {
+            registerCurrentThreadEx()
+            val confState = _sipConferenceState.value
+            val toHangup = if (confState.isInConference && confState.primaryLeg?.inConference == true) {
+                confState.conferenceParticipants.map { it.callId }
+            } else {
+                listOfNotNull(confState.primaryLeg?.callId?.takeIf { it != waitingCallId })
+            }
+            toHangup.forEach { cid -> hangupCallOnThread(cid) }
+            focusedSipCallId = waitingCallId
+            syncSipState()
+            sipLegs[waitingCallId]?.accountId?.let { accId ->
+                accountConfigs[accId]?.let { configureCodecs(it) }
+            }
+            callMap[waitingCallId]?.let { call ->
+                try {
+                    val prm = CallOpParam(true).apply { statusCode = pjsip_status_code.PJSIP_SC_OK }
+                    call.answer(prm)
+                } catch (e: Throwable) {
+                    log("answerCallWaitingEndCurrent failed: ${e.message}", true)
+                }
+            }
+        }
+    }
+
+    fun declineCallWaiting(waitingCallId: Int) {
+        hangupCall(waitingCallId)
+    }
+
+    private fun holdUnheldCallsExceptLocked(excludeCallId: Int) {
+        callMap.forEach { (cid, call) ->
+            if (cid == excludeCallId) return@forEach
+            val leg = sipLegs[cid] ?: return@forEach
+            if (!leg.isOnHold && leg.state == CallState.CONFIRMED) {
+                try {
+                    disconnectCallMediaLinksLocked(cid)
+                    call.setHold(CallOpParam())
+                    sipLegs[cid] = leg.copy(isOnHold = true)
+                    log("holdUnheldCallsExceptLocked: held callId=$cid")
+                } catch (e: Throwable) {
+                    log("holdUnheldCallsExceptLocked: setHold failed for $cid: ${e.message}", true)
+                }
+            }
+        }
+        syncSipState()
+    }
+
+    fun swapCalls() {
+        runOnPjsipThread {
+            registerCurrentThreadEx()
+            synchronized(pjsipLock) {
+                val conf = _sipConferenceState.value
+                val primary = conf.primaryLeg ?: return@synchronized
+                val secondary = conf.secondaryHeldLeg ?: return@synchronized
+
+                val primaryGroup: List<Int> = if (conf.isInConference && primary.inConference) {
+                    conf.conferenceParticipants.map { it.callId }
+                } else {
+                    listOf(primary.callId)
+                }
+                val secondaryGroup: List<Int> = if (conf.isInConference && secondary.inConference) {
+                    conf.conferenceParticipants.map { it.callId }
+                } else {
+                    listOf(secondary.callId)
+                }
+
+                // Hold current foreground call/conference
+                primaryGroup.forEach { cid ->
+                    val call = callMap[cid] ?: return@forEach
+                    val leg = sipLegs[cid] ?: return@forEach
+                    if (!leg.isOnHold && leg.state == CallState.CONFIRMED) {
+                        try {
+                            disconnectCallMediaLinksLocked(cid)
+                            call.setHold(CallOpParam())
+                            sipLegs[cid] = leg.copy(isOnHold = true)
+                        } catch (e: Throwable) {
+                            log("swapCalls: hold failed for $cid: ${e.message}", true)
+                        }
+                    }
+                }
+
+                // Unhold secondary call/conference
+                secondaryGroup.forEach { cid ->
+                    val call = callMap[cid] ?: return@forEach
+                    val leg = sipLegs[cid] ?: return@forEach
+                    if (leg.isOnHold) {
+                        try {
+                            call.reinvite(CallOpParam())
+                            sipLegs[cid] = leg.copy(isOnHold = false)
+                        } catch (e: Throwable) {
+                            log("swapCalls: reinvite failed for $cid: ${e.message}", true)
+                        }
+                    }
+                }
+
+                focusedSipCallId = secondaryGroup.firstOrNull()
+                syncSipState()
+            }
+            forceAudioDevicesForCall()
+            forceEcForCallAudio()
+            synchronized(pjsipLock) {
+                rebuildConferenceAudioBridgeLocked()
+            }
+        }
+    }
+
+    fun mergeCalls() {
+        runOnPjsipThread {
+            registerCurrentThreadEx()
+            synchronized(pjsipLock) {
+                val conf = _sipConferenceState.value
+                val mergeableIds = conf.legs
+                    .filter { !CallConferencePolicy.isIncomingRingingLeg(it) && it.state == CallState.CONFIRMED }
+                    .map { it.callId }
+                if (mergeableIds.size < 2) {
+                    log("mergeCalls: fewer than 2 confirmed SIP legs ($mergeableIds)", false)
+                    return@synchronized
+                }
+
+                conferenceCallIds.clear()
+                conferenceCallIds.addAll(mergeableIds)
+                focusedSipCallId = mergeableIds.first()
+
+                mergeableIds.forEach { cid ->
+                    val leg = sipLegs[cid] ?: return@forEach
+                    if (leg.isOnHold) {
+                        try {
+                            callMap[cid]?.reinvite(CallOpParam())
+                            sipLegs[cid] = leg.copy(isOnHold = false)
+                        } catch (e: Throwable) {
+                            log("mergeCalls: reinvite failed for $cid: ${e.message}", true)
+                        }
+                    }
+                }
+                syncSipState()
+            }
+            forceAudioDevicesForCall()
+            forceEcForCallAudio()
+            synchronized(pjsipLock) {
+                rebuildConferenceAudioBridgeLocked()
+            }
+        }
+    }
+
+    fun splitFromConference(targetCallId: Int) {
+        runOnPjsipThread {
+            registerCurrentThreadEx()
+            synchronized(pjsipLock) {
+                if (targetCallId !in conferenceCallIds) return@synchronized
+                val remainingConfIds = conferenceCallIds.filter { it != targetCallId }
+
+                // Disconnect cross-links involving targetCallId first
+                disconnectCallMediaLinksLocked(targetCallId)
+
+                conferenceCallIds.remove(targetCallId)
+                if (conferenceCallIds.size < 2) {
+                    conferenceCallIds.clear()
+                }
+
+                // Put all other remaining conference legs on hold
+                remainingConfIds.forEach { cid ->
+                    val leg = sipLegs[cid] ?: return@forEach
+                    if (!leg.isOnHold && leg.state == CallState.CONFIRMED) {
+                        try {
+                            disconnectCallMediaLinksLocked(cid)
+                            callMap[cid]?.setHold(CallOpParam())
+                            sipLegs[cid] = leg.copy(isOnHold = true)
+                        } catch (e: Throwable) {
+                            log("splitFromConference: hold failed for $cid: ${e.message}", true)
+                        }
+                    }
+                }
+
+                // Ensure split target is active & unheld
+                val targetLeg = sipLegs[targetCallId]
+                if (targetLeg != null && targetLeg.isOnHold) {
+                    try {
+                        callMap[targetCallId]?.reinvite(CallOpParam())
+                        sipLegs[targetCallId] = targetLeg.copy(isOnHold = false)
+                    } catch (e: Throwable) {
+                        log("splitFromConference: reinvite failed for $targetCallId: ${e.message}", true)
+                    }
+                }
+
+                focusedSipCallId = targetCallId
+                syncSipState()
+            }
+            forceAudioDevicesForCall()
+            forceEcForCallAudio()
+            synchronized(pjsipLock) {
+                rebuildConferenceAudioBridgeLocked()
+            }
+        }
+    }
+
     fun forceClearCallSession() {
         disconnectGraceUntilMs = 0L
         preferredAudioRoute = null
-        val session = _callSession.value
-        val id = session?.callId ?: -1
-        log("forceClearCallSession: clearing session for callId=$id")
-        if (id >= 0) {
+        val ids = sipLegs.keys.toList() + callMap.keys.toList()
+        val distinctIds = ids.distinct().filter { it >= 0 }
+        log("forceClearCallSession: clearing all SIP sessions ids=$distinctIds")
+        distinctIds.forEach { id ->
             val call = callMap.remove(id)
             if (call != null) {
                 runOnPjsipThread {
@@ -1255,7 +1756,13 @@ object SipEngine {
             }
             SipConnectionService.disconnectCall(id, android.telecom.DisconnectCause.LOCAL)
         }
+        sipLegs.clear()
+        sipLegConnectedAtMs.clear()
+        conferenceCallIds.clear()
+        sipConferenceMuted = false
+        focusedSipCallId = null
         _callSession.value = null
+        _sipConferenceState.value = ConferenceUiState()
     }
 
     fun hangupCall(callId: Int = -1) {
@@ -1266,18 +1773,35 @@ object SipEngine {
         }
     }
 
+    fun hangupConferenceOrAll() {
+        disconnectGraceUntilMs = 0L
+        runOnPjsipThread {
+            registerCurrentThreadEx()
+            val conf = _sipConferenceState.value
+            val targets = if (conf.isInConference && conf.conferenceParticipants.isNotEmpty()) {
+                conf.conferenceParticipants.map { it.callId }
+            } else {
+                sipLegs.keys.toList()
+            }
+            targets.forEach { cid -> hangupCallOnThread(cid) }
+        }
+    }
+
     private fun hangupCallOnThread(callId: Int) {
         disconnectGraceUntilMs = 0L
-        val id = if (callId >= 0) callId else _callSession.value?.callId ?: -1
+        val id = if (callId >= 0) callId else _sipConferenceState.value.primaryLeg?.callId
+            ?: _callSession.value?.callId ?: -1
         log("Hangup requested for callId=$id")
-        
-        // Handle pending outgoing call (callId == -1 while INVITE is in-flight)
+
         val pendingCall = if (id == -1) pendingOutgoingCall else null
         val call = callMap[id] ?: pendingCall
-        
+
         if (call == null) {
-            log("hangupCall: no active call object found for callId=$id — force-clearing session")
-            _callSession.value = null
+            log("hangupCall: no active call object found for callId=$id — force-clearing leg")
+            val isFinal = handleLegDisconnected(id, 0, null, shouldRecordSessionNullGrace = false)
+            if (isFinal) {
+                _callSession.value = null
+            }
             try { onCallDisconnected?.invoke(id) } catch (_: Throwable) {}
             SipConnectionService.disconnectCall(id, android.telecom.DisconnectCause.LOCAL)
             return
@@ -1285,7 +1809,7 @@ object SipEngine {
 
         try {
             val stateText = try { call.info.stateText } catch (_: Throwable) { "Unknown" }
-            val session = _callSession.value
+            val session = sipLegs[id] ?: _callSession.value
             log("hangupCall execution: callId=$id state=$stateText direction=${session?.direction} callState=${session?.state}")
 
             val sipStatusCode = CallHangupResolver.resolveSipStatusCode(session)
@@ -1300,18 +1824,25 @@ object SipEngine {
             }
             call.hangup(prm)
             log("hangupCall: call.hangup() sent successfully for callId=$id")
-            
-            // Mark session DISCONNECTED so UI dismisses immediately
-            if (session != null && session.callId == id) {
-                _callSession.value = session.copy(state = CallState.DISCONNECTED)
+
+            // If other legs remain active, clean this leg immediately without killing the rest;
+            // if it's the final leg, stamp DISCONNECTED for the brief fade-out animation.
+            val otherLegs = sipLegs.keys.any { it != id }
+            if (otherLegs) {
+                handleLegDisconnected(id, 0, null, shouldRecordSessionNullGrace = false)
+            } else if (session != null && session.callId == id) {
+                _callSession.value = session.copy(state = CallState.DISCONNECTED, isConference = false, participantCount = 1)
             }
         } catch (e: Throwable) {
-            log("hangupCall exception: ${e.message} — force clearing session", true)
+            log("hangupCall exception: ${e.message} — force clearing leg", true)
             if (id != -1) {
                 try { callMap.remove(id) } catch (_: Throwable) {}
                 try { call.delete() } catch (_: Throwable) {}
             }
-            _callSession.value = null
+            val isFinal = handleLegDisconnected(id, 0, null, shouldRecordSessionNullGrace = false)
+            if (isFinal) {
+                _callSession.value = null
+            }
             try { onCallDisconnected?.invoke(id) } catch (_: Throwable) {}
             SipConnectionService.disconnectCall(id, android.telecom.DisconnectCause.LOCAL)
         }
@@ -1507,10 +2038,123 @@ object SipEngine {
         }
     }
 
+    private fun activeAudioMediasLocked(call: SipCallDelegate): List<AudioMedia> {
+        val result = mutableListOf<AudioMedia>()
+        val ci = try { call.info } catch (_: Throwable) { return result }
+        for (i in 0 until ci.media.size.toInt()) {
+            val mi = ci.media.get(i)
+            if (mi.type == pjmedia_type.PJMEDIA_TYPE_AUDIO &&
+                mi.status == pjsua_call_media_status.PJSUA_CALL_MEDIA_ACTIVE
+            ) {
+                try {
+                    result.add(AudioMedia.typecastFromMedia(call.getMedia(mi.index.toLong())))
+                } catch (_: Throwable) {}
+            }
+        }
+        return result
+    }
+
+    internal fun disconnectCallMediaLinksLocked(callId: Int) {
+        val call = callMap[callId] ?: return
+        val adm = try { endpoint?.audDevManager() } catch (_: Throwable) { null }
+        val captureMedia = adm?.captureDevMedia
+        val playbackMedia = adm?.playbackDevMedia
+        val auds = activeAudioMediasLocked(call)
+        auds.forEach { aud ->
+            playbackMedia?.let { try { aud.stopTransmit(it) } catch (_: Throwable) {} }
+            captureMedia?.let { try { it.stopTransmit(aud) } catch (_: Throwable) {} }
+            recorder?.let { rec -> try { aud.stopTransmit(rec) } catch (_: Throwable) {} }
+        }
+        callMap.forEach { (otherId, otherCall) ->
+            if (otherId == callId) return@forEach
+            val otherAuds = activeAudioMediasLocked(otherCall)
+            auds.forEach { aud ->
+                otherAuds.forEach { otherAud ->
+                    try { aud.stopTransmit(otherAud) } catch (_: Throwable) {}
+                    try { otherAud.stopTransmit(aud) } catch (_: Throwable) {}
+                }
+            }
+        }
+    }
+
+    internal fun rebuildConferenceAudioBridgeLocked() {
+        val adm = try { endpoint?.audDevManager() } catch (_: Throwable) { null } ?: return
+        val captureMedia = adm.captureDevMedia
+        val playbackMedia = adm.playbackDevMedia
+
+        val conf = _sipConferenceState.value
+        val confForeground = conf.isInConference && conf.primaryLeg?.inConference == true && !conf.isConferenceOnHold
+        val foregroundPrimaryId = conf.primaryLeg?.callId
+
+        val audibleIds = when {
+            confForeground -> conf.conferenceParticipants
+                .filter { !it.isOnHold }
+                .map { it.callId }
+                .toSet()
+            foregroundPrimaryId != null -> {
+                val leg = sipLegs[foregroundPrimaryId]
+                if (leg != null && !leg.isOnHold) setOf(foregroundPrimaryId) else emptySet()
+            }
+            else -> emptySet()
+        }
+
+        val activeConferenceAuds = mutableListOf<Pair<Int, AudioMedia>>()
+        val isEmulator = DeviceUtil.isEmulator()
+        val baseGain = if (isEmulator) SipAudioController.MIC_GAIN_EMULATOR else SipAudioController.MIC_GAIN_REAL
+
+        callMap.forEach { (cid, call) ->
+            val auds = activeAudioMediasLocked(call)
+            if (auds.isEmpty()) return@forEach
+            val isAudible = cid in audibleIds
+            val leg = sipLegs[cid]
+            val muted = if (confForeground && cid in conferenceCallIds) {
+                sipConferenceMuted
+            } else {
+                leg?.isMuted == true
+            }
+            val rxVol = leg?.rxVolume ?: SipAudioController.DEFAULT_RX_VOLUME
+
+            auds.forEach { aud ->
+                if (isAudible) {
+                    playbackMedia?.let { aud.startTransmit(it) }
+                    captureMedia?.let { it.startTransmit(aud) }
+                    aud.adjustTxLevel(if (muted) 0f else baseGain)
+                    aud.adjustRxLevel(SipAudioController.callVolumeToPjsipLevel(rxVol))
+                    recorder?.let { rec -> aud.startTransmit(rec) }
+                    if (confForeground && cid in conferenceCallIds) {
+                        activeConferenceAuds.add(cid to aud)
+                    }
+                } else {
+                    playbackMedia?.let { try { aud.stopTransmit(it) } catch (_: Throwable) {} }
+                    captureMedia?.let { try { it.stopTransmit(aud) } catch (_: Throwable) {} }
+                    recorder?.let { rec -> try { aud.stopTransmit(rec) } catch (_: Throwable) {} }
+                }
+            }
+        }
+
+        // Pairwise mix all unheld legs inside an active conference (supports cross-account SIP codecs!)
+        for (i in activeConferenceAuds.indices) {
+            val (idA, audA) = activeConferenceAuds[i]
+            for (j in activeConferenceAuds.indices) {
+                val (idB, audB) = activeConferenceAuds[j]
+                if (idA != idB) {
+                    try {
+                        audA.startTransmit(audB)
+                    } catch (e: Throwable) {
+                        log("rebuildConferenceAudioBridge: failed $idA->$idB: ${e.message}", true)
+                    }
+                }
+            }
+        }
+
+        if (recorder != null && audibleIds.isNotEmpty()) {
+            try { captureMedia?.startTransmit(recorder) } catch (_: Throwable) {}
+        }
+    }
+
     /**
-     * Re-establishes the bidirectional audio path (device → call, call → device)
-     * for an active call. Used after un-hold / re-INVITE and after network switches
-     * where pjsip does not always re-fire onCallMediaState with a usable media state.
+     * Re-establishes the bidirectional audio path (device → call, call → device, and pairwise
+     * conference links) for active call(s).
      */
     fun reconnectAudioPathForCall(callId: Int) {
         runOnPjsipThread {
@@ -1518,43 +2162,10 @@ object SipEngine {
             synchronized(pjsipLock) {
                 try {
                     val call = callMap[callId] ?: return@runOnPjsipThread
-                    val ci = call.info
-                    val adm = endpoint?.audDevManager() ?: return@runOnPjsipThread
-                    val captureMedia = adm.captureDevMedia
-                    val playbackMedia = adm.playbackDevMedia
-
                     SipEngine.audioRouter?.requestAudioFocus()
+                    rebuildConferenceAudioBridgeLocked()
 
-                    for (i in 0 until ci.media.size.toInt()) {
-                        val mi = ci.media.get(i)
-                        if (mi.type != pjmedia_type.PJMEDIA_TYPE_AUDIO) continue
-                        if (mi.status != pjsua_call_media_status.PJSUA_CALL_MEDIA_ACTIVE) continue
-                        val aud = AudioMedia.typecastFromMedia(call.getMedia(mi.index.toLong()))
-                        // Correct PJSIP directions:
-                        //   RX: call media -> playback (speaker)
-                        //   TX: capture (mic) -> call media
-                        aud.startTransmit(playbackMedia)
-                        captureMedia.startTransmit(aud)
-
-                        // Re-apply TX/RX gains so a previous mute/hold state is respected.
-                        val session = _callSession.value
-                        val isEmulator = com.ipdial.util.DeviceUtil.isEmulator()
-                        val baseGain = if (isEmulator) SipAudioController.MIC_GAIN_EMULATOR else SipAudioController.MIC_GAIN_REAL
-                        // Empirical pjsua2 gain direction (verified live): adjustTxLevel =
-                        // mic → remote; adjustRxLevel = remote → us (listening). Matches v1.1.5.
-                        aud.adjustTxLevel(if (session?.isMuted == true) 0f else baseGain)
-                        aud.adjustRxLevel(SipAudioController.callVolumeToPjsipLevel(session?.rxVolume ?: SipAudioController.DEFAULT_RX_VOLUME))
-
-                        // Recording: bridge both directions into the recorder if active.
-                        recorder?.let { rec ->
-                            aud.startTransmit(rec)
-                            captureMedia.startTransmit(rec)
-                        }
-
-                        log("reconnectAudioPathForCall: re-established audio path for callId=$callId stream=$i", false)
-                    }
-
-                    // Refresh the negotiated codec too (media may have been re-negotiated).
+                    val ci = call.info
                     try {
                         for (i in 0 until ci.media.size.toInt()) {
                             val mi = ci.media.get(i)
@@ -1563,11 +2174,8 @@ object SipEngine {
                             if (!codec.isNullOrBlank()) {
                                 val clean = codec.trim().uppercase()
                                 val isHd = CallAudioQualityHelper.isSipCodecHd(clean)
-                                _callSession.value = _callSession.value?.copy(
-                                    negotiatedCodec = clean,
-                                    isHdAudio = isHd
-                                )
-                                log("reconnectAudioPathForCall: re-negotiated codec = $clean (hd=$isHd)", false)
+                                updateSipLeg(callId) { it.copy(negotiatedCodec = clean, isHdAudio = isHd) }
+                                log("reconnectAudioPathForCall: codec for callId=$callId = $clean (hd=$isHd)", false)
                             }
                             break
                         }
@@ -1575,9 +2183,6 @@ object SipEngine {
                         log("reconnectAudioPathForCall: codec refresh failed: ${e.message}", true)
                     }
 
-                    // Media is ACTIVE again — flush any DTMF keyed during CALLING/EARLY
-                    // or while the call was on hold (dialDtmf is dropped without an
-                    // active audio stream otherwise).
                     SipAudioController.flushPendingDtmf()
                 } catch (e: Throwable) {
                     log("reconnectAudioPathForCall failed for callId=$callId: ${e.message}", true)

@@ -1245,6 +1245,7 @@ fun AppMainContent(
     onShowFullIncoming: () -> Unit
 ) {
     val hasActiveCall = isCallScreenVisible(callSession)
+    val conferenceState by vm.conferenceState.collectAsState()
 
     Box(modifier = Modifier.fillMaxSize()) {
         if (activeScheduledAlert != null) {
@@ -1262,10 +1263,19 @@ fun AppMainContent(
         }
 
         if (showReturnToCallBanner && hasActiveCall && callSession != null && activeScheduledAlert == null) {
-            val label = vm.cleanDisplayName(callSession.remoteDisplayName, callSession.remoteUri)
-            val statusLabel = when (callSession.state) {
-                CallState.INCOMING, CallState.EARLY -> "Incoming call"
-                CallState.CONFIRMED -> if (callSession.isOnHold) "On hold" else "Ongoing call"
+            val isForegroundConference = conferenceState.isInConference &&
+                (callSession.isConference || conferenceState.primaryLeg?.inConference == true)
+            val label = if (isForegroundConference) {
+                com.ipdial.service.CallConferencePolicy.formatParticipantNamesSummary(conferenceState.conferenceParticipants)
+                    .ifBlank { "Conference (${conferenceState.conferenceParticipants.size})" }
+            } else {
+                vm.cleanDisplayName(callSession.remoteDisplayName, callSession.remoteUri)
+            }
+            val statusLabel = when {
+                conferenceState.callWaitingLeg != null -> "Call waiting"
+                isForegroundConference -> com.ipdial.service.CallConferencePolicy.formatConferenceTitle(conferenceState.conferenceParticipants)
+                callSession.state == CallState.INCOMING || callSession.state == CallState.EARLY -> "Incoming call"
+                callSession.state == CallState.CONFIRMED -> if (callSession.isOnHold) "On hold" else "Ongoing call"
                 else -> "Calling"
             }
             Surface(

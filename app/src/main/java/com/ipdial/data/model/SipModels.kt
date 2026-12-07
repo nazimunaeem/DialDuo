@@ -174,6 +174,45 @@ data class CallSession(
     val transport: CallTransport = CallTransport.SIP,
     val lineLabel: String = "",
     val isHdAudio: Boolean = false,
+    val isConference: Boolean = false,
+    val participantCount: Int = 1,
+)
+
+data class CallLegInfo(
+    val callId: Int,
+    val accountId: String = "",
+    val lineLabel: String = "",
+    val remoteUri: String = "",
+    val remoteDisplayName: String = "",
+    val direction: CallDirection = CallDirection.OUTGOING,
+    val state: CallState = CallState.IDLE,
+    val isOnHold: Boolean = false,
+    val isMuted: Boolean = false,
+    val inConference: Boolean = false,
+    val canSplit: Boolean = false,
+    val canDrop: Boolean = true,
+    val transport: CallTransport = CallTransport.SIP,
+    val isHdAudio: Boolean = false,
+    val negotiatedCodec: String? = null,
+    val connectedAtMs: Long = 0L,
+    val startedAtMs: Long = System.currentTimeMillis(),
+)
+
+data class ConferenceUiState(
+    val transport: CallTransport? = null,
+    val legs: List<CallLegInfo> = emptyList(),
+    val primaryLeg: CallLegInfo? = null,
+    val secondaryHeldLeg: CallLegInfo? = null,
+    val callWaitingLeg: CallLegInfo? = null,
+    val conferenceParticipants: List<CallLegInfo> = emptyList(),
+    val isInConference: Boolean = false,
+    val isConferenceOnHold: Boolean = false,
+    val canAddCall: Boolean = false,
+    val canMerge: Boolean = false,
+    val canSwap: Boolean = false,
+    val canManageParticipants: Boolean = false,
+    val conferenceSplitSupported: Boolean = true,
+    val conferenceDropSupported: Boolean = true,
 )
 
 enum class CallDirection { INCOMING, OUTGOING }

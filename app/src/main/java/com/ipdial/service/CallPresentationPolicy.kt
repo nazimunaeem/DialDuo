@@ -187,6 +187,8 @@ object CallPresentationTracker {
     @Volatile
     private var trackedCallKey: String? = null
 
+    private val hostedCallKeys = java.util.Collections.synchronizedSet(mutableSetOf<String>())
+
     @Volatile
     private var launchedUiForCallKey: String? = null
 
@@ -218,7 +220,13 @@ object CallPresentationTracker {
         nowMs: Long = System.currentTimeMillis()
     ) {
         val key = callKeyFor(session)
-        if (trackedCallKey == key) return
+        if (trackedCallKey == key || key in hostedCallKeys) return
+        if (trackedCallKey != null && trackedCallKey!!.startsWith("${session.transport.name}:")) {
+            if (hostedInMainActivity) {
+                hostedCallKeys.add(key)
+            }
+            return
+        }
         val preparedFromMainApp = session.direction == CallDirection.OUTGOING &&
             (nowMs - outgoingFromAppPreparedAtMs) in 0L..OUTGOING_FROM_APP_WINDOW_MS
         if (preparedFromMainApp) {
@@ -227,6 +235,10 @@ object CallPresentationTracker {
         trackedCallKey = key
         startedFromAppUi = isMainActivityForeground || preparedFromMainApp
         hostedInMainActivity = startedFromAppUi
+        hostedCallKeys.clear()
+        if (hostedInMainActivity) {
+            hostedCallKeys.add(key)
+        }
         userLeftCallTaskMidCall = userMinimizedBeforeCallUi && startedFromAppUi
         launchedUiForCallKey = null
         suppressNextMainReopen = false
@@ -234,7 +246,8 @@ object CallPresentationTracker {
 
     fun isCallHostedInMainActivity(session: CallSession?): Boolean {
         if (session == null) return false
-        return trackedCallKey == callKeyFor(session) && hostedInMainActivity
+        val key = callKeyFor(session)
+        return hostedInMainActivity && (trackedCallKey == key || key in hostedCallKeys)
     }
 
     fun hasLaunchedUiForCall(session: CallSession): Boolean =
@@ -273,8 +286,9 @@ object CallPresentationTracker {
     }
 
     fun onCallEndedCleanup(callKey: String? = null) {
-        if (callKey == null || trackedCallKey == callKey) {
+        if (callKey == null || trackedCallKey == callKey || callKey in hostedCallKeys) {
             trackedCallKey = null
+            hostedCallKeys.clear()
             launchedUiForCallKey = null
             startedFromAppUi = false
             hostedInMainActivity = false

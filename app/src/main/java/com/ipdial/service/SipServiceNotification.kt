@@ -286,14 +286,21 @@ fun buildServiceNotification(
 fun buildOngoingCallNotification(
     context: Context,
     session: CallSession,
-    callerNameOverride: String = ""
+    callerNameOverride: String = "",
+    conferenceState: com.ipdial.data.model.ConferenceUiState? = null
 ): Notification {
     val isSimCall = session.transport == com.ipdial.data.model.CallTransport.SIM
     val targetCallId = session.callId
-    val formattedText = CallPresentationPolicy.formatOngoingCallNotificationText(
-        session = session,
-        callerNameOverride = callerNameOverride
-    )
+    val formattedText = if (conferenceState != null && callerNameOverride.isBlank() &&
+        (conferenceState.isInConference || conferenceState.secondaryHeldLeg != null || conferenceState.callWaitingLeg != null)
+    ) {
+        CallConferencePolicy.formatOngoingConferenceNotification(session, conferenceState)
+    } else {
+        CallPresentationPolicy.formatOngoingCallNotificationText(
+            session = session,
+            callerNameOverride = callerNameOverride
+        )
+    }
 
     val callerPerson = androidx.core.app.Person.Builder()
         .setName(formattedText.callerTitle)
@@ -373,13 +380,20 @@ fun buildOngoingCallNotification(
 fun buildFallbackOngoingCallNotification(
     context: Context,
     session: CallSession,
-    callerNameOverride: String = ""
+    callerNameOverride: String = "",
+    conferenceState: com.ipdial.data.model.ConferenceUiState? = null
 ): Notification {
     val targetCallId = session.callId
-    val formattedText = CallPresentationPolicy.formatOngoingCallNotificationText(
-        session = session,
-        callerNameOverride = callerNameOverride
-    )
+    val formattedText = if (conferenceState != null && callerNameOverride.isBlank() &&
+        (conferenceState.isInConference || conferenceState.secondaryHeldLeg != null || conferenceState.callWaitingLeg != null)
+    ) {
+        CallConferencePolicy.formatOngoingConferenceNotification(session, conferenceState)
+    } else {
+        CallPresentationPolicy.formatOngoingCallNotificationText(
+            session = session,
+            callerNameOverride = callerNameOverride
+        )
+    }
 
     val showCallIntent = IncomingCallPresentationHelper.buildActiveCallUiIntent(
         context = context,
@@ -510,6 +524,7 @@ fun showCallNotificationStatic(
             Log.w("SipService", "Failed to create notification channels: ${t.message}")
         }
         if (isSimCall) {
+            val simConfState = com.ipdial.service.sim.SimCallManager.simConferenceState.value
             val startedFgs = com.ipdial.service.sim.SimOngoingCallService.startOrUpdate(
                 context = context,
                 callerName = callerName,
@@ -520,7 +535,8 @@ fun showCallNotificationStatic(
                     val fallbackNotif = buildFallbackOngoingCallNotification(
                         context = context,
                         session = session,
-                        callerNameOverride = callerName
+                        callerNameOverride = callerName,
+                        conferenceState = simConfState
                     )
                     nm.notify(NOTIF_ID_INCOMING, fallbackNotif)
                 } catch (t: Throwable) {
@@ -532,7 +548,8 @@ fun showCallNotificationStatic(
                 val notif = buildOngoingCallNotification(
                     context = context,
                     session = session,
-                    callerNameOverride = callerName
+                    callerNameOverride = callerName,
+                    conferenceState = SipEngine.sipConferenceState.value
                 )
                 nm.notify(NOTIF_ID_SERVICE, notif)
             } catch (t: Throwable) {

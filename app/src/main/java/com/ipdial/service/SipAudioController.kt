@@ -47,102 +47,124 @@ object SipAudioController {
     fun setMute(muted: Boolean) {
         SipEngine.runOnPjsipThread {
             SipEngine.registerCurrentThreadEx()
-            SipEngine._callSession.value?.let { session ->
-                SipEngine.callMap[session.callId]?.let { call ->
-                    try {
-                        val ci = call.info
-                        for (i in 0 until ci.media.size.toInt()) {
-                            val mi = ci.media.get(i)
-                            if (mi.type == pjmedia_type.PJMEDIA_TYPE_AUDIO &&
-                                mi.status == pjsua_call_media_status.PJSUA_CALL_MEDIA_ACTIVE) {
-                                val aud = AudioMedia.typecastFromMedia(call.getMedia(mi.index.toLong()))
-                                if (muted) {
-                                    // Empirically, adjustTxLevel controls mic → remote (verified live).
-                                    aud.adjustTxLevel(0f)
-                                } else {
-                                    val isEmulator = DeviceUtil.isEmulator()
-                                    val baseGain = if (isEmulator) MIC_GAIN_EMULATOR else MIC_GAIN_REAL
-                                    aud.adjustTxLevel(baseGain)
+            synchronized(SipEngine.pjsipLock) {
+                val conf = SipEngine.sipConferenceState.value
+                val targetIds = if (conf.isInConference && conf.primaryLeg?.inConference == true) {
+                    conf.conferenceParticipants.filter { !it.isOnHold }.map { it.callId }
+                } else {
+                    listOfNotNull(conf.primaryLeg?.callId ?: SipEngine._callSession.value?.callId)
+                }
+                val isEmulator = DeviceUtil.isEmulator()
+                val baseGain = if (isEmulator) MIC_GAIN_EMULATOR else MIC_GAIN_REAL
+                val txLevel = if (muted) 0f else baseGain
+                targetIds.forEach { cid ->
+                    SipEngine.callMap[cid]?.let { call ->
+                        try {
+                            val ci = call.info
+                            for (i in 0 until ci.media.size.toInt()) {
+                                val mi = ci.media.get(i)
+                                if (mi.type == pjmedia_type.PJMEDIA_TYPE_AUDIO &&
+                                    mi.status == pjsua_call_media_status.PJSUA_CALL_MEDIA_ACTIVE
+                                ) {
+                                    val aud = AudioMedia.typecastFromMedia(call.getMedia(mi.index.toLong()))
+                                    aud.adjustTxLevel(txLevel)
                                 }
                             }
+                        } catch (e: Throwable) {
+                            SipEngine.logEx("setMute failed for callId=$cid: ${e.message}", true)
                         }
-                        SipEngine._callSession.value = session.copy(isMuted = muted)
-                    } catch (e: Throwable) {
-                        SipEngine.logEx("setMute failed: ${e.message}", true)
                     }
                 }
+                SipEngine.updateAllAudibleLegsMute(muted)
             }
         }
     }
 
     fun setSpeaker(enabled: Boolean) {
         SipEngine.logEx("setSpeaker: $enabled", false)
-        SipEngine._callSession.value = SipEngine._callSession.value?.copy(isSpeaker = enabled)
+        SipEngine.updateAllAudibleLegsSpeaker(enabled)
     }
 
     fun setCallVolume(factor: Float) {
         SipEngine.runOnPjsipThread {
             SipEngine.registerCurrentThreadEx()
-            SipEngine.logEx("Adjusting call volume (listening) to factor: $factor", false)
-            val level = callVolumeToPjsipLevel(factor)
-            SipEngine._callSession.value?.let { session ->
-                SipEngine._callSession.value = session.copy(rxVolume = factor)
-                SipEngine.callMap[session.callId]?.let { call ->
+            synchronized(SipEngine.pjsipLock) {
+                SipEngine.logEx("Adjusting call volume (listening) to factor: $factor", false)
+                val level = callVolumeToPjsipLevel(factor)
+                SipEngine.callMap.forEach { (cid, call) ->
                     try {
                         val ci = call.info
                         for (i in 0 until ci.media.size.toInt()) {
                             val mi = ci.media.get(i)
                             if (mi.type == pjmedia_type.PJMEDIA_TYPE_AUDIO &&
-                                mi.status == pjsua_call_media_status.PJSUA_CALL_MEDIA_ACTIVE) {
+                                mi.status == pjsua_call_media_status.PJSUA_CALL_MEDIA_ACTIVE
+                            ) {
                                 val aud = AudioMedia.typecastFromMedia(call.getMedia(mi.index.toLong()))
-                                // Empirically, adjustRxLevel controls remote → us (listening volume); adjustTxLevel
-                                // controls mic → remote. (Verified live: v1.1.5 used adjustRxLevel for volume,
-                                // remote could hear us; the swap in v1.1.6 broke remote audio.)
                                 aud.adjustRxLevel(level)
                             }
                         }
                     } catch (e: Throwable) {
-                        SipEngine.logEx("setCallVolume failed: ${e.message}", true)
+                        SipEngine.logEx("setCallVolume failed for callId=$cid: ${e.message}", true)
                     }
                 }
+                SipEngine.updateAllAudibleLegsRxVolume(factor)
             }
         }
     }
 
     fun startRecording(filePath: String) {
         SipEngine.startRecording(filePath)
-        SipEngine._callSession.value = SipEngine._callSession.value?.copy(isRecording = true, isRecordingPending = false)
+        SipEngine.sipLegs.keys.toList().forEach { cid ->
+            SipEngine.sipLegs[cid]?.let { SipEngine.sipLegs[cid] = it.copy(isRecordingPending = false, isRecording = true) }
+        }
+        SipEngine.syncSipState()
     }
 
     fun stopRecording() {
         SipEngine.stopRecording()
-        SipEngine._callSession.value = SipEngine._callSession.value?.copy(isRecording = false, isRecordingPending = false)
+        SipEngine.sipLegs.keys.toList().forEach { cid ->
+            SipEngine.sipLegs[cid]?.let { SipEngine.sipLegs[cid] = it.copy(isRecordingPending = false, isRecording = false) }
+        }
+        SipEngine.syncSipState()
     }
 
     /** Start recording as soon as the call becomes active, without interrupting dialing. */
     fun startRecordingWhenActive(filePath: String) {
-        SipEngine._callSession.value = SipEngine._callSession.value?.copy(isRecordingPending = true)
+        SipEngine.sipLegs.keys.toList().forEach { cid ->
+            SipEngine.sipLegs[cid]?.let { SipEngine.sipLegs[cid] = it.copy(isRecordingPending = true) }
+        }
+        SipEngine.syncSipState()
         SipEngine.startRecordingWhenActive(filePath)
+    }
+
+    private fun resolveDtmfTargetCalls(): List<Pair<Int, Call>> {
+        val conf = SipEngine.sipConferenceState.value
+        val candidateIds = if (conf.isInConference && conf.primaryLeg?.inConference == true) {
+            conf.conferenceParticipants.filter { !it.isOnHold }.map { it.callId }
+        } else {
+            listOfNotNull(conf.primaryLeg?.callId ?: SipEngine._callSession.value?.callId)
+        }
+        return candidateIds.mapNotNull { cid ->
+            SipEngine.callMap[cid]?.let { cid to it }
+        }
     }
 
     fun sendDtmf(digit: Char) {
         SipEngine.runOnPjsipThread {
             SipEngine.registerCurrentThreadEx()
-            SipEngine._callSession.value?.let { session ->
-                SipEngine.callMap[session.callId]?.let { call ->
-                    // Send RFC2833 as soon as the invite is CONFIRMED.
-                    // (v1.1.6.3 gated delivery on isCallMediaActive(), which can read a
-                    // stale negative right after answer — keypresses then sat in the
-                    // buffer forever and never reached the IVR.)
-                    if (session.state == CallState.CONFIRMED && !session.isOnHold) {
-                        if (!trySendDtmf(call, digit)) {
-                            pendingDtmfChars.add(digit)
-                        }
-                    } else {
-                        pendingDtmfChars.add(digit)
-                        SipEngine.logEx("sendDtmf: call not CONFIRMED yet (state=${session.state}), buffering '$digit'", false)
+            val targets = resolveDtmfTargetCalls()
+            var sentAny = false
+            targets.forEach { (cid, call) ->
+                val leg = SipEngine.sipLegs[cid] ?: SipEngine._callSession.value
+                if (leg != null && leg.state == CallState.CONFIRMED && !leg.isOnHold) {
+                    if (trySendDtmf(call, digit)) {
+                        sentAny = true
                     }
                 }
+            }
+            if (!sentAny) {
+                pendingDtmfChars.add(digit)
+                SipEngine.logEx("sendDtmf: no unheld CONFIRMED leg ready, buffering '$digit'", false)
             }
         }
     }
@@ -207,29 +229,25 @@ object SipAudioController {
      * ACTIVE (e.g. digits keyed during the CALLING/EARLY phase). Safe to call
      * whenever the audio path is (re)established; it is a no-op when there is no
      * active media or nothing is buffered.
-     *
-     * Digits are removed from the buffer one-at-a-time ONLY after PJSIP reports a
-     * successful send. If a digit fails, the remaining (and failed) digits stay
-     * buffered so the next flush retries them instead of losing the key press.
      */
     fun flushPendingDtmf() {
         SipEngine.runOnPjsipThread {
             SipEngine.registerCurrentThreadEx()
-            SipEngine._callSession.value?.let { session ->
-                SipEngine.callMap[session.callId]?.let { call ->
-                    if (session.state != CallState.CONFIRMED && !isCallMediaActive(call)) return@let
-                    if (pendingDtmfChars.isEmpty()) return@let
-                    SipEngine.logEx("flushPendingDtmf: sending buffered digits ${pendingDtmfChars.joinToString("")}", false)
-                    val iterator = pendingDtmfChars.iterator()
-                    while (iterator.hasNext()) {
-                        val d = iterator.next()
-                        // Digits are removed one-at-a-time ONLY after a successful
-                        // send. If a digit fails, the remaining (and failed) digits
-                        // stay buffered so the next flush retries them instead of
-                        // losing the key press.
-                        if (trySendDtmf(call, d)) iterator.remove()
-                    }
+            if (pendingDtmfChars.isEmpty()) return@runOnPjsipThread
+            val readyCalls = resolveDtmfTargetCalls().filter { (cid, call) ->
+                val leg = SipEngine.sipLegs[cid] ?: SipEngine._callSession.value
+                (leg?.state == CallState.CONFIRMED || isCallMediaActive(call)) && leg?.isOnHold != true
+            }
+            if (readyCalls.isEmpty()) return@runOnPjsipThread
+            SipEngine.logEx("flushPendingDtmf: sending buffered digits ${pendingDtmfChars.joinToString("")}", false)
+            val iterator = pendingDtmfChars.iterator()
+            while (iterator.hasNext()) {
+                val d = iterator.next()
+                var sent = false
+                readyCalls.forEach { (_, call) ->
+                    if (trySendDtmf(call, d)) sent = true
                 }
+                if (sent) iterator.remove()
             }
         }
     }
@@ -242,26 +260,41 @@ object SipAudioController {
     fun holdCall(onHold: Boolean) {
         SipEngine.runOnPjsipThread {
             SipEngine.registerCurrentThreadEx()
-            SipEngine._callSession.value?.let { session ->
-                SipEngine.callMap[session.callId]?.let { call ->
+            var needAudioReopen = false
+            synchronized(SipEngine.pjsipLock) {
+                val conf = SipEngine.sipConferenceState.value
+                val inConfForeground = conf.isInConference && conf.primaryLeg?.inConference == true
+                val targetIds = if (inConfForeground) {
+                    conf.conferenceParticipants.map { it.callId }
+                } else {
+                    listOfNotNull(conf.primaryLeg?.callId ?: SipEngine._callSession.value?.callId)
+                }
+
+                targetIds.forEach { cid ->
+                    val call = SipEngine.callMap[cid] ?: return@forEach
+                    val leg = SipEngine.sipLegs[cid] ?: return@forEach
                     try {
                         val prm = CallOpParam()
                         if (onHold) {
+                            SipEngine.disconnectCallMediaLinksLocked(cid)
                             call.setHold(prm)
-                            SipEngine._callSession.value = session.copy(isOnHold = true)
+                            SipEngine.sipLegs[cid] = leg.copy(isOnHold = true)
                         } else {
-                            // Re-INVITE to unhold; pjsip does not always re-fire
-                            // onCallMediaState after the reintive completes, so we
-                            // Reopen the device first, then restore the media bridge.
                             call.reinvite(prm)
-                            SipEngine._callSession.value = session.copy(isOnHold = false)
-                            SipEngine.forceAudioDevicesForCall()
-                            SipEngine.forceEcForCallAudio()
-                            SipEngine.reconnectAudioPathForCall(session.callId)
+                            SipEngine.sipLegs[cid] = leg.copy(isOnHold = false)
+                            needAudioReopen = true
                         }
                     } catch (e: Throwable) {
-                        SipEngine.logEx("holdCall failed: ${e.message}", true)
+                        SipEngine.logEx("holdCall($onHold) failed for callId=$cid: ${e.message}", true)
                     }
+                }
+                SipEngine.syncSipState()
+            }
+            if (needAudioReopen) {
+                SipEngine.forceAudioDevicesForCall()
+                SipEngine.forceEcForCallAudio()
+                synchronized(SipEngine.pjsipLock) {
+                    SipEngine.rebuildConferenceAudioBridgeLocked()
                 }
             }
         }

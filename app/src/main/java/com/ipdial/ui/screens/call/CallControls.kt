@@ -12,6 +12,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -22,15 +23,19 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.CallMerge
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Bluetooth
 import androidx.compose.material.icons.filled.Dialpad
+import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MicOff
 import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.PhoneInTalk
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.RadioButtonChecked
+import androidx.compose.material.icons.filled.SwapCalls
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -44,13 +49,17 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import com.ipdial.data.model.AudioDeviceMode
 import com.ipdial.data.model.CallSession
 import com.ipdial.data.model.CallTransport
+import com.ipdial.data.model.ConferenceUiState
 import com.ipdial.ui.theme.GlassBlurredButtonBackdrop
 import com.ipdial.ui.theme.GlassMode
 import com.ipdial.ui.theme.LocalGlassMode
@@ -65,7 +74,13 @@ fun CallControls(
     onRecord: () -> Unit,
     onHold: () -> Unit = {},
     audioDeviceMode: AudioDeviceMode = AudioDeviceMode.EARPIECE,
-    photoMode: Boolean = false
+    photoMode: Boolean = false,
+    conferenceState: ConferenceUiState = ConferenceUiState(),
+    onAddCall: () -> Unit = {},
+    onMerge: () -> Unit = {},
+    onSwap: () -> Unit = {},
+    onManageParticipants: () -> Unit = {},
+    compact: Boolean = false
 ) {
     val glassMode = LocalGlassMode.current
     val isQuartz = glassMode == GlassMode.Quartz && !photoMode
@@ -86,16 +101,26 @@ fun CallControls(
         isQuartz || isObsidianGlass -> Color(0xFFDC2626)
         else -> Color(0xFFE05252)
     }
+    val buttonSize = if (compact) 52.dp else 60.dp
+    val rowSpacing = if (compact) 10.dp else 14.dp
+    val showSecondRow = isActive ||
+        conferenceState.isInConference ||
+        conferenceState.secondaryHeldLeg != null ||
+        conferenceState.canAddCall ||
+        conferenceState.canMerge ||
+        conferenceState.canSwap ||
+        conferenceState.canManageParticipants
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 24.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
+            .padding(horizontal = if (compact) 12.dp else 24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(rowSpacing)
     ) {
         Row(
-            modifier = Modifier
-                .fillMaxWidth(),
-            horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp),
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.Top,
         ) {
             val audioIcon = when (audioDeviceMode) {
@@ -108,7 +133,15 @@ fun CallControls(
                 AudioDeviceMode.BLUETOOTH -> "Bluetooth"
                 else -> "Earpiece"
             }
-            CallControlButton(Icons.Default.Dialpad, "Keypad", modifier = Modifier.weight(1f), photoMode = photoMode, onClick = onKeypad)
+            CallControlButton(
+                icon = Icons.Default.Dialpad,
+                label = "Keypad",
+                modifier = Modifier.weight(1f),
+                photoMode = photoMode,
+                buttonSize = buttonSize,
+                testTag = "call_control_keypad",
+                onClick = onKeypad
+            )
             CallControlButton(
                 icon = if (session.isMuted) Icons.Default.MicOff else Icons.Default.Mic,
                 label = if (session.isMuted) "Unmute" else "Mute",
@@ -116,6 +149,8 @@ fun CallControls(
                 activeColor = activeBlue,
                 modifier = Modifier.weight(1f),
                 photoMode = photoMode,
+                buttonSize = buttonSize,
+                testTag = "call_control_mute",
                 onClick = onMute
             )
             CallControlButton(
@@ -125,6 +160,8 @@ fun CallControls(
                 activeColor = activeGreen,
                 modifier = Modifier.weight(1f),
                 photoMode = photoMode,
+                buttonSize = buttonSize,
+                testTag = "call_control_speaker",
                 onClick = onSpeaker
             )
             if (session.transport == CallTransport.SIM) {
@@ -136,6 +173,8 @@ fun CallControls(
                     enabled = isActive,
                     modifier = Modifier.weight(1f),
                     photoMode = photoMode,
+                    buttonSize = buttonSize,
+                    testTag = "call_control_hold",
                     onClick = onHold
                 )
             } else {
@@ -151,8 +190,92 @@ fun CallControls(
                     enabled = true,
                     modifier = Modifier.weight(1f),
                     photoMode = photoMode,
+                    buttonSize = buttonSize,
+                    testTag = "call_control_record",
                     onClick = onRecord
                 )
+            }
+        }
+
+        if (showSecondRow) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.Top,
+            ) {
+                CallControlButton(
+                    icon = Icons.Default.PersonAdd,
+                    label = "Add call",
+                    enabled = conferenceState.canAddCall,
+                    activeColor = activeBlue,
+                    modifier = Modifier.weight(1f),
+                    photoMode = photoMode,
+                    buttonSize = buttonSize,
+                    testTag = "call_control_add_call",
+                    onClick = onAddCall
+                )
+                CallControlButton(
+                    icon = Icons.Default.SwapCalls,
+                    label = "Swap",
+                    enabled = conferenceState.canSwap,
+                    activeColor = activeAmber,
+                    modifier = Modifier.weight(1f),
+                    photoMode = photoMode,
+                    buttonSize = buttonSize,
+                    testTag = "call_control_swap",
+                    onClick = onSwap
+                )
+                CallControlButton(
+                    icon = Icons.AutoMirrored.Filled.CallMerge,
+                    label = "Merge",
+                    enabled = conferenceState.canMerge,
+                    activeColor = activeGreen,
+                    modifier = Modifier.weight(1f),
+                    photoMode = photoMode,
+                    buttonSize = buttonSize,
+                    testTag = "call_control_merge",
+                    onClick = onMerge
+                )
+                if (conferenceState.canManageParticipants) {
+                    val count = conferenceState.conferenceParticipants.size
+                    CallControlButton(
+                        icon = Icons.Default.Groups,
+                        label = if (count >= 2) "People ($count)" else "People",
+                        active = conferenceState.isInConference && conferenceState.primaryLeg?.inConference == true,
+                        activeColor = activeBlue,
+                        enabled = true,
+                        modifier = Modifier.weight(1f),
+                        photoMode = photoMode,
+                        buttonSize = buttonSize,
+                        testTag = "call_control_manage_participants",
+                        onClick = onManageParticipants
+                    )
+                } else if (session.transport == CallTransport.SIP) {
+                    CallControlButton(
+                        icon = if (session.isOnHold) Icons.Default.PlayArrow else Icons.Default.Pause,
+                        label = if (session.isOnHold) "Resume" else "Hold",
+                        active = session.isOnHold,
+                        activeColor = activeAmber,
+                        enabled = isActive,
+                        modifier = Modifier.weight(1f),
+                        photoMode = photoMode,
+                        buttonSize = buttonSize,
+                        testTag = "call_control_hold",
+                        onClick = onHold
+                    )
+                } else {
+                    CallControlButton(
+                        icon = Icons.Default.Groups,
+                        label = "People",
+                        active = false,
+                        enabled = false,
+                        modifier = Modifier.weight(1f),
+                        photoMode = photoMode,
+                        buttonSize = buttonSize,
+                        testTag = "call_control_manage_participants",
+                        onClick = {}
+                    )
+                }
             }
         }
     }
@@ -167,6 +290,8 @@ fun CallControlButton(
     activeColor: Color = MaterialTheme.colorScheme.primary,
     modifier: Modifier = Modifier,
     photoMode: Boolean = false,
+    buttonSize: Dp = 60.dp,
+    testTag: String = "",
     onClick: () -> Unit
 ) {
     val transition = rememberInfiniteTransition(label = "control_pulse_$label")
@@ -197,14 +322,19 @@ fun CallControlButton(
         Box(
             contentAlignment = Alignment.Center,
             modifier = Modifier
-                .size(60.dp)
+                .size(buttonSize)
+                .then(if (testTag.isNotBlank()) Modifier.testTag(testTag) else Modifier)
                 .graphicsLayer { scaleX = pressScale; scaleY = pressScale }
         ) {
             if (isGlass) {
                 GlassBlurredButtonBackdrop(
                     shape = CircleShape,
                     modifier = Modifier.matchParentSize().zIndex(0f),
-                    alpha = if (photoMode) 0.56f else 0.72f,
+                    alpha = when {
+                        !enabled -> 0.30f
+                        photoMode -> 0.56f
+                        else -> 0.72f
+                    },
                     tintColor = activeColor,
                     isActive = active && enabled,
                     activeTintAlpha = if (label == "Recording") (0.48f + pulse * 0.24f) else 0.58f,
@@ -255,6 +385,8 @@ fun CallControlButton(
         Spacer(Modifier.height(6.dp))
         Text(
             text = label,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
             style = MaterialTheme.typography.labelSmall.copy(
                 fontWeight = FontWeight.Medium,
                 letterSpacing = 0.2.sp

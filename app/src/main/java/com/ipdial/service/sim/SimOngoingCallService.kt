@@ -99,10 +99,12 @@ class SimOngoingCallService : Service() {
             return START_NOT_STICKY
         }
 
+        val simConfState = SimCallManager.simConferenceState.value
         val callStyleNotification = buildOngoingCallNotification(
             context = this,
             session = liveSession,
-            callerNameOverride = callerOverride
+            callerNameOverride = callerOverride,
+            conferenceState = simConfState
         )
 
         val fgsType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -124,7 +126,8 @@ class SimOngoingCallService : Service() {
                 val fallback = buildFallbackOngoingCallNotification(
                     context = this,
                     session = liveSession,
-                    callerNameOverride = callerOverride
+                    callerNameOverride = callerOverride,
+                    conferenceState = simConfState
                 )
                 val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
                 nm?.notify(NOTIF_ID_INCOMING, fallback)

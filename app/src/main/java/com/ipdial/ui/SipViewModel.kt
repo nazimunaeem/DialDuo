@@ -30,6 +30,7 @@ import com.ipdial.data.model.CallLogEntry
 import com.ipdial.data.model.CallSession
 import com.ipdial.data.model.CallState
 import com.ipdial.data.model.CallTransport
+import com.ipdial.data.model.ConferenceUiState
 import com.ipdial.data.model.Contact
 import com.ipdial.data.model.IncomingCallMode
 import com.ipdial.data.model.InspectStatus
@@ -729,6 +730,19 @@ class SipViewModel @JvmOverloads constructor(
             SharingStarted.Eagerly,
             SipEngine.callSession.value ?: SimCallManager.callSession.value
         )
+
+    val conferenceState: StateFlow<ConferenceUiState> = combine(
+        SipEngine.sipConferenceState,
+        SimCallManager.simConferenceState,
+        callSession
+    ) { sipConf, simConf, session ->
+        when {
+            session?.transport == CallTransport.SIM && simConf.legs.isNotEmpty() -> simConf
+            sipConf.legs.isNotEmpty() -> sipConf
+            simConf.legs.isNotEmpty() -> simConf
+            else -> ConferenceUiState()
+        }
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, ConferenceUiState())
 
     val audioDeviceMode: StateFlow<AudioDeviceMode> = combine(
         callSession,
@@ -1431,7 +1445,7 @@ class SipViewModel @JvmOverloads constructor(
         val session = callSession.value
         if (session?.transport == CallTransport.SIM) {
             _isEndingCall.value = true
-            SimCallManager.hangup()
+            SimCallManager.hangupConferenceOrPrimary()
             viewModelScope.launch {
                 delay(600)
                 _isEndingCall.value = false
@@ -1439,25 +1453,164 @@ class SipViewModel @JvmOverloads constructor(
             return
         }
 
-        val id = session?.callId ?: -1
+        val conf = SipEngine.sipConferenceState.value
+        val isForegroundConf = conf.isInConference && (session?.isConference == true || conf.primaryLeg?.inConference == true)
+        val id = conf.primaryLeg?.callId ?: session?.callId ?: -1
+        val hadMultipleLegs = conf.legs.size > 1 && !isForegroundConf
         _isEndingCall.value = true
-        android.util.Log.d("SipViewModel", "hangup() called: callId=$id")
+        android.util.Log.d("SipViewModel", "hangup() called: callId=$id isConf=$isForegroundConf legs=${conf.legs.size}")
 
         val causeCode = com.ipdial.service.CallHangupResolver.resolveDisconnectCause(session)
 
         viewModelScope.launch(Dispatchers.IO) {
-            SipEngine.hangupCall(id)
-            if (id != -1) {
-                withContext(Dispatchers.Main) {
-                    com.ipdial.service.SipConnectionService.disconnectCall(id, causeCode)
+            if (isForegroundConf) {
+                SipEngine.hangupConferenceOrAll()
+            } else {
+                SipEngine.hangupCall(id)
+                if (id != -1) {
+                    withContext(Dispatchers.Main) {
+                        com.ipdial.service.SipConnectionService.disconnectCall(id, causeCode)
+                    }
                 }
             }
             // 500ms delay to ensure CANCEL/BYE reaches remote callee and smooth disappear animation plays
             delay(500)
             withContext(Dispatchers.Main) {
-                SipEngine.forceClearCallSession()
+                if (!hadMultipleLegs && !SipEngine.hasAnyLiveSipCall()) {
+                    SipEngine.forceClearCallSession()
+                }
                 _isEndingCall.value = false
             }
+        }
+    }
+
+    fun addParticipantCall(rawNumber: String, preferredSipAccountId: String? = null) {
+        val trimmed = rawNumber.trim()
+        if (trimmed.isBlank()) return
+        val session = callSession.value ?: return
+        val app = getApplication<Application>()
+
+        if (session.transport == CallTransport.SIM) {
+            if (UssdHelper.isUssdCode(trimmed)) {
+                Toast.makeText(app, "USSD codes cannot be dialed mid-call", Toast.LENGTH_SHORT).show()
+                return
+            }
+            val started = SimCallManager.placeAdditionalCall(app, trimmed)
+            if (!started) {
+                Toast.makeText(app, "Unable to place additional SIM call", Toast.LENGTH_SHORT).show()
+            }
+            return
+        }
+
+        if (UssdHelper.isUssdCode(trimmed)) {
+            Toast.makeText(app, "USSD codes only work on a SIM line", Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (!isNetworkConnected()) {
+            Toast.makeText(app, "No internet connection", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val enabledAccounts = accounts.value.filter { it.isEnabled }
+        val account = preferredSipAccountId?.let { id -> enabledAccounts.firstOrNull { it.id == id } }
+            ?: enabledAccounts.firstOrNull { it.id == session.accountId }
+            ?: activeAccount.value
+            ?: enabledAccounts.firstOrNull()
+        if (account == null) {
+            Toast.makeText(app, "No enabled SIP account available", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val finalUri = SipEngine.formatDialUri(trimmed, account)
+        val userPart = finalUri.removePrefix("sip:").removePrefix("sips:").substringBefore('@').substringBefore(';')
+        if (finalUri.isBlank() || userPart.isBlank()) {
+            Toast.makeText(app, "Invalid destination", Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        viewModelScope.launch(Dispatchers.IO) {
+            val matchedContact = try {
+                findContactByNumber(trimmed) ?: contactsRepo.lookupDeviceContactByNumber(trimmed)
+            } catch (_: Throwable) {
+                null
+            }
+            val resolvedName = matchedContact?.name ?: ""
+            val started = SipEngine.makeCall(
+                accountId = account.id,
+                destination = finalUri,
+                remoteDisplayName = resolvedName,
+                allowMultiple = true
+            )
+            if (!started) {
+                withContext(Dispatchers.Main) {
+                    Toast.makeText(app, "Unable to add caller on ${account.displayName}", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
+
+    fun mergeCalls() {
+        if (callSession.value?.transport == CallTransport.SIM) {
+            SimCallManager.mergeCalls()
+        } else {
+            SipEngine.mergeCalls()
+        }
+    }
+
+    fun swapCalls() {
+        if (callSession.value?.transport == CallTransport.SIM) {
+            SimCallManager.swapCalls()
+        } else {
+            SipEngine.swapCalls()
+        }
+    }
+
+    fun splitParticipant(callId: Int) {
+        if (callSession.value?.transport == CallTransport.SIM) {
+            SimCallManager.splitParticipant(callId)
+        } else {
+            SipEngine.splitFromConference(callId)
+        }
+    }
+
+    fun dropParticipant(callId: Int) {
+        if (callSession.value?.transport == CallTransport.SIM) {
+            SimCallManager.dropParticipant(callId)
+        } else {
+            SipEngine.hangupCall(callId)
+        }
+    }
+
+    fun endConference() {
+        if (callSession.value?.transport == CallTransport.SIM) {
+            SimCallManager.hangupConferenceOrPrimary()
+        } else {
+            SipEngine.hangupConferenceOrAll()
+        }
+    }
+
+    fun answerWaitingHoldCurrent() {
+        val waitingId = conferenceState.value.callWaitingLeg?.callId ?: return
+        if (callSession.value?.transport == CallTransport.SIM) {
+            SimCallManager.answerWaitingHoldCurrent()
+        } else {
+            SipEngine.answerCallWaitingHoldCurrent(waitingId)
+        }
+    }
+
+    fun answerWaitingEndCurrent() {
+        val waitingId = conferenceState.value.callWaitingLeg?.callId ?: return
+        if (callSession.value?.transport == CallTransport.SIM) {
+            SimCallManager.answerWaitingEndCurrent()
+        } else {
+            SipEngine.answerCallWaitingEndCurrent(waitingId)
+        }
+    }
+
+    fun declineWaitingCall() {
+        val waitingId = conferenceState.value.callWaitingLeg?.callId ?: return
+        if (callSession.value?.transport == CallTransport.SIM) {
+            SimCallManager.declineWaitingCall()
+        } else {
+            SipEngine.declineCallWaiting(waitingId)
         }
     }
 

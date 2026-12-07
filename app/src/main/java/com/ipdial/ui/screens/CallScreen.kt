@@ -19,14 +19,17 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CallEnd
+import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -67,12 +70,17 @@ import androidx.compose.ui.zIndex
 import com.ipdial.data.model.AudioDeviceMode
 import com.ipdial.data.model.CallSession
 import com.ipdial.data.model.CallState
+import com.ipdial.service.CallConferencePolicy
 import com.ipdial.ui.SipViewModel
 import com.ipdial.ui.components.ContactAvatar
+import com.ipdial.ui.screens.call.AddCallerSheet
 import com.ipdial.ui.screens.call.CallControls
+import com.ipdial.ui.screens.call.CallWaitingBanner
+import com.ipdial.ui.screens.call.ConferenceParticipantsSheet
 import com.ipdial.ui.screens.call.HdAudioBadge
 import com.ipdial.ui.screens.call.InCallDialpad
 import com.ipdial.ui.screens.call.PulsingStateLabel
+import com.ipdial.ui.screens.call.SecondaryHeldCallPill
 import com.ipdial.ui.screens.call.formatDuration
 import com.ipdial.ui.theme.EndRed
 import com.ipdial.ui.theme.GlassCallBackdrop
@@ -125,23 +133,39 @@ fun CallScreen(
     val contacts by vm.contacts.collectAsState()
     val audioDeviceMode by vm.audioDeviceMode.collectAsState()
     val fullScreenPhotoEnabled by vm.fullScreenContactPhoto.collectAsState()
+    val conferenceState by vm.conferenceState.collectAsState()
+
+    val isForegroundConference = conferenceState.isInConference &&
+        (activeSession.isConference || conferenceState.primaryLeg?.inConference == true)
 
     val account = accounts.firstOrNull { it.id == activeSession.accountId }
-    val simLabel = activeSession.lineLabel.ifBlank { account?.displayName ?: "" }
+    val distinctConferenceLines = conferenceState.conferenceParticipants
+        .mapNotNull { it.lineLabel.takeIf(String::isNotBlank) }
+        .distinct()
+    val simLabel = when {
+        isForegroundConference && distinctConferenceLines.size > 1 -> "Multi-Account SIP"
+        else -> activeSession.lineLabel.ifBlank { account?.displayName ?: "" }
+    }
 
     // Contact matching logic using pre-computed index with contacts fallback
-    val contact = remember(activeSession.remoteUri, contacts) {
-        val cleanNumber = vm.cleanUri(activeSession.remoteUri)
-        val cleanedSessionUriDigits = cleanNumber.filter { it.isDigit() }
-        if (cleanedSessionUriDigits.length < 3) {
+    val contact = remember(activeSession.remoteUri, contacts, isForegroundConference) {
+        if (isForegroundConference) {
             null
         } else {
-            vm.findContactByNumber(cleanNumber, contacts)
+            val cleanNumber = vm.cleanUri(activeSession.remoteUri)
+            val cleanedSessionUriDigits = cleanNumber.filter { it.isDigit() }
+            if (cleanedSessionUriDigits.length < 3) {
+                null
+            } else {
+                vm.findContactByNumber(cleanNumber, contacts)
+            }
         }
     }
-    var fallbackContact by remember(activeSession.remoteUri) { mutableStateOf<com.ipdial.data.model.Contact?>(null) }
-    LaunchedEffect(activeSession.remoteUri, contact) {
-        if (contact == null) {
+    var fallbackContact by remember(activeSession.remoteUri, isForegroundConference) {
+        mutableStateOf<com.ipdial.data.model.Contact?>(null)
+    }
+    LaunchedEffect(activeSession.remoteUri, contact, isForegroundConference) {
+        if (!isForegroundConference && contact == null) {
             val cleanNumber = vm.cleanUri(activeSession.remoteUri)
             if (cleanNumber.count { it.isDigit() } >= 3) {
                 fallbackContact = vm.lookupDeviceContact(cleanNumber)
@@ -150,30 +174,48 @@ fun CallScreen(
             fallbackContact = null
         }
     }
-    val resolvedContact = contact ?: fallbackContact
-    val displayName = resolvedContact?.name ?: vm.cleanDisplayName(activeSession.remoteDisplayName, activeSession.remoteUri)
+    val resolvedContact = if (isForegroundConference) null else (contact ?: fallbackContact)
+    val displayName = if (isForegroundConference) {
+        CallConferencePolicy.formatConferenceTitle(conferenceState.conferenceParticipants)
+    } else {
+        resolvedContact?.name ?: vm.cleanDisplayName(activeSession.remoteDisplayName, activeSession.remoteUri)
+    }
+    val headerSubtitle = if (isForegroundConference) {
+        CallConferencePolicy.formatParticipantNamesSummary(conferenceState.conferenceParticipants)
+    } else {
+        vm.cleanUri(activeSession.remoteUri)
+    }
 
     // Resolve the contact's hi-res photo for full-screen mode off the main
     // thread. Full-screen is used only when the setting is ON and a photo
     // exists; otherwise we keep the normal avatar display.
     val context = LocalContext.current
     var fullScreenPhotoUri by remember { mutableStateOf<android.net.Uri?>(null) }
-    LaunchedEffect(resolvedContact?.id, resolvedContact?.photoUri, fullScreenPhotoEnabled) {
-        fullScreenPhotoUri = if (resolvedContact != null && fullScreenPhotoEnabled) {
+    LaunchedEffect(resolvedContact?.id, resolvedContact?.photoUri, fullScreenPhotoEnabled, isForegroundConference) {
+        fullScreenPhotoUri = if (!isForegroundConference && resolvedContact != null && fullScreenPhotoEnabled) {
             withContext(Dispatchers.IO) {
                 com.ipdial.util.ContactPhotoUtil.resolveFullScreenUri(context, resolvedContact.id, resolvedContact.photoUri)
             }
         } else null
     }
-    val showFullScreenPhoto = fullScreenPhotoEnabled && fullScreenPhotoUri != null
+    val showFullScreenPhoto = !isForegroundConference && fullScreenPhotoEnabled && fullScreenPhotoUri != null
 
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
     val view = LocalView.current
 
     var showDialpad by remember(activeSession.callId) { mutableStateOf(initialShowDialpad) }
+    var showAddCallerSheet by remember(activeSession.callId) { mutableStateOf(false) }
+    var showParticipantsSheet by remember(activeSession.callId) { mutableStateOf(false) }
+    LaunchedEffect(conferenceState.conferenceParticipants.size) {
+        if (conferenceState.conferenceParticipants.isEmpty()) {
+            showParticipantsSheet = false
+        }
+    }
     LaunchedEffect(activeSession.callId, activeSession.state, showDialpad) {
-        hideSoftKeyboard(context, view, focusManager, keyboardController)
+        if (!showAddCallerSheet) {
+            hideSoftKeyboard(context, view, focusManager, keyboardController)
+        }
     }
     LaunchedEffect(dialpadRequestTick) {
         if (dialpadRequestTick > 0) {
@@ -289,23 +331,39 @@ fun CallScreen(
             Row(
                 modifier = Modifier
                     .fillMaxSize()
+                    .statusBarsPadding()
                     .navigationBarsPadding(),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Box(
+                Column(
                     modifier = Modifier
                         .weight(0.85f)
                         .fillMaxHeight()
                         .padding(start = 16.dp, end = 8.dp),
-                    contentAlignment = Alignment.Center
+                    verticalArrangement = Arrangement.Center,
+                    horizontalAlignment = Alignment.CenterHorizontally
                 ) {
+                    if (conferenceState.secondaryHeldLeg != null) {
+                        SecondaryHeldCallPill(
+                            conferenceState = conferenceState,
+                            cleanUri = { vm.cleanUri(it) },
+                            cleanDisplayName = { n, u -> vm.cleanDisplayName(n, u) },
+                            photoMode = showFullScreenPhoto,
+                            onSwap = { vm.swapCalls() },
+                            onMerge = { vm.mergeCalls() },
+                            modifier = Modifier.padding(bottom = 8.dp)
+                        )
+                    }
                     CallHeader(
                         displayName = displayName,
-                        number = vm.cleanUri(activeSession.remoteUri),
+                        number = headerSubtitle,
                         simLabel = simLabel,
                         hdBadgeLabel = hdBadgeLabel,
                         isActive = isActive,
                         isOnHold = activeSession.isOnHold,
+                        isConference = isForegroundConference,
+                        participantCount = conferenceState.conferenceParticipants.size,
+                        onManageParticipants = { showParticipantsSheet = true },
                         state = activeSession.state,
                         elapsedSeconds = elapsedSeconds,
                         audioDeviceMode = audioDeviceMode,
@@ -316,6 +374,18 @@ fun CallScreen(
                         photoMode = showFullScreenPhoto,
                         compact = true
                     )
+                    conferenceState.callWaitingLeg?.let { waitingLeg ->
+                        Spacer(Modifier.height(8.dp))
+                        CallWaitingBanner(
+                            waitingLeg = waitingLeg,
+                            cleanUri = { vm.cleanUri(it) },
+                            cleanDisplayName = { n, u -> vm.cleanDisplayName(n, u) },
+                            photoMode = showFullScreenPhoto,
+                            onHoldAndAnswer = { vm.answerWaitingHoldCurrent() },
+                            onEndAndAnswer = { vm.answerWaitingEndCurrent() },
+                            onDecline = { vm.declineWaitingCall() }
+                        )
+                    }
                 }
 
                 Column(
@@ -341,26 +411,32 @@ fun CallScreen(
                                 onRecord = { vm.toggleRecording() },
                                 onHold = { vm.toggleHold() },
                                 audioDeviceMode = audioDeviceMode,
-                                photoMode = showFullScreenPhoto
+                                photoMode = showFullScreenPhoto,
+                                conferenceState = conferenceState,
+                                onAddCall = { showAddCallerSheet = true },
+                                onMerge = { vm.mergeCalls() },
+                                onSwap = { vm.swapCalls() },
+                                onManageParticipants = { showParticipantsSheet = true },
+                                compact = true
                             )
                         }
                     }
-                    Spacer(Modifier.height(14.dp))
+                    Spacer(Modifier.height(12.dp))
                     // Pill-shaped end-call action remains prominent without dominating the screen.
                     Box(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
                             .testTag("end_call_button")
-                            .width(160.dp)
-                            .height(60.dp)
+                            .width(176.dp)
+                            .height(56.dp)
                             .then(
-                                if (isGlass) Modifier else Modifier.clip(RoundedCornerShape(30.dp)).background(EndRed)
+                                if (isGlass) Modifier else Modifier.clip(RoundedCornerShape(28.dp)).background(EndRed)
                             )
                     ) {
                         if (isGlass) {
                             GlassColoredButtonBackdrop(
                                 color = EndRed,
-                                shape = RoundedCornerShape(30.dp),
+                                shape = RoundedCornerShape(28.dp),
                                 modifier = Modifier.matchParentSize().zIndex(0f)
                             )
                         }
@@ -369,7 +445,7 @@ fun CallScreen(
                             modifier = Modifier
                                 .matchParentSize()
                                 .zIndex(1f)
-                                .clip(RoundedCornerShape(30.dp))
+                                .clip(RoundedCornerShape(28.dp))
                                 .clickableNoRipple {
                                     if (isEndingCall) vm.forceEndCall() else vm.hangup()
                                 }
@@ -382,7 +458,11 @@ fun CallScreen(
                                 Icon(Icons.Default.CallEnd, contentDescription = "End call", tint = endCallInk, modifier = Modifier.size(22.dp))
                                 Spacer(Modifier.width(8.dp))
                                 Text(
-                                    text = if (isEndingCall) "Ending…" else "End call",
+                                    text = when {
+                                        isEndingCall -> "Ending…"
+                                        isForegroundConference -> "End all"
+                                        else -> "End call"
+                                    },
                                     color = endCallInk,
                                     style = MaterialTheme.typography.titleMedium.copy(letterSpacing = 0.2.sp),
                                     fontWeight = FontWeight.SemiBold
@@ -394,100 +474,164 @@ fun CallScreen(
                 }
             }
         } else {
-        Column(
-            modifier = Modifier.fillMaxSize(),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            Spacer(Modifier.height(40.dp))
-            CallHeader(
-                displayName = displayName,
-                number = vm.cleanUri(activeSession.remoteUri),
-                simLabel = simLabel,
-                hdBadgeLabel = hdBadgeLabel,
-                isActive = isActive,
-                isOnHold = activeSession.isOnHold,
-                state = activeSession.state,
-                elapsedSeconds = elapsedSeconds,
-                audioDeviceMode = audioDeviceMode,
-                contactPhotoUri = resolvedContact?.photoUri,
-                avatarName = displayName,
-                textColor = textColor,
-                subtitleColor = subtitleColor,
-                photoMode = showFullScreenPhoto
-            )
-
-            Spacer(Modifier.weight(1f))
-
-            // ── Call controls ─────────────────────────────────────────────
-            AnimatedContent(targetState = showDialpad, label = "dialpad_toggle") { showDp ->
-                if (showDp) {
-                    InCallDialpad(vm = vm) {
-                        showDialpad = false
-                    }
-                } else {
-                    CallControls(
-                        session = activeSession,
-                        isActive = isActive,
-                        onKeypad = { showDialpad = true },
-                        onMute = { vm.toggleMute() },
-                        onSpeaker = { vm.cycleAudioDevice() },
-                        onRecord = { vm.toggleRecording() },
-                        onHold = { vm.toggleHold() },
-                        audioDeviceMode = audioDeviceMode,
-                        photoMode = showFullScreenPhoto
-                    )
-                }
-            }
-
-            Spacer(Modifier.height(20.dp))
-
-            // Pill-shaped end-call action remains prominent without dominating the screen.
-            Box(
-                contentAlignment = Alignment.Center,
+            Column(
                 modifier = Modifier
-                    .navigationBarsPadding()
-                    .padding(bottom = 24.dp)
-                    .testTag("end_call_button")
-                    .width(160.dp)
-                    .height(60.dp)
-                    .then(
-                        if (isGlass) Modifier else Modifier.clip(RoundedCornerShape(30.dp)).background(EndRed)
-                    )
+                    .fillMaxSize()
+                    .statusBarsPadding(),
+                horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                if (isGlass) {
-                    GlassColoredButtonBackdrop(
-                        color = EndRed,
-                        shape = RoundedCornerShape(30.dp),
-                        modifier = Modifier.matchParentSize().zIndex(0f)
+                Spacer(Modifier.height(12.dp))
+                if (conferenceState.secondaryHeldLeg != null) {
+                    SecondaryHeldCallPill(
+                        conferenceState = conferenceState,
+                        cleanUri = { vm.cleanUri(it) },
+                        cleanDisplayName = { n, u -> vm.cleanDisplayName(n, u) },
+                        photoMode = showFullScreenPhoto,
+                        onSwap = { vm.swapCalls() },
+                        onMerge = { vm.mergeCalls() }
+                    )
+                    Spacer(Modifier.height(8.dp))
+                }
+                CallHeader(
+                    displayName = displayName,
+                    number = headerSubtitle,
+                    simLabel = simLabel,
+                    hdBadgeLabel = hdBadgeLabel,
+                    isActive = isActive,
+                    isOnHold = activeSession.isOnHold,
+                    isConference = isForegroundConference,
+                    participantCount = conferenceState.conferenceParticipants.size,
+                    onManageParticipants = { showParticipantsSheet = true },
+                    state = activeSession.state,
+                    elapsedSeconds = elapsedSeconds,
+                    audioDeviceMode = audioDeviceMode,
+                    contactPhotoUri = resolvedContact?.photoUri,
+                    avatarName = displayName,
+                    textColor = textColor,
+                    subtitleColor = subtitleColor,
+                    photoMode = showFullScreenPhoto
+                )
+
+                conferenceState.callWaitingLeg?.let { waitingLeg ->
+                    Spacer(Modifier.height(10.dp))
+                    CallWaitingBanner(
+                        waitingLeg = waitingLeg,
+                        cleanUri = { vm.cleanUri(it) },
+                        cleanDisplayName = { n, u -> vm.cleanDisplayName(n, u) },
+                        photoMode = showFullScreenPhoto,
+                        onHoldAndAnswer = { vm.answerWaitingHoldCurrent() },
+                        onEndAndAnswer = { vm.answerWaitingEndCurrent() },
+                        onDecline = { vm.declineWaitingCall() }
                     )
                 }
+
+                Spacer(Modifier.weight(1f))
+
+                // ── Call controls ─────────────────────────────────────────────
+                AnimatedContent(targetState = showDialpad, label = "dialpad_toggle") { showDp ->
+                    if (showDp) {
+                        InCallDialpad(vm = vm) {
+                            showDialpad = false
+                        }
+                    } else {
+                        CallControls(
+                            session = activeSession,
+                            isActive = isActive,
+                            onKeypad = { showDialpad = true },
+                            onMute = { vm.toggleMute() },
+                            onSpeaker = { vm.cycleAudioDevice() },
+                            onRecord = { vm.toggleRecording() },
+                            onHold = { vm.toggleHold() },
+                            audioDeviceMode = audioDeviceMode,
+                            photoMode = showFullScreenPhoto,
+                            conferenceState = conferenceState,
+                            onAddCall = { showAddCallerSheet = true },
+                            onMerge = { vm.mergeCalls() },
+                            onSwap = { vm.swapCalls() },
+                            onManageParticipants = { showParticipantsSheet = true }
+                        )
+                    }
+                }
+
+                Spacer(Modifier.height(18.dp))
+
+                // Pill-shaped end-call action remains prominent without dominating the screen.
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
-                        .matchParentSize()
-                        .zIndex(1f)
-                        .clip(RoundedCornerShape(30.dp))
-                        .clickableNoRipple {
-                            if (isEndingCall) vm.forceEndCall() else vm.hangup()
-                        }
-                ) {
-                    val endCallInk = glassColoredButtonContentColor(EndRed)
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.Center
-                    ) {
-                        Icon(Icons.Default.CallEnd, contentDescription = "End call", tint = endCallInk, modifier = Modifier.size(22.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            text = if (isEndingCall) "Ending…" else "End call",
-                            color = endCallInk,
-                            style = MaterialTheme.typography.titleMedium.copy(letterSpacing = 0.2.sp),
-                            fontWeight = FontWeight.SemiBold
+                        .navigationBarsPadding()
+                        .padding(bottom = 24.dp)
+                        .testTag("end_call_button")
+                        .width(if (isForegroundConference) 190.dp else 160.dp)
+                        .height(60.dp)
+                        .then(
+                            if (isGlass) Modifier else Modifier.clip(RoundedCornerShape(30.dp)).background(EndRed)
                         )
+                ) {
+                    if (isGlass) {
+                        GlassColoredButtonBackdrop(
+                            color = EndRed,
+                            shape = RoundedCornerShape(30.dp),
+                            modifier = Modifier.matchParentSize().zIndex(0f)
+                        )
+                    }
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .matchParentSize()
+                            .zIndex(1f)
+                            .clip(RoundedCornerShape(30.dp))
+                            .clickableNoRipple {
+                                if (isEndingCall) vm.forceEndCall() else vm.hangup()
+                            }
+                    ) {
+                        val endCallInk = glassColoredButtonContentColor(EndRed)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center
+                        ) {
+                            Icon(Icons.Default.CallEnd, contentDescription = "End call", tint = endCallInk, modifier = Modifier.size(22.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = when {
+                                    isEndingCall -> "Ending…"
+                                    isForegroundConference -> "End conference"
+                                    else -> "End call"
+                                },
+                                color = endCallInk,
+                                style = MaterialTheme.typography.titleMedium.copy(letterSpacing = 0.2.sp),
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
                     }
                 }
             }
         }
+
+        if (showAddCallerSheet) {
+            AddCallerSheet(
+                transport = activeSession.transport,
+                currentAccountId = activeSession.accountId,
+                enabledSipAccounts = accounts.filter { it.isEnabled },
+                contacts = contacts,
+                onDialNumber = { number, sipAccountId ->
+                    vm.addParticipantCall(number, sipAccountId)
+                },
+                onDismiss = { showAddCallerSheet = false }
+            )
+        }
+
+        if (showParticipantsSheet) {
+            ConferenceParticipantsSheet(
+                conferenceState = conferenceState,
+                contacts = contacts,
+                cleanUri = { vm.cleanUri(it) },
+                cleanDisplayName = { n, u -> vm.cleanDisplayName(n, u) },
+                onSplitParticipant = { callId -> vm.splitParticipant(callId) },
+                onDropParticipant = { callId -> vm.dropParticipant(callId) },
+                onEndConference = { vm.endConference() },
+                onDismiss = { showParticipantsSheet = false }
+            )
         }
     }
 }
@@ -500,6 +644,9 @@ private fun CallHeader(
     hdBadgeLabel: String? = null,
     isActive: Boolean,
     isOnHold: Boolean = false,
+    isConference: Boolean = false,
+    participantCount: Int = 1,
+    onManageParticipants: () -> Unit = {},
     state: CallState,
     elapsedSeconds: Long,
     audioDeviceMode: AudioDeviceMode,
@@ -582,14 +729,32 @@ private fun CallHeader(
                         // Animated circular ripple around avatar while dialing (before call is received).
                         RippleRings(ringFrameSize = ringFrameSize, innerSize = avatarSize)
                     }
-                    ContactAvatar(
-                        name = avatarName,
-                        photoUri = contactPhotoUri,
-                        size = avatarSize,
-                        backgroundColor = avatarColor,
-                        contentColor = Color.White,
-                        modifier = Modifier.border(if (compact) 2.dp else 3.dp, Color.White.copy(alpha = 0.85f), CircleShape)
-                    )
+                    if (isConference) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .size(avatarSize)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.primary)
+                                .border(if (compact) 2.dp else 3.dp, Color.White.copy(alpha = 0.85f), CircleShape)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Groups,
+                                contentDescription = "Conference call",
+                                tint = Color.White,
+                                modifier = Modifier.size(avatarSize * 0.52f)
+                            )
+                        }
+                    } else {
+                        ContactAvatar(
+                            name = avatarName,
+                            photoUri = contactPhotoUri,
+                            size = avatarSize,
+                            backgroundColor = avatarColor,
+                            contentColor = Color.White,
+                            modifier = Modifier.border(if (compact) 2.dp else 3.dp, Color.White.copy(alpha = 0.85f), CircleShape)
+                        )
+                    }
                 }
                 Spacer(Modifier.height(if (compact) 6.dp else 10.dp))
             } else {
@@ -611,7 +776,10 @@ private fun CallHeader(
                 Text(
                     number,
                     style = MaterialTheme.typography.bodyMedium.copy(shadow = textShadow),
-                    color = subtitleColor
+                    color = subtitleColor,
+                    maxLines = 1,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center
                 )
             }
             Spacer(Modifier.height(8.dp))
@@ -636,6 +804,37 @@ private fun CallHeader(
                     )
                     if (!hdBadgeLabel.isNullOrBlank()) {
                         HdAudioBadge(label = hdBadgeLabel, photoMode = photoMode)
+                    }
+                }
+                if (isConference && participantCount >= 2) {
+                    Spacer(Modifier.height(8.dp))
+                    Surface(
+                        onClick = onManageParticipants,
+                        shape = RoundedCornerShape(18.dp),
+                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.32f)),
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("header_manage_conference_button")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Groups,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = "Manage ($participantCount)",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
                     }
                 }
             } else {

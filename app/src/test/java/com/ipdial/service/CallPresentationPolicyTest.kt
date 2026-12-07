@@ -441,4 +441,40 @@ class CallPresentationPolicyTest {
             CallPresentationPolicy.shouldCancelCallNotificationsFromSip(hasActiveSimCall = false)
         )
     }
+
+    @Test
+    fun tracker_keepsMainActivityHostedAcrossSecondLegAndConferenceMerge() {
+        val firstLeg = CallSession(
+            callId = 401,
+            direction = CallDirection.OUTGOING,
+            state = CallState.CONFIRMED,
+            transport = CallTransport.SIM
+        )
+        val secondLeg = CallSession(
+            callId = 402,
+            direction = CallDirection.OUTGOING,
+            state = CallState.CALLING,
+            transport = CallTransport.SIM
+        )
+        val mergedConf = CallSession(
+            callId = 499,
+            direction = CallDirection.OUTGOING,
+            state = CallState.CONFIRMED,
+            transport = CallTransport.SIM,
+            isConference = true,
+            participantCount = 2
+        )
+        CallPresentationTracker.onCallEndedCleanup()
+        CallPresentationTracker.onCallStarted(firstLeg, isMainActivityForeground = true)
+        assertTrue(CallPresentationTracker.isCallHostedInMainActivity(firstLeg))
+
+        // Second leg or synthetic SIM conference started later while hosted remains hosted
+        CallPresentationTracker.onCallStarted(secondLeg, isMainActivityForeground = false)
+        CallPresentationTracker.onCallStarted(mergedConf, isMainActivityForeground = false)
+        assertTrue(CallPresentationTracker.isCallHostedInMainActivity(secondLeg))
+        assertTrue(CallPresentationTracker.isCallHostedInMainActivity(mergedConf))
+
+        CallPresentationTracker.onCallEndedCleanup()
+        assertFalse(CallPresentationTracker.isCallHostedInMainActivity(mergedConf))
+    }
 }
