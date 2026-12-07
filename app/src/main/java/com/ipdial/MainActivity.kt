@@ -4,6 +4,7 @@ import android.Manifest
 import android.app.KeyguardManager
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.media.AudioManager
 import android.os.Build
 import android.os.Bundle
 import android.util.Log
@@ -14,6 +15,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import androidx.compose.animation.AnimatedVisibility
@@ -133,9 +135,11 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.ipdial.R
+import com.ipdial.data.model.AudioDeviceMode
 import com.ipdial.data.model.CallDirection
 import com.ipdial.data.model.CallSession
 import com.ipdial.data.model.CallState
+import com.ipdial.service.CallVolumePolicy
 import com.ipdial.ui.SipViewModel
 import com.ipdial.ui.components.AppMenuBottomSheet
 import com.ipdial.ui.components.FloatingPillNavBar
@@ -295,6 +299,7 @@ class MainActivity : ComponentActivity() {
         }
         com.ipdial.service.SipService.checkRegistration(this)
         val session = currentLiveSession()
+        updateVolumeControlStream(session, vm.audioDeviceMode.value)
         val hostedHere = isCallScreenVisible(session) &&
             com.ipdial.service.CallPresentationTracker.isCallHostedInMainActivity(session)
         when {
@@ -343,11 +348,8 @@ class MainActivity : ComponentActivity() {
             keyCode == android.view.KeyEvent.KEYCODE_VOLUME_DOWN ||
             keyCode == android.view.KeyEvent.KEYCODE_VOLUME_MUTE
         ) {
-            val session = vm.callSession.value
-            val isIncomingRinging = session != null &&
-                session.direction == CallDirection.INCOMING &&
-                (session.state == CallState.INCOMING || session.state == CallState.EARLY)
-            if (isIncomingRinging) {
+            val session = currentLiveSession()
+            if (CallVolumePolicy.isIncomingRinging(session)) {
                 // Silencing the ringtone on volume button press is standard for incoming calls
                 com.ipdial.service.SipService.silenceRinger(this)
                 com.ipdial.service.sim.SimCallManager.silenceRinger()
@@ -356,19 +358,18 @@ class MainActivity : ComponentActivity() {
         return super.onKeyDown(keyCode, event)
     }
 
-    fun updateVolumeControlStream(session: CallSession?) {
-        val isActiveCall = isCallScreenVisible(session)
-        volumeControlStream = if (isActiveCall) {
-            val isIncomingRinging = session?.direction == CallDirection.INCOMING &&
-                (session.state == CallState.INCOMING || session.state == CallState.EARLY)
-            if (isIncomingRinging) {
-                android.media.AudioManager.STREAM_RING
-            } else {
-                android.media.AudioManager.STREAM_VOICE_CALL
-            }
-        } else {
-            android.media.AudioManager.STREAM_MUSIC
-        }
+    private fun isBluetoothScoActive(): Boolean =
+        (getSystemService(AUDIO_SERVICE) as? AudioManager)?.isBluetoothScoOn == true
+
+    fun updateVolumeControlStream(
+        session: CallSession?,
+        audioMode: AudioDeviceMode = vm.audioDeviceMode.value
+    ) {
+        volumeControlStream = CallVolumePolicy.resolveVolumeControlStream(
+            session = session,
+            audioDeviceMode = audioMode,
+            isBluetoothScoOn = isBluetoothScoActive()
+        )
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -388,10 +389,12 @@ class MainActivity : ComponentActivity() {
             applyLockScreenFlags()
         }
 
-        updateVolumeControlStream(currentLiveSession())
+        updateVolumeControlStream(currentLiveSession(), vm.audioDeviceMode.value)
         lifecycleScope.launch {
-            vm.callSession.collect { session ->
-                updateVolumeControlStream(session)
+            combine(vm.callSession, vm.audioDeviceMode) { session, mode ->
+                session to mode
+            }.collect { (session, mode) ->
+                updateVolumeControlStream(session, mode)
             }
         }
         
@@ -404,12 +407,13 @@ class MainActivity : ComponentActivity() {
             val fontMultiplier by vm.fontSizeMultiplier.collectAsState()
 
             val callSession by vm.callSession.collectAsState()
+            val audioDeviceMode by vm.audioDeviceMode.collectAsState()
             val activeScheduledAlert by ScheduledCallAlertState.activeAlert.collectAsState()
             val localView = LocalView.current
 
-            LaunchedEffect(callSession?.callId, callSession?.state, activeScheduledAlert) {
+            LaunchedEffect(callSession?.callId, callSession?.state, audioDeviceMode, activeScheduledAlert) {
                 val activity = localView.context as? MainActivity
-                activity?.updateVolumeControlStream(callSession)
+                activity?.updateVolumeControlStream(callSession, audioDeviceMode)
                 val hostedHere = isCallScreenVisible(callSession) &&
                     com.ipdial.service.CallPresentationTracker.isCallHostedInMainActivity(callSession)
                 when {

@@ -37,12 +37,13 @@ class SipAudioRouter(
     fun routeAudioToDefault() {
         requestAudioFocus()
         val session = SipEngine.callSession.value ?: return
-        if (session.isSpeaker) {
-            routeAudioToSpeaker(true)
-        } else if (isBluetoothConnected()) {
-            routeAudioToBluetooth()
-        } else {
-            routeAudioToEarpiece()
+        val preferred = SipEngine.preferredAudioRoute
+        when {
+            session.isSpeaker || preferred == com.ipdial.data.model.AudioDeviceMode.SPEAKER -> routeAudioToSpeaker(true)
+            preferred == com.ipdial.data.model.AudioDeviceMode.EARPIECE -> routeAudioToEarpiece()
+            preferred == com.ipdial.data.model.AudioDeviceMode.BLUETOOTH && isBluetoothConnected() -> routeAudioToBluetooth()
+            isBluetoothConnected() -> routeAudioToBluetooth()
+            else -> routeAudioToEarpiece()
         }
     }
 

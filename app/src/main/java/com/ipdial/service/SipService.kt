@@ -1172,6 +1172,7 @@ class SipService : Service() {
                         }
                     }
                     ringtonePlayer.stopRingtone()
+                    SipEngine.setPreferredAudioRoute(null)
                     audioRouter.restoreAudio()
 
                     stopCallWakeLockRenewal()
@@ -1300,7 +1301,18 @@ class SipService : Service() {
             audioManager.mode = AudioManager.MODE_IN_COMMUNICATION
         }
         if (stateChanged || speakerChanged) {
-            audioRouter.routeAudioToDefault()
+            if (speakerChanged) {
+                scope.launch {
+                    audioRouter.routeAudioToDefault()
+                    delay(150)
+                    val callId = SipEngine.callSession.value?.callId ?: -1
+                    if (callId >= 0) {
+                        SipEngine.reconnectAudioPathForCall(callId)
+                    }
+                }
+            } else {
+                audioRouter.routeAudioToDefault()
+            }
         }
         wakeLockManager.acquireCallWakeLocks(
             acquireWifi = SipForegroundPolicy.shouldAcquireCallWifiLock(session)

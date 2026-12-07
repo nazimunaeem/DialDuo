@@ -1511,12 +1511,26 @@ class SipViewModel @JvmOverloads constructor(
             AudioDeviceMode.BLUETOOTH -> AudioDeviceMode.EARPIECE
         }
         _sipAudioDeviceMode.value = next
+        SipEngine.setPreferredAudioRoute(next)
+        val speakerChanged = (current == AudioDeviceMode.SPEAKER) != (next == AudioDeviceMode.SPEAKER)
         SipAudioController.setSpeaker(next == AudioDeviceMode.SPEAKER)
         val router = SipEngine.audioRouter
         when (next) {
             AudioDeviceMode.SPEAKER -> router?.routeAudioToSpeaker(true)
             AudioDeviceMode.BLUETOOTH -> router?.routeAudioToBluetooth()
             AudioDeviceMode.EARPIECE -> router?.routeAudioToEarpiece()
+        }
+        // When toggling between Bluetooth and Earpiece, session.isSpeaker stays false, so
+        // SipService's speakerChanged observer does not fire; reconnect the audio bridge after
+        // the OS settles on the new communication device.
+        if (!speakerChanged) {
+            val callId = SipEngine.callSession.value?.callId ?: -1
+            if (callId >= 0) {
+                viewModelScope.launch {
+                    delay(150)
+                    SipEngine.reconnectAudioPathForCall(callId)
+                }
+            }
         }
     }
 

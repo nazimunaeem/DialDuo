@@ -187,6 +187,13 @@ object SipEngine {
         _confirmedAudioRoute.value = route
     }
 
+    @Volatile
+    internal var preferredAudioRoute: AudioDeviceMode? = null
+
+    fun setPreferredAudioRoute(route: AudioDeviceMode?) {
+        preferredAudioRoute = route
+    }
+
     internal val _registrationEvents = MutableSharedFlow<RegistrationEvent>(
         replay = 0,
         extraBufferCapacity = 16,
@@ -1235,6 +1242,7 @@ object SipEngine {
 
     fun forceClearCallSession() {
         disconnectGraceUntilMs = 0L
+        preferredAudioRoute = null
         val session = _callSession.value
         val id = session?.callId ?: -1
         log("forceClearCallSession: clearing session for callId=$id")

@@ -234,19 +234,24 @@ class SipCallDelegate(
                 // Especially important for BUSY (486) and REQUEST TERMINATED (487).
                 scheduleSessionNull(currentCallId, statusCode)
 
-                CoroutineScope(Dispatchers.Main).launch {
-                    try {
-                        audioManager.mode = AudioManager.MODE_NORMAL
-                        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
-                            audioManager.clearCommunicationDevice()
-                        } else {
-                            @Suppress("DEPRECATION")
-                            audioManager.isSpeakerphoneOn = false
+                val resetDelayMs = if (statusCode == 486 || statusCode == 487) 2000L else 500L
+                mainHandler.postDelayed({
+                    if (_callSession.value == null) {
+                        try {
+                            if (audioManager.mode != AudioManager.MODE_NORMAL) {
+                                audioManager.mode = AudioManager.MODE_NORMAL
+                            }
+                            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+                                audioManager.clearCommunicationDevice()
+                            } else {
+                                @Suppress("DEPRECATION")
+                                audioManager.isSpeakerphoneOn = false
+                            }
+                        } catch (e: Throwable) {
+                            log("Failed to reset audio manager: ${e.message}", true)
                         }
-                    } catch (e: Throwable) {
-                        log("Failed to reset audio manager: ${e.message}", true)
                     }
-                }
+                }, resetDelayMs)
 
                 try {
                     synchronized(SipEngine.pjsipLock) {

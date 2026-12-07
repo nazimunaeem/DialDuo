@@ -50,11 +50,13 @@ import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import com.ipdial.ui.screens.hideSoftKeyboard
 import androidx.lifecycle.lifecycleScope
+import com.ipdial.data.model.AudioDeviceMode
 import com.ipdial.data.model.CallDirection
 import com.ipdial.data.model.CallSession
 import com.ipdial.data.model.CallState
 import com.ipdial.service.CallPresentationPolicy
 import com.ipdial.service.CallPresentationTracker
+import com.ipdial.service.CallVolumePolicy
 import com.ipdial.service.IncomingCallPresentationHelper
 import com.ipdial.service.SipEngine
 import com.ipdial.service.SipService
@@ -69,6 +71,7 @@ import com.ipdial.ui.theme.GlassMode
 import com.ipdial.ui.theme.IPDialTheme
 import com.ipdial.ui.theme.LocalGlassMode
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 
 /**
@@ -120,11 +123,13 @@ class CallActivity : ComponentActivity() {
         }
 
         handleCallIntent(intent)
-        updateVolumeControlStream(currentLiveSession())
+        updateVolumeControlStream(currentLiveSession(), vm.audioDeviceMode.value)
 
         lifecycleScope.launch {
-            vm.callSession.collect { session ->
-                updateVolumeControlStream(session)
+            combine(vm.callSession, vm.audioDeviceMode) { session, mode ->
+                session to mode
+            }.collect { (session, mode) ->
+                updateVolumeControlStream(session, mode)
             }
         }
 
@@ -237,6 +242,7 @@ class CallActivity : ComponentActivity() {
         applyCallWindowFlags(turnScreenOn = false)
         hideSystemKeyboard()
         val live = currentLiveSession()
+        updateVolumeControlStream(live, vm.audioDeviceMode.value)
         if (!isSessionLive(live)) {
             closeCallUiAndRestoreOrigin()
         } else if (live != null) {
@@ -284,10 +290,7 @@ class CallActivity : ComponentActivity() {
             keyCode == KeyEvent.KEYCODE_VOLUME_MUTE
         ) {
             val session = currentLiveSession()
-            val isIncomingRinging = session != null &&
-                session.direction == CallDirection.INCOMING &&
-                (session.state == CallState.INCOMING || session.state == CallState.EARLY)
-            if (isIncomingRinging) {
+            if (CallVolumePolicy.isIncomingRinging(session)) {
                 SipService.silenceRinger(this)
                 SimCallManager.silenceRinger()
             }
@@ -328,14 +331,18 @@ class CallActivity : ComponentActivity() {
         window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN)
     }
 
-    private fun updateVolumeControlStream(session: CallSession?) {
-        volumeControlStream = if (isSessionLive(session)) {
-            val isIncomingRinging = session?.direction == CallDirection.INCOMING &&
-                (session.state == CallState.INCOMING || session.state == CallState.EARLY)
-            if (isIncomingRinging) AudioManager.STREAM_RING else AudioManager.STREAM_VOICE_CALL
-        } else {
-            AudioManager.STREAM_MUSIC
-        }
+    private fun isBluetoothScoActive(): Boolean =
+        (getSystemService(AUDIO_SERVICE) as? AudioManager)?.isBluetoothScoOn == true
+
+    private fun updateVolumeControlStream(
+        session: CallSession?,
+        audioMode: AudioDeviceMode = vm.audioDeviceMode.value
+    ) {
+        volumeControlStream = CallVolumePolicy.resolveVolumeControlStream(
+            session = session,
+            audioDeviceMode = audioMode,
+            isBluetoothScoOn = isBluetoothScoActive()
+        )
     }
 
     private fun closeCallUiAndRestoreOrigin() {
