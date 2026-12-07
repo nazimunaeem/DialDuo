@@ -70,6 +70,9 @@ data class SipAccountBalanceState(
     val accountId: String,
     val isLoading: Boolean = false,
     val balanceText: String? = null,
+    val amount: Double? = null,
+    val currency: String = "",
+    val sourceLabel: String = "",
     val errorMessage: String? = null,
     val updatedAtMs: Long = 0L
 )

@@ -70,19 +70,20 @@ fun CallControls(
     val glassMode = LocalGlassMode.current
     val isQuartz = glassMode == GlassMode.Quartz && !photoMode
     val isObsidianGlass = glassMode == GlassMode.Obsidian || (glassMode == GlassMode.Quartz && photoMode)
+    val activeBlue = when {
+        isQuartz || isObsidianGlass -> Color(0xFF2563EB)
+        else -> Color(0xFF2563EB)
+    }
     val activeGreen = when {
-        isQuartz -> Color(0xFF065F46)
-        isObsidianGlass -> Color(0xFF6EE7B7)
+        isQuartz || isObsidianGlass -> Color(0xFF16A34A)
         else -> Color(0xFF35B978)
     }
     val activeAmber = when {
-        isQuartz -> Color(0xFF9A3412)
-        isObsidianGlass -> Color(0xFFFCD34D)
+        isQuartz || isObsidianGlass -> Color(0xFFD97706)
         else -> Color(0xFFF59E0B)
     }
     val activeRed = when {
-        isQuartz -> Color(0xFF9F1239)
-        isObsidianGlass -> Color(0xFFFDA4AF)
+        isQuartz || isObsidianGlass -> Color(0xFFDC2626)
         else -> Color(0xFFE05252)
     }
     Column(
@@ -112,7 +113,7 @@ fun CallControls(
                 icon = if (session.isMuted) Icons.Default.MicOff else Icons.Default.Mic,
                 label = if (session.isMuted) "Unmute" else "Mute",
                 active = session.isMuted,
-                activeColor = activeGreen,
+                activeColor = activeBlue,
                 modifier = Modifier.weight(1f),
                 photoMode = photoMode,
                 onClick = onMute
@@ -203,10 +204,10 @@ fun CallControlButton(
                 GlassBlurredButtonBackdrop(
                     shape = CircleShape,
                     modifier = Modifier.matchParentSize().zIndex(0f),
-                    alpha = if (photoMode) 0.58f else 0.78f,
+                    alpha = if (photoMode) 0.56f else 0.72f,
                     tintColor = activeColor,
                     isActive = active && enabled,
-                    activeTintAlpha = if (label == "Recording") pulse * 0.42f else 0.30f,
+                    activeTintAlpha = if (label == "Recording") (0.48f + pulse * 0.24f) else 0.58f,
                     fillBlurRadius = 11.dp,
                     edgeBlurRadius = 16.dp,
                     rimBlurRadius = 3.dp
@@ -243,6 +244,7 @@ fun CallControlButton(
                     contentDescription = label,
                     tint = when {
                         !enabled -> MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)
+                        active && isGlass -> Color.White
                         active -> activeColor
                         else -> defaultTint
                     },

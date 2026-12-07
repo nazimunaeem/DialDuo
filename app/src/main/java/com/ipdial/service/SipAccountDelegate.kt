@@ -7,6 +7,9 @@ import com.ipdial.data.model.CallSession
 import com.ipdial.data.model.CallState
 import com.ipdial.data.model.RegStatus
 import com.ipdial.data.model.RegistrationEvent
+import com.ipdial.data.sip.MizuBalanceEngine
+import com.ipdial.data.sip.MizuBalanceSource
+import com.ipdial.data.sip.MizuParsedBalance
 import org.pjsip.pjsua2.*
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -22,7 +25,8 @@ class SipAccountDelegate(
     private val _callSession: MutableStateFlow<CallSession?>,
     private val _registrationEvents: MutableSharedFlow<RegistrationEvent>,
     private val onIncomingCall: ((CallSession) -> Unit)?,
-    private val log: (String, Boolean) -> Unit
+    private val log: (String, Boolean) -> Unit,
+    private val onBalanceDetected: (String, MizuParsedBalance) -> Unit = { _, _ -> }
 ) : Account() {
 
     override fun onRegState(prm: OnRegStateParam) {
@@ -78,8 +82,68 @@ class SipAccountDelegate(
                 }
                 log("REG_UPDATE: Account $accountId -> $status (code=$statusCode, reason=$reasonText)", false)
                 _registrationEvents.tryEmit(RegistrationEvent(accountId, status, statusCode, reasonText, regLastErr))
+
+                val regWholeMsg = try {
+                    prm.rdata?.wholeMsg?.takeIf { it.isNotBlank() }
+                } catch (_: Throwable) {
+                    null
+                }
+                val parsedFromRdata = regWholeMsg?.let { msg ->
+                    MizuBalanceEngine.extractFromRawSipMessage(msg, MizuBalanceSource.SIP_REGISTER)
+                }
+                val parsedFromReason = parsedFromRdata ?: listOf(reasonText, aiReason, prmReason)
+                    .firstOrNull { it.isNotBlank() }
+                    ?.let { text ->
+                        MizuBalanceEngine.parseKeyValueSoftswitchBalance(text, MizuBalanceSource.SIP_REGISTER)
+                            ?: if (text.contains("balance", ignoreCase = true) || text.contains("credit", ignoreCase = true)) {
+                                MizuBalanceEngine.parseLabeledBalanceText(text, MizuBalanceSource.SIP_REGISTER)
+                            } else null
+                    }
+                if (parsedFromReason != null) {
+                    onBalanceDetected(accountId, parsedFromReason)
+                }
             } catch (e: Throwable) {
                 log("onRegState failed for account $accountId: ${e.message}", true)
+            }
+        }
+    }
+
+    override fun onMwiInfo(prm: OnMwiInfoParam) {
+        synchronized(SipEngine.pjsipLock) {
+            try {
+                val wholeMsg = try { prm.rdata?.wholeMsg } catch (_: Throwable) { null }
+                val infoLine = try { prm.rdata?.info } catch (_: Throwable) { null }
+                val parsed = wholeMsg?.takeIf { it.isNotBlank() }?.let {
+                    MizuBalanceEngine.extractFromRawSipMessage(it, MizuBalanceSource.SIP_SUBSCRIBE_NOTIFY)
+                } ?: infoLine?.takeIf { it.isNotBlank() }?.let {
+                    MizuBalanceEngine.parseKeyValueSoftswitchBalance(it, MizuBalanceSource.SIP_SUBSCRIBE_NOTIFY)
+                }
+                if (parsed != null) {
+                    onBalanceDetected(accountId, parsed)
+                }
+            } catch (e: Throwable) {
+                log("onMwiInfo balance check failed for $accountId: ${e.message}", false)
+            }
+        }
+    }
+
+    override fun onInstantMessage(prm: OnInstantMessageParam) {
+        synchronized(SipEngine.pjsipLock) {
+            try {
+                val fromUri = try { prm.fromUri.orEmpty() } catch (_: Throwable) { "" }
+                val body = try { prm.msgBody.orEmpty() } catch (_: Throwable) { "" }
+                val wholeMsg = try { prm.rdata?.wholeMsg } catch (_: Throwable) { null }
+                val parsed = wholeMsg?.takeIf { it.isNotBlank() }?.let {
+                    MizuBalanceEngine.extractFromRawSipMessage(it, MizuBalanceSource.SIP_MESSAGE)
+                } ?: body.takeIf { it.isNotBlank() }?.let {
+                    MizuBalanceEngine.parseSystemSipMessageBody(it, fromUri, MizuBalanceSource.SIP_MESSAGE)
+                }
+                if (parsed != null) {
+                    log("SIP MESSAGE balance captured for $accountId from $fromUri: ${parsed.displayText}", false)
+                    onBalanceDetected(accountId, parsed)
+                }
+            } catch (e: Throwable) {
+                log("onInstantMessage balance check failed for $accountId: ${e.message}", false)
             }
         }
     }
@@ -127,11 +191,13 @@ class SipAccountDelegate(
             val call = SipCallDelegate(
                 acct = this,
                 callId = callId,
+                accountId = accountId,
                 callMap = callMap,
                 _callSession = _callSession,
                 audioManager = SipEngine.audioManager,
                 endpoint = { SipEngine.endpoint },
-                log = log
+                log = log,
+                onBalanceDetected = onBalanceDetected
             )
             callMap[callId] = call
 

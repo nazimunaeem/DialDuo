@@ -120,6 +120,7 @@ class AccountRepository(private val context: Context) {
     private val balanceCardOrderKey = stringPreferencesKey("balance_card_order_json")
     private val headerBalanceSelectionsKey = stringPreferencesKey("header_balance_selections_json")
     private val headerBalanceCustomizedKey = booleanPreferencesKey("header_balance_customized")
+    private val sipBalanceCacheKey = stringPreferencesKey("sip_balance_cache_json")
 
     val savedLabels: Flow<List<String>> = context.dataStore.data.map { prefs ->
         val json = prefs[savedLabelsKey] ?: "[]"
@@ -572,6 +573,31 @@ class AccountRepository(private val context: Context) {
         context.dataStore.edit { prefs ->
             prefs[headerBalanceSelectionsKey] = json
             prefs[headerBalanceCustomizedKey] = true
+        }
+    }
+
+    val sipBalanceCache: Flow<Map<String, String>> = context.dataStore.data.map { prefs ->
+        val json = prefs[sipBalanceCacheKey] ?: return@map emptyMap()
+        val type = object : TypeToken<Map<String, String>>() {}.type
+        runCatching { gson.fromJson<Map<String, String>>(json, type) }.getOrNull() ?: emptyMap()
+    }
+
+    suspend fun saveSipBalanceCache(accountId: String, displayText: String) {
+        val id = accountId.trim()
+        val text = displayText.trim()
+        if (id.isEmpty() || text.isEmpty()) return
+        context.dataStore.edit { prefs ->
+            val currentJson = prefs[sipBalanceCacheKey]
+            val type = object : TypeToken<Map<String, String>>() {}.type
+            val existing = if (currentJson.isNullOrBlank()) {
+                emptyMap()
+            } else {
+                runCatching { gson.fromJson<Map<String, String>>(currentJson, type) }.getOrNull() ?: emptyMap()
+            }
+            if (existing[id] == text) return@edit
+            val updated = existing.toMutableMap()
+            updated[id] = text
+            prefs[sipBalanceCacheKey] = gson.toJson(updated)
         }
     }
 

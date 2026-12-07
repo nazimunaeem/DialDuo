@@ -67,6 +67,9 @@ import com.ipdial.data.mybl.MyBlBalanceSummary
 import com.ipdial.data.mybl.MyBlSession
 import com.ipdial.data.mybl.SipAccountBalanceState
 import com.ipdial.data.robi.RobiLineAccount
+import com.ipdial.data.sip.MizuBalanceEngine
+import com.ipdial.data.sip.MizuBalanceSource
+import com.ipdial.data.sip.MizuBalanceTone
 import com.ipdial.data.teletalk.TeletalkLineAccount
 import com.ipdial.ui.SipViewModel
 import com.ipdial.ui.components.DotAmber
@@ -787,11 +790,48 @@ private fun SipAccountBalanceCard(
     }
 
     val balanceRaw = state?.balanceText ?: fallbackBalance
-    val cleanBalance = balanceRaw
-        ?.replace("BDT", "", ignoreCase = true)
-        ?.replace("৳", "")
-        ?.trim()
-        ?.takeIf { it.isNotEmpty() }
+    val parsedBalance = remember(state?.amount, state?.currency, balanceRaw) {
+        when {
+            state?.amount != null -> {
+                MizuBalanceEngine.formatBalanceDisplay(
+                    state.amount,
+                    state.currency,
+                    compact = false
+                ) to MizuBalanceEngine.classifyTone(state.amount)
+            }
+            !balanceRaw.isNullOrBlank() && balanceRaw.trim() != "—" -> {
+                val parsed = MizuBalanceEngine.parseRawBalancePayload(
+                    balanceRaw,
+                    MizuBalanceSource.HTTPS_URL
+                )
+                if (parsed != null) {
+                    parsed.displayText to parsed.tone
+                } else {
+                    balanceRaw.trim() to MizuBalanceTone.NEUTRAL
+                }
+            }
+            else -> null to MizuBalanceTone.NEUTRAL
+        }
+    }
+    val displayBalance = parsedBalance.first
+    val balanceTone = parsedBalance.second
+    val pillColors = when (balanceTone) {
+        MizuBalanceTone.CRITICAL -> Color(0xFFDC2626).copy(alpha = 0.14f) to Color(0xFFDC2626)
+        MizuBalanceTone.LOW -> Color(0xFFD97706).copy(alpha = 0.14f) to Color(0xFFD97706)
+        MizuBalanceTone.NORMAL -> Color(0xFF059669).copy(alpha = 0.14f) to Color(0xFF059669)
+        MizuBalanceTone.NEUTRAL -> {
+            if (displayBalance != null) {
+                MaterialTheme.colorScheme.primary.copy(alpha = 0.12f) to MaterialTheme.colorScheme.primary
+            } else {
+                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f) to MaterialTheme.colorScheme.onSurfaceVariant
+            }
+        }
+    }
+    val subStatusText = when {
+        displayBalance == null && !state?.errorMessage.isNullOrBlank() -> state?.errorMessage
+        displayBalance != null && !state?.sourceLabel.isNullOrBlank() -> state?.sourceLabel
+        else -> null
+    }
 
     val cardShape = RoundedCornerShape(16.dp)
     val accent = MaterialTheme.colorScheme.primary
@@ -888,6 +928,20 @@ private fun SipAccountBalanceCard(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
+
+                if (!subStatusText.isNullOrBlank()) {
+                    Text(
+                        text = subStatusText,
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                        color = if (displayBalance == null && !state?.errorMessage.isNullOrBlank()) {
+                            MaterialTheme.colorScheme.error
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f)
+                        },
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
 
             Spacer(Modifier.height(6.dp))
@@ -899,24 +953,17 @@ private fun SipAccountBalanceCard(
             ) {
                 Surface(
                     shape = RoundedCornerShape(10.dp),
-                    color = if (cleanBalance != null) {
-                        MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
-                    } else {
-                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)
-                    }
+                    color = pillColors.first
                 ) {
                     Text(
-                        text = if (cleanBalance != null) "৳ $cleanBalance" else "—",
+                        text = displayBalance ?: "—",
                         style = MaterialTheme.typography.titleSmall.copy(
                             fontWeight = FontWeight.Bold,
                             fontSize = 14.sp
                         ),
-                        color = if (cleanBalance != null) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
+                        color = pillColors.second,
                         maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                     )
                 }

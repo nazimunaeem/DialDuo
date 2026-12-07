@@ -26,6 +26,7 @@ data class SipAccount(
     val nsEnabled: Boolean = false,  // Noise suppression
     val agcEnabled: Boolean = true,  // Auto gain control
     val ringtoneUri: String? = null,
+    val balanceUrl: String = "",     // Optional Mizu-style HTTPS balance URL template
 ) {
     val displayName: String get() = label.ifBlank { "$username@$domain" }
 }
@@ -130,7 +131,8 @@ fun SipAccount.withSanitizedCodecs(): SipAccount {
         .toSet()
         .ifEmpty { DEFAULT_ENABLED_CODECS }
     val cleanPreferred = codec?.takeIf { it in cleanCodecs }
-    return copy(codec = cleanPreferred, enabledCodecs = cleanCodecs)
+    val cleanBalanceUrl = (balanceUrl as String?).orEmpty()
+    return copy(codec = cleanPreferred, enabledCodecs = cleanCodecs, balanceUrl = cleanBalanceUrl)
 }
 
 enum class RegStatus {

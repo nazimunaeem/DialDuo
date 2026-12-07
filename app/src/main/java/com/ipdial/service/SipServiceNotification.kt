@@ -10,9 +10,27 @@ import android.util.Log
 import androidx.core.app.NotificationCompat
 import com.ipdial.MainActivity
 import com.ipdial.R
+import com.ipdial.data.cirkle.CirkleBalanceParser
+import com.ipdial.data.cirkle.CirkleLineAccount
+import com.ipdial.data.cirkle.CirkleLineUiState
+import com.ipdial.data.gp.GpDashboardParser
+import com.ipdial.data.gp.GpLineAccount
+import com.ipdial.data.gp.GpLineUiState
 import com.ipdial.data.model.CallDirection
 import com.ipdial.data.model.CallSession
 import com.ipdial.data.model.CallState
+import com.ipdial.data.model.HeaderBalanceMetric
+import com.ipdial.data.model.HeaderBalanceResolver
+import com.ipdial.data.model.SipAccount
+import com.ipdial.data.mybl.MyBlBalanceParser
+import com.ipdial.data.mybl.MyBlSession
+import com.ipdial.data.mybl.SipAccountBalanceState
+import com.ipdial.data.robi.RobiLineAccount
+import com.ipdial.data.robi.RobiLineUiState
+import com.ipdial.data.sip.MizuParsedBalance
+import com.ipdial.data.teletalk.TeletalkHtmlParser
+import com.ipdial.data.teletalk.TeletalkLineAccount
+import com.ipdial.data.teletalk.TeletalkLineUiState
 
 const val NOTIF_CHANNEL_SIP = "sip_service_v1"
 // Bump the channel ID so devices that created the previous non-vibrating
@@ -93,20 +111,174 @@ fun createNotificationChannels(context: Context) {
     )
 }
 
-fun buildServiceNotification(context: Context): Notification {
+data class ServiceNotificationBalanceSummary(
+    val collapsedText: String,
+    val expandedLines: List<String>
+)
+
+fun buildServiceNotificationBalanceSummary(
+    accounts: List<SipAccount>,
+    detectedSipBalances: Map<String, MizuParsedBalance>,
+    cachedSipBalances: Map<String, String>,
+    myBlSession: MyBlSession,
+    gpLines: List<GpLineAccount>,
+    robiLines: List<RobiLineAccount>,
+    cirkleLines: List<CirkleLineAccount>,
+    teletalkLines: List<TeletalkLineAccount>,
+    selectedKeys: Set<String> = emptySet(),
+    isCustomized: Boolean = false
+): ServiceNotificationBalanceSummary? {
+    val sipStates = detectedSipBalances.mapValues { (accountId, parsed) ->
+        SipAccountBalanceState(
+            accountId = accountId,
+            isLoading = false,
+            balanceText = parsed.displayText,
+            amount = parsed.amount,
+            currency = parsed.currency,
+            sourceLabel = parsed.source.label,
+            updatedAtMs = parsed.timestampMs
+        )
+    }
+
+    val myBlBalance = if (myBlSession.isSignedIn && myBlSession.lastBalanceJson.isNotBlank()) {
+        MyBlBalanceParser.parseBalanceDetails(
+            jsonBody = myBlSession.lastBalanceJson,
+            fetchedAtMs = myBlSession.lastFetchedAtMs.takeIf { it > 0L } ?: System.currentTimeMillis()
+        )
+    } else null
+
+    val gpStates = gpLines.mapNotNull { line ->
+        val summary = line.lastSummaryJson.takeIf { it.isNotBlank() }?.let {
+            GpDashboardParser.summaryFromJson(it, line.lastFetchedAtMs)
+        } ?: return@mapNotNull null
+        line.id to GpLineUiState(lineId = line.id, summary = summary)
+    }.toMap()
+
+    val robiStates = robiLines.mapNotNull { line ->
+        val summary = line.lastDashboardJson.takeIf { it.isNotBlank() }?.let {
+            CirkleBalanceParser.parseDashboard(
+                jsonBody = it,
+                fetchedAtMs = line.lastFetchedAtMs.takeIf { ts -> ts > 0L } ?: System.currentTimeMillis()
+            )
+        } ?: return@mapNotNull null
+        line.id to RobiLineUiState(lineId = line.id, summary = summary)
+    }.toMap()
+
+    val cirkleStates = cirkleLines.mapNotNull { line ->
+        val summary = line.lastDashboardJson.takeIf { it.isNotBlank() }?.let {
+            CirkleBalanceParser.parseDashboard(
+                jsonBody = it,
+                fetchedAtMs = line.lastFetchedAtMs.takeIf { ts -> ts > 0L } ?: System.currentTimeMillis()
+            )
+        } ?: return@mapNotNull null
+        line.id to CirkleLineUiState(lineId = line.id, summary = summary)
+    }.toMap()
+
+    val teletalkStates = teletalkLines.mapNotNull { line ->
+        val summary = line.lastSummaryJson.takeIf { it.isNotBlank() }?.let {
+            TeletalkHtmlParser.summaryFromJson(it, line.lastFetchedAtMs)
+        } ?: return@mapNotNull null
+        line.id to TeletalkLineUiState(lineId = line.id, summary = summary)
+    }.toMap()
+
+    val groups = HeaderBalanceResolver.buildSourceGroups(
+        accounts = accounts,
+        balances = cachedSipBalances,
+        sipBalanceStates = sipStates,
+        myBlSession = myBlSession,
+        myBlBalance = myBlBalance,
+        gpLines = gpLines,
+        gpStates = gpStates,
+        robiLines = robiLines,
+        robiStates = robiStates,
+        cirkleLines = cirkleLines,
+        cirkleStates = cirkleStates,
+        teletalkLines = teletalkLines,
+        teletalkStates = teletalkStates
+    )
+
+    val duplicateTitles = groups.groupingBy { it.title }.eachCount()
+    val expandedLines = groups.mapNotNull { group ->
+        val validItems = group.items.filter { it.fullValue.isNotBlank() && it.fullValue != "—" }
+        if (validItems.isEmpty()) return@mapNotNull null
+        val metrics = validItems.joinToString(" • ") { item ->
+            if (item.metric == HeaderBalanceMetric.MAIN) item.fullValue
+            else "${item.metric.label}: ${item.fullValue}"
+        }
+        val label = if ((duplicateTitles[group.title] ?: 0) > 1 && group.subtitle.isNotBlank()) {
+            "${group.title} (${group.subtitle})"
+        } else {
+            group.title
+        }
+        "$label: $metrics"
+    }
+
+    if (expandedLines.isEmpty()) return null
+
+    val customizedItems = if (isCustomized && selectedKeys.isNotEmpty()) {
+        HeaderBalanceResolver.resolveSelectedItems(
+            groups = groups,
+            selectedKeys = selectedKeys,
+            isCustomized = true,
+            activeSipAccountId = null
+        ).filter { it.compactValue.isNotBlank() && it.compactValue != "—" }
+    } else emptyList()
+
+    val collapsedItems = if (customizedItems.isNotEmpty()) {
+        customizedItems
+    } else {
+        groups.mapNotNull { group ->
+            group.items.firstOrNull {
+                it.metric == HeaderBalanceMetric.MAIN && it.compactValue.isNotBlank() && it.compactValue != "—"
+            } ?: group.items.firstOrNull { it.compactValue.isNotBlank() && it.compactValue != "—" }
+        }
+    }
+
+    val collapsedText = collapsedItems.joinToString(" • ") { item ->
+        if (item.metric == HeaderBalanceMetric.MAIN) {
+            "${item.shortTag}: ${item.compactValue}"
+        } else {
+            "${item.shortTag} ${item.metric.label}: ${item.compactValue}"
+        }
+    }
+
+    if (collapsedText.isBlank()) return null
+    return ServiceNotificationBalanceSummary(
+        collapsedText = collapsedText,
+        expandedLines = expandedLines
+    )
+}
+
+fun buildServiceNotification(
+    context: Context,
+    balanceSummary: ServiceNotificationBalanceSummary? = null
+): Notification {
     val intent = PendingIntent.getActivity(
         context, 0,
         Intent(context, MainActivity::class.java),
         PendingIntent.FLAG_IMMUTABLE
     )
-    val notif = NotificationCompat.Builder(context, NOTIF_CHANNEL_SIP)
+    val builder = NotificationCompat.Builder(context, NOTIF_CHANNEL_SIP)
         .setContentTitle(context.getString(R.string.app_name))
-        .setContentText("Ready to receive calls")
         .setSmallIcon(R.drawable.ic_notif_call)
         .setContentIntent(intent)
+        .setOnlyAlertOnce(true)
         .setSilent(true)
         .setOngoing(true)
-        .build()
+
+    if (balanceSummary != null && balanceSummary.collapsedText.isNotBlank()) {
+        builder
+            .setContentText(balanceSummary.collapsedText)
+            .setSubText("Ready to receive calls")
+            .setStyle(
+                NotificationCompat.BigTextStyle()
+                    .bigText(balanceSummary.expandedLines.joinToString("\n"))
+            )
+    } else {
+        builder.setContentText("Ready to receive calls")
+    }
+
+    val notif = builder.build()
     notif.flags = notif.flags or Notification.FLAG_NO_CLEAR
     return notif
 }

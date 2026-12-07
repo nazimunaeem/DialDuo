@@ -12,6 +12,9 @@ import com.ipdial.data.mybl.MyBlSession
 import com.ipdial.data.mybl.SipAccountBalanceState
 import com.ipdial.data.robi.RobiLineAccount
 import com.ipdial.data.robi.RobiLineUiState
+import com.ipdial.data.sip.MizuBalanceEngine
+import com.ipdial.data.sip.MizuBalanceSource
+import com.ipdial.data.sip.MizuBalanceTone
 import com.ipdial.data.teletalk.TeletalkHtmlParser
 import com.ipdial.data.teletalk.TeletalkLineAccount
 import com.ipdial.data.teletalk.TeletalkLineUiState
@@ -197,15 +200,25 @@ object HeaderBalanceResolver {
         }
 
         accounts.forEach { acc ->
-            val raw = sipBalanceStates[acc.id]?.balanceText
+            val state = sipBalanceStates[acc.id]
+            val raw = state?.balanceText
                 ?: balances[acc.id]
                 ?: balances[acc.username.trim()]
-            val clean = raw
-                ?.replace("BDT", "", ignoreCase = true)
-                ?.replace("৳", "")
-                ?.trim()
-                ?.takeIf { it.isNotEmpty() }
-            val fullVal = if (clean != null) "৳ $clean" else "—"
+            val fullVal = when {
+                state?.amount != null -> MizuBalanceEngine.formatBalanceDisplay(state.amount, state.currency, compact = false)
+                !raw.isNullOrBlank() -> MizuBalanceEngine.formatDisplayStringOrRaw(
+                    rawText = raw,
+                    source = MizuBalanceSource.SIP_RAW_LOG,
+                    fallbackCurrency = if (MizuBalanceEngine.isBillingRestProvider(acc.domain)) "BDT" else "",
+                    compact = false
+                )
+                else -> "—"
+            }
+            val sipAccent = when (MizuBalanceEngine.classifyTone(state?.amount)) {
+                MizuBalanceTone.CRITICAL -> 0xFFDC2626
+                MizuBalanceTone.LOW -> 0xFFD97706
+                else -> ACCENT_SIP
+            }
             val label = acc.displayName
             val tag = label.filter { it.isLetterOrDigit() }.take(3).uppercase().ifBlank { "SIP" }
             val sourceId = "sip:${acc.id}"
@@ -215,10 +228,10 @@ object HeaderBalanceResolver {
                     title = label,
                     shortTag = tag,
                     subtitle = "${acc.username}@${acc.domain}",
-                    accentHex = ACCENT_SIP,
+                    accentHex = sipAccent,
                     isSim = false,
                     items = listOf(
-                        option(sourceId, label, tag, HeaderBalanceMetric.MAIN, fullVal, ACCENT_SIP, isSim = false)
+                        option(sourceId, label, tag, HeaderBalanceMetric.MAIN, fullVal, sipAccent, isSim = false)
                     )
                 )
             )
@@ -287,13 +300,18 @@ object HeaderBalanceResolver {
         }
         return when (metric) {
             HeaderBalanceMetric.MAIN -> {
-                val cleaned = trimmed
-                    .replace("BDT", "", ignoreCase = true)
-                    .replace("Tk.", "", ignoreCase = true)
-                    .replace("TK", "", ignoreCase = true)
-                    .replace("৳", "")
-                    .trim()
-                if (cleaned.isEmpty()) "—" else "৳$cleaned"
+                val parsed = MizuBalanceEngine.parseRawBalancePayload(trimmed, MizuBalanceSource.HTTPS_URL)
+                if (parsed != null) {
+                    MizuBalanceEngine.formatBalanceDisplay(parsed.amount, parsed.currency, compact = true)
+                } else {
+                    val cleaned = trimmed
+                        .replace("BDT", "", ignoreCase = true)
+                        .replace("Tk.", "", ignoreCase = true)
+                        .replace("TK", "", ignoreCase = true)
+                        .replace("৳", "")
+                        .trim()
+                    if (cleaned.isEmpty()) "—" else "৳$cleaned"
+                }
             }
             HeaderBalanceMetric.DATA -> {
                 if (trimmed.contains("unlimited", ignoreCase = true)) return "Unl"

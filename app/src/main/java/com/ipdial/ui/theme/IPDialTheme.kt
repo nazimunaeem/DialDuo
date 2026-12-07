@@ -39,13 +39,20 @@ import androidx.compose.ui.draw.BlurredEdgeTreatment
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.addOutline
 import androidx.compose.ui.graphics.asAndroidPath
+import androidx.compose.ui.graphics.drawOutline
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
@@ -65,6 +72,9 @@ import androidx.compose.ui.window.PopupProperties
 import androidx.compose.ui.zIndex
 import androidx.core.view.WindowInsetsControllerCompat
 import com.ipdial.data.model.ThemeMode
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.sin
 
 enum class GlassMode { None, Obsidian, Quartz }
 val LocalGlassMode = staticCompositionLocalOf { GlassMode.None }
@@ -122,66 +132,66 @@ val DarkColors = darkColorScheme(
     onError            = Color(0xFF680022),
 )
 
-// Quartz: Luminous Light Liquid Glass.
+// Quartz: Luminous Light Frosted Glass with serene sapphire & rose-tinted atmospheric depth.
 private val QuartzColors = lightColorScheme(
-    primary                 = Color(0xFF007AFF),
+    primary                 = Color(0xFF1D6FE8),
     onPrimary               = Color.White,
     primaryContainer        = Color(0xFFDCEBFF),
     onPrimaryContainer      = Color(0xFF062E5C),
-    secondary               = Color(0xFF0EA5E9),
+    secondary               = Color(0xFF2563EB),
     onSecondary             = Color.White,
-    secondaryContainer      = Color(0xFFE0F2FE),
-    onSecondaryContainer    = Color(0xFF0C4A6E),
-    tertiary                = Color(0xFF6366F1),
+    secondaryContainer      = Color(0xFFE0ECFF),
+    onSecondaryContainer    = Color(0xFF0B3B8C),
+    tertiary                = Color(0xFFE11D48),
     onTertiary              = Color.White,
-    tertiaryContainer       = Color(0xFFE0E7FF),
-    onTertiaryContainer     = Color(0xFF312E81),
+    tertiaryContainer       = Color(0xFFFFE4E6),
+    onTertiaryContainer     = Color(0xFF881337),
     background              = Color.Transparent,
     onBackground            = Color(0xFF0F172A),
-    surface                 = Color(0xD6FFFFFF),
+    surface                 = Color(0xADFFFFFF),
     onSurface               = Color(0xFF0F172A),
-    surfaceVariant          = Color(0xCCEAF0F7),
-    onSurfaceVariant        = Color(0xFF475569),
-    surfaceContainerLowest  = Color(0xE6FFFFFF),
-    surfaceContainerLow     = Color(0xCCF8FAFC),
-    surfaceContainer        = Color(0xCCF1F5F9),
-    surfaceContainerHigh    = Color(0xDDE8EEF5),
-    surfaceContainerHighest = Color(0xE6E2E8F0),
-    outline                 = Color(0x330F172A),
-    outlineVariant          = Color(0x1F0F172A),
+    surfaceVariant          = Color(0xA8EAF0F7),
+    onSurfaceVariant        = Color(0xFF334155),
+    surfaceContainerLowest  = Color(0xC8FFFFFF),
+    surfaceContainerLow     = Color(0xB3F8FAFC),
+    surfaceContainer        = Color(0xADF1F5F9),
+    surfaceContainerHigh    = Color(0xBFE8EEF5),
+    surfaceContainerHighest = Color(0xCCE2E8F0),
+    outline                 = Color(0x3D0F172A),
+    outlineVariant          = Color(0x240F172A),
     error                   = Color(0xFFDC2626),
     onError                 = Color.White,
     errorContainer          = Color(0xFFFEE2E2),
     onErrorContainer        = Color(0xFF7F1D1D),
 )
 
-// Obsidian: Deep Dark Liquid Glass.
+// Obsidian: Deep Dark Frosted Glass over serene cobalt-blue & crimson-red layered night depth.
 private val ObsidianColors = darkColorScheme(
-    primary                 = Color(0xFF34C759),
-    onPrimary               = Color(0xFF03230E),
-    primaryContainer        = Color(0xFF143D24),
-    onPrimaryContainer      = Color(0xFFA7F3D0),
+    primary                 = Color(0xFF4F9CF9),
+    onPrimary               = Color(0xFF041D3D),
+    primaryContainer        = Color(0xFF132D4E),
+    onPrimaryContainer      = Color(0xFFBFDBFE),
     secondary               = Color(0xFF38BDF8),
     onSecondary             = Color(0xFF082F49),
-    secondaryContainer      = Color(0xFF12344D),
+    secondaryContainer      = Color(0xFF132C47),
     onSecondaryContainer    = Color(0xFFBAE6FD),
-    tertiary                = Color(0xFFA78BFA),
-    onTertiary              = Color(0xFF2E1065),
-    tertiaryContainer       = Color(0xFF2B224A),
-    onTertiaryContainer     = Color(0xFFDDD6FE),
+    tertiary                = Color(0xFFFB7185),
+    onTertiary              = Color(0xFF4C0519),
+    tertiaryContainer       = Color(0xFF4A1525),
+    onTertiaryContainer     = Color(0xFFFFE4E6),
     background              = Color.Transparent,
     onBackground            = Color(0xFFF8FAFC),
-    surface                 = Color(0xCC161B22),
+    surface                 = Color(0x88141E2E),
     onSurface               = Color(0xFFF8FAFC),
-    surfaceVariant          = Color(0xCC222933),
-    onSurfaceVariant        = Color(0xFFCBD5E1),
-    surfaceContainerLowest  = Color(0xB30F141B),
-    surfaceContainerLow     = Color(0xCC161B23),
-    surfaceContainer        = Color(0xD91C222B),
-    surfaceContainerHigh    = Color(0xE6232A35),
-    surfaceContainerHighest = Color(0xF02B3340),
-    outline                 = Color(0x3DFFFFFF),
-    outlineVariant          = Color(0x24FFFFFF),
+    surfaceVariant          = Color(0x881F2B3D),
+    onSurfaceVariant        = Color(0xFFE2E8F0),
+    surfaceContainerLowest  = Color(0x800B111B),
+    surfaceContainerLow     = Color(0x8C121B28),
+    surfaceContainer        = Color(0x99182232),
+    surfaceContainerHigh    = Color(0xA6202C3F),
+    surfaceContainerHighest = Color(0xB828364C),
+    outline                 = Color(0x4DFFFFFF),
+    outlineVariant          = Color(0x2BFFFFFF),
     error                   = Color(0xFFF87171),
     onError                 = Color(0xFF450A0A),
     errorContainer          = Color(0xFF5C1D24),
@@ -250,49 +260,136 @@ fun themePreviewForMode(mode: ThemeMode, systemDark: Boolean = false): ThemeSche
         ThemeSchemePreview(
             mode = mode,
             label = "Auto Glass",
-            background = Color(0xFF0A0F17),
-            surface = Color(0xD91A212B),
+            background = Color(0xFF08101E),
+            surface = Color(0xA6152236),
             primary = ObsidianColors.primary,
             onSurface = Color(0xFFF8FAFC),
-            onPrimary = Color(0xFF03230E),
-            secondary = Color(0xFF12344D),
-            accent = Color(0xFF283240)
+            onPrimary = Color.White,
+            secondary = Color(0xFF1D4ED8),
+            accent = Color(0xFFBE123C)
         )
     } else {
         ThemeSchemePreview(
             mode = mode,
             label = "Auto Glass",
-            background = Color(0xFFEDF3FA),
-            surface = Color(0xE6FFFFFF),
+            background = Color(0xFFEAF1FB),
+            surface = Color(0xB8FFFFFF),
             primary = QuartzColors.primary,
             onSurface = Color(0xFF0F172A),
             onPrimary = Color.White,
-            secondary = Color(0xFFDCEBFF),
-            accent = Color(0xFFE2E8F0)
+            secondary = Color(0xFFBFDBFE),
+            accent = Color(0xFFFECDD3)
         )
     }
     ThemeMode.Obsidian -> ThemeSchemePreview(
         mode = mode,
         label = "Obsidian",
-        background = Color(0xFF0A0F17),
-        surface = Color(0xD91A212B),
+        background = Color(0xFF08101E),
+        surface = Color(0xA6152236),
         primary = ObsidianColors.primary,
         onSurface = Color(0xFFF8FAFC),
-        onPrimary = Color(0xFF03230E),
-        secondary = Color(0xFF12344D),
-        accent = Color(0xFF283240)
+        onPrimary = Color.White,
+        secondary = Color(0xFF1D4ED8),
+        accent = Color(0xFFBE123C)
     )
     ThemeMode.Quartz -> ThemeSchemePreview(
         mode = mode,
         label = "Quartz",
-        background = Color(0xFFEDF3FA),
-        surface = Color(0xE6FFFFFF),
+        background = Color(0xFFEAF1FB),
+        surface = Color(0xB8FFFFFF),
         primary = QuartzColors.primary,
         onSurface = Color(0xFF0F172A),
         onPrimary = Color.White,
-        secondary = Color(0xFFDCEBFF),
-        accent = Color(0xFFE2E8F0)
+        secondary = Color(0xFFBFDBFE),
+        accent = Color(0xFFFECDD3)
     )
+}
+
+internal const val LIQUID_GLASS_ANGLE_1_DEG = -75f
+internal const val LIQUID_GLASS_ANGLE_2_DEG = -45f
+
+internal fun angledLinearGradientOffsets(
+    width: Float,
+    height: Float,
+    angleDeg: Float
+): Pair<Offset, Offset> {
+    if (width <= 0f || height <= 0f) return Offset.Zero to Offset.Zero
+    val rad = Math.toRadians(angleDeg.toDouble())
+    val dx = sin(rad).toFloat()
+    val dy = (-cos(rad)).toFloat()
+    val halfSpan = 0.5f * (abs(width * dx) + abs(height * dy))
+    val cx = width * 0.5f
+    val cy = height * 0.5f
+    return Offset(cx - dx * halfSpan, cy - dy * halfSpan) to
+        Offset(cx + dx * halfSpan, cy + dy * halfSpan)
+}
+
+private fun insetOutline(outline: Outline, insetPx: Float): Outline = when (outline) {
+    is Outline.Rounded -> {
+        val rr = outline.roundRect
+        val left = rr.left + insetPx
+        val top = rr.top + insetPx
+        val right = (rr.right - insetPx).coerceAtLeast(left)
+        val bottom = (rr.bottom - insetPx).coerceAtLeast(top)
+        Outline.Rounded(
+            RoundRect(
+                left = left,
+                top = top,
+                right = right,
+                bottom = bottom,
+                topLeftCornerRadius = CornerRadius(
+                    (rr.topLeftCornerRadius.x - insetPx).coerceAtLeast(0f),
+                    (rr.topLeftCornerRadius.y - insetPx).coerceAtLeast(0f)
+                ),
+                topRightCornerRadius = CornerRadius(
+                    (rr.topRightCornerRadius.x - insetPx).coerceAtLeast(0f),
+                    (rr.topRightCornerRadius.y - insetPx).coerceAtLeast(0f)
+                ),
+                bottomRightCornerRadius = CornerRadius(
+                    (rr.bottomRightCornerRadius.x - insetPx).coerceAtLeast(0f),
+                    (rr.bottomRightCornerRadius.y - insetPx).coerceAtLeast(0f)
+                ),
+                bottomLeftCornerRadius = CornerRadius(
+                    (rr.bottomLeftCornerRadius.x - insetPx).coerceAtLeast(0f),
+                    (rr.bottomLeftCornerRadius.y - insetPx).coerceAtLeast(0f)
+                )
+            )
+        )
+    }
+    is Outline.Rectangle -> {
+        val r = outline.rect
+        val left = r.left + insetPx
+        val top = r.top + insetPx
+        val right = (r.right - insetPx).coerceAtLeast(left)
+        val bottom = (r.bottom - insetPx).coerceAtLeast(top)
+        Outline.Rectangle(Rect(left, top, right, bottom))
+    }
+    is Outline.Generic -> outline
+}
+
+private fun DrawScope.drawDottedGlassGrid(
+    dotColor: Color,
+    spacingDp: Dp = 30.dp,
+    originOffsetDp: Dp = 2.dp,
+    dotRadiusDp: Dp = 1.dp
+) {
+    val step = spacingDp.toPx()
+    if (step <= 0f) return
+    val origin = originOffsetDp.toPx()
+    val radius = dotRadiusDp.toPx()
+    var y = origin
+    while (y < size.height) {
+        var x = origin
+        while (x < size.width) {
+            drawCircle(
+                color = dotColor,
+                radius = radius,
+                center = Offset(x, y)
+            )
+            x += step
+        }
+        y += step
+    }
 }
 
 @Composable
@@ -305,79 +402,101 @@ fun GlassBackground(mode: GlassMode) {
         val h = size.height
         if (w <= 0f || h <= 0f) return@Canvas
 
-        // Luminous atmospheric canvas backdrop
+        // Serene layered base gradient creating atmospheric depth
         drawRect(
             brush = Brush.linearGradient(
                 colors = if (obsidian) {
-                    listOf(Color(0xFF0D1420), Color(0xFF070A0F), Color(0xFF101926))
+                    listOf(Color(0xFF070D1A), Color(0xFF0A1324), Color(0xFF110D1C))
                 } else {
-                    listOf(Color(0xFFF4F8FC), Color(0xFFEAF1FA), Color(0xFFF6F9FE))
+                    listOf(Color(0xFFEBF3FC), Color(0xFFF1EFF7), Color(0xFFE7EFFA))
                 },
                 start = Offset.Zero,
                 end = Offset(w, h)
             )
         )
 
-        // Top-left cool aura
+        // Upper-left serene sapphire-blue glow (shines softly through frosted cards/buttons)
         drawRect(
             brush = Brush.radialGradient(
                 colors = if (obsidian) {
-                    listOf(Color(0xFF10B981).copy(alpha = 0.22f), Color.Transparent)
+                    listOf(Color(0xFF1D4ED8).copy(alpha = 0.34f), Color.Transparent)
                 } else {
-                    listOf(Color(0xFF38BDF8).copy(alpha = 0.22f), Color.Transparent)
+                    listOf(Color(0xFF3B82F6).copy(alpha = 0.24f), Color.Transparent)
                 },
-                center = Offset(w * 0.14f, h * 0.12f),
-                radius = maxOf(w, h) * 0.62f
+                center = Offset(w * 0.14f, h * 0.14f),
+                radius = maxOf(w, h) * 0.64f
             )
         )
 
-        // Mid-right atmospheric accent glow
+        // Center-right warm ruby/crimson atmospheric depth layer (never overly bright)
         drawRect(
             brush = Brush.radialGradient(
                 colors = if (obsidian) {
-                    listOf(Color(0xFF3B82F6).copy(alpha = 0.20f), Color.Transparent)
+                    listOf(Color(0xFFBE123C).copy(alpha = 0.26f), Color.Transparent)
                 } else {
-                    listOf(Color(0xFF818CF8).copy(alpha = 0.16f), Color.Transparent)
+                    listOf(Color(0xFFE11D48).copy(alpha = 0.15f), Color.Transparent)
                 },
-                center = Offset(w * 0.88f, h * 0.44f),
+                center = Offset(w * 0.86f, h * 0.42f),
                 radius = maxOf(w, h) * 0.58f
             )
         )
 
-        // Bottom-left deep chromatic reflection
+        // Lower-left secondary cobalt & rose-blue chromatic bounce
         drawRect(
             brush = Brush.radialGradient(
                 colors = if (obsidian) {
-                    listOf(Color(0xFF8B5CF6).copy(alpha = 0.14f), Color.Transparent)
+                    listOf(Color(0xFF2563EB).copy(alpha = 0.24f), Color.Transparent)
                 } else {
-                    listOf(Color(0xFF2DD4BF).copy(alpha = 0.15f), Color.Transparent)
+                    listOf(Color(0xFF60A5FA).copy(alpha = 0.20f), Color.Transparent)
                 },
-                center = Offset(w * 0.20f, h * 0.86f),
-                radius = maxOf(w, h) * 0.65f
+                center = Offset(w * 0.22f, h * 0.84f),
+                radius = maxOf(w, h) * 0.62f
             )
         )
 
-        // Soft top-down specular diffusion
+        // Subtle lower-right soft crimson warmth for multi-layer depth
+        drawRect(
+            brush = Brush.radialGradient(
+                colors = if (obsidian) {
+                    listOf(Color(0xFF9F1239).copy(alpha = 0.20f), Color.Transparent)
+                } else {
+                    listOf(Color(0xFFFB7185).copy(alpha = 0.14f), Color.Transparent)
+                },
+                center = Offset(w * 0.78f, h * 0.88f),
+                radius = maxOf(w, h) * 0.50f
+            )
+        )
+
+        // Serene top-down soft diffusion veil keeping foreground contrast effortless
         drawRect(
             brush = Brush.verticalGradient(
                 colors = if (obsidian) {
-                    listOf(Color.White.copy(alpha = 0.04f), Color.Transparent, Color.Black.copy(alpha = 0.20f))
+                    listOf(Color.White.copy(alpha = 0.03f), Color.Transparent, Color.Black.copy(alpha = 0.24f))
                 } else {
-                    listOf(Color.White.copy(alpha = 0.45f), Color.Transparent, Color(0xFFCBD5E1).copy(alpha = 0.14f))
+                    listOf(Color.White.copy(alpha = 0.40f), Color.Transparent, Color(0xFFCBD5E1).copy(alpha = 0.14f))
                 }
             )
+        )
+
+        // Architectural 30dp dotted grid pattern matching SVG #dottedGrid (adapted subtly for Quartz & Obsidian)
+        drawDottedGlassGrid(
+            dotColor = if (obsidian) {
+                Color.White.copy(alpha = 0.075f)
+            } else {
+                Color.Black.copy(alpha = 0.11f)
+            }
         )
     }
 }
 
 fun glassFallbackSurfaceColor(mode: GlassMode): Color = when (mode) {
-    GlassMode.Obsidian -> Color(0xFF0A0F17)
-    GlassMode.Quartz -> Color(0xFFEDF4FC)
+    GlassMode.Obsidian -> Color(0xFF070D1A)
+    GlassMode.Quartz -> Color(0xFFEBF3FC)
     GlassMode.None -> Color.Transparent
 }
 
 /**
- * Heavily frosted, non-transparent blurred atmospheric backdrop for full-screen call overlays
+ * Heavily frosted, layered red-and-blue blurred atmospheric backdrop for full-screen call overlays
  * in Glass themes so underlying UI layers cannot show through sharply or conflict visually.
  */
 @Composable
@@ -389,16 +508,14 @@ fun GlassCallBackdrop(
 
     val obsidian = mode == GlassMode.Obsidian
     Box(modifier = modifier.fillMaxSize()) {
-        // High-opacity frosted scrim over any underlying screen blur
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .background(
-                    if (obsidian) Color(0xEC080D14) else Color(0xECEDF4FC)
+                    if (obsidian) Color(0xEE070C17) else Color(0xECEBF2FB)
                 )
         )
 
-        // Large heavily-blurred atmospheric chromatic orbs
         Canvas(
             modifier = Modifier
                 .fillMaxSize()
@@ -411,60 +528,64 @@ fun GlassCallBackdrop(
             drawRect(
                 brush = Brush.radialGradient(
                     colors = if (obsidian) {
-                        listOf(Color(0xFF10B981).copy(alpha = 0.30f), Color.Transparent)
+                        listOf(Color(0xFF1D4ED8).copy(alpha = 0.36f), Color.Transparent)
                     } else {
-                        listOf(Color(0xFF38BDF8).copy(alpha = 0.30f), Color.Transparent)
+                        listOf(Color(0xFF3B82F6).copy(alpha = 0.28f), Color.Transparent)
                     },
-                    center = Offset(w * 0.16f, h * 0.16f),
-                    radius = maxOf(w, h) * 0.62f
+                    center = Offset(w * 0.18f, h * 0.16f),
+                    radius = maxOf(w, h) * 0.64f
                 )
             )
             drawRect(
                 brush = Brush.radialGradient(
                     colors = if (obsidian) {
-                        listOf(Color(0xFF3B82F6).copy(alpha = 0.28f), Color.Transparent)
+                        listOf(Color(0xFFBE123C).copy(alpha = 0.30f), Color.Transparent)
                     } else {
-                        listOf(Color(0xFF818CF8).copy(alpha = 0.22f), Color.Transparent)
+                        listOf(Color(0xFFE11D48).copy(alpha = 0.18f), Color.Transparent)
                     },
-                    center = Offset(w * 0.86f, h * 0.45f),
+                    center = Offset(w * 0.84f, h * 0.44f),
                     radius = maxOf(w, h) * 0.58f
                 )
             )
             drawRect(
                 brush = Brush.radialGradient(
                     colors = if (obsidian) {
-                        listOf(Color(0xFF8B5CF6).copy(alpha = 0.22f), Color.Transparent)
+                        listOf(Color(0xFF2563EB).copy(alpha = 0.26f), Color.Transparent)
                     } else {
-                        listOf(Color(0xFF2DD4BF).copy(alpha = 0.22f), Color.Transparent)
+                        listOf(Color(0xFF60A5FA).copy(alpha = 0.22f), Color.Transparent)
                     },
-                    center = Offset(w * 0.24f, h * 0.84f),
-                    radius = maxOf(w, h) * 0.65f
+                    center = Offset(w * 0.22f, h * 0.84f),
+                    radius = maxOf(w, h) * 0.64f
                 )
             )
         }
 
-        // Frosted top-down diffusion veil for crisp foreground contrast
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        colors = if (obsidian) {
-                            listOf(
-                                Color.White.copy(alpha = 0.06f),
-                                Color(0xFF0A0F17).copy(alpha = 0.18f),
-                                Color.Black.copy(alpha = 0.34f)
-                            )
-                        } else {
-                            listOf(
-                                Color.White.copy(alpha = 0.48f),
-                                Color(0xFFF3F8FE).copy(alpha = 0.26f),
-                                Color(0xFFDCE7F5).copy(alpha = 0.42f)
-                            )
-                        }
-                    )
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            drawRect(
+                brush = Brush.verticalGradient(
+                    colors = if (obsidian) {
+                        listOf(
+                            Color.White.copy(alpha = 0.04f),
+                            Color(0xFF070D1A).copy(alpha = 0.18f),
+                            Color.Black.copy(alpha = 0.36f)
+                        )
+                    } else {
+                        listOf(
+                            Color.White.copy(alpha = 0.44f),
+                            Color(0xFFF1F6FD).copy(alpha = 0.26f),
+                            Color(0xFFDCE6F4).copy(alpha = 0.40f)
+                        )
+                    }
                 )
-        )
+            )
+            drawDottedGlassGrid(
+                dotColor = if (obsidian) {
+                    Color.White.copy(alpha = 0.04f)
+                } else {
+                    Color.Black.copy(alpha = 0.055f)
+                }
+            )
+        }
     }
 }
 
@@ -482,124 +603,119 @@ private fun resolvePastelGlassSpec(baseColor: Color, isQuartz: Boolean): PastelG
     val b = baseColor.blue
 
     return when {
-        // Green family (Call, Answer, Online) -> luminous saturated emerald glass + crisp sharp glass edge
+        // Green family (Call, Answer, Online) -> rich frosted emerald glass + crisp Fresnel rim + white ink
         g > r * 1.15f && g >= b -> PastelGlassButtonSpec(
             gradientColors = if (isQuartz) {
                 listOf(
-                    Color(0xFF4BE08B).copy(alpha = 0.94f),
-                    Color(0xFF27C86B).copy(alpha = 0.92f),
-                    Color(0xFF16AE58).copy(alpha = 0.93f)
+                    Color(0xFF22C55E).copy(alpha = 0.88f),
+                    Color(0xFF16A34A).copy(alpha = 0.84f),
+                    Color(0xFF0F766E).copy(alpha = 0.88f)
                 )
             } else {
                 listOf(
-                    Color(0xFF5EEB9C).copy(alpha = 0.92f),
-                    Color(0xFF2FD075).copy(alpha = 0.90f),
-                    Color(0xFF1BB75E).copy(alpha = 0.90f)
+                    Color(0xFF22C55E).copy(alpha = 0.82f),
+                    Color(0xFF15803D).copy(alpha = 0.78f),
+                    Color(0xFF065F46).copy(alpha = 0.84f)
                 )
             },
-            shadowColor = Color(0xFF059669).copy(alpha = if (isQuartz) 0.30f else 0.36f),
-            rimColors = if (isQuartz) {
-                listOf(
-                    Color.White.copy(alpha = 0.98f),
-                    Color(0xFF059669).copy(alpha = 0.84f),
-                    Color(0xFF047857).copy(alpha = 0.90f)
-                )
-            } else {
-                listOf(
-                    Color.White.copy(alpha = 0.94f),
-                    Color(0xFF6EE7B7).copy(alpha = 0.78f),
-                    Color(0xFF10B981).copy(alpha = 0.85f)
-                )
-            },
-            innerRimColors = listOf(
-                Color.White.copy(alpha = if (isQuartz) 0.72f else 0.56f),
-                Color.Transparent,
-                Color(0xFFA7F3D0).copy(alpha = 0.42f)
+            shadowColor = Color(0xFF059669).copy(alpha = if (isQuartz) 0.20f else 0.26f),
+            rimColors = listOf(
+                Color.White.copy(alpha = 0.94f),
+                Color(0xFFA7F3D0).copy(alpha = 0.30f),
+                Color(0xFF6EE7B7).copy(alpha = 0.26f),
+                Color.White.copy(alpha = 0.76f)
             ),
-            contentColor = Color(0xFF022C16)
+            innerRimColors = listOf(
+                Color.White.copy(alpha = 0.48f),
+                Color.Transparent,
+                Color(0xFFA7F3D0).copy(alpha = 0.32f)
+            ),
+            contentColor = Color.White
         )
-        // Red / Coral family (End Call, Decline) -> frosted blush-coral gradient + sharp rose glass edge
+        // Red / Crimson family (End Call, Decline) -> rich frosted ruby-crimson glass + crisp Fresnel rim + white ink
         r > g * 1.3f && r > b * 1.15f && g < 0.45f -> PastelGlassButtonSpec(
             gradientColors = if (isQuartz) {
                 listOf(
-                    Color(0xFFFFB3C1).copy(alpha = 0.95f),
-                    Color(0xFFFFCBD6).copy(alpha = 0.92f),
-                    Color(0xFFFFDCE4).copy(alpha = 0.90f)
+                    Color(0xFFEF4444).copy(alpha = 0.88f),
+                    Color(0xFFDC2626).copy(alpha = 0.84f),
+                    Color(0xFFBE123C).copy(alpha = 0.88f)
                 )
             } else {
                 listOf(
-                    Color(0xFFFFACC0).copy(alpha = 0.92f),
-                    Color(0xFFFFC5D2).copy(alpha = 0.89f),
-                    Color(0xFFFFDAE3).copy(alpha = 0.88f)
+                    Color(0xFFE11D48).copy(alpha = 0.84f),
+                    Color(0xFFBE123C).copy(alpha = 0.78f),
+                    Color(0xFF9F1239).copy(alpha = 0.84f)
                 )
             },
-            shadowColor = Color(0xFFF43F5E).copy(alpha = if (isQuartz) 0.24f else 0.30f),
-            rimColors = if (isQuartz) {
-                listOf(
-                    Color.White.copy(alpha = 0.98f),
-                    Color(0xFFE11D48).copy(alpha = 0.48f),
-                    Color(0xFFFB7185).copy(alpha = 0.62f)
-                )
-            } else {
-                listOf(
-                    Color.White.copy(alpha = 0.94f),
-                    Color(0xFFFDA4AF).copy(alpha = 0.62f),
-                    Color.White.copy(alpha = 0.68f)
-                )
-            },
-            innerRimColors = listOf(
-                Color.White.copy(alpha = 0.65f),
-                Color.Transparent,
-                Color(0xFFFFE4E6).copy(alpha = 0.40f)
+            shadowColor = Color(0xFFBE123C).copy(alpha = if (isQuartz) 0.20f else 0.26f),
+            rimColors = listOf(
+                Color.White.copy(alpha = 0.94f),
+                Color(0xFFFDA4AF).copy(alpha = 0.30f),
+                Color(0xFFFECDD3).copy(alpha = 0.24f),
+                Color.White.copy(alpha = 0.76f)
             ),
-            contentColor = Color(0xFF881337)
+            innerRimColors = listOf(
+                Color.White.copy(alpha = 0.46f),
+                Color.Transparent,
+                Color(0xFFFFE4E6).copy(alpha = 0.32f)
+            ),
+            contentColor = Color.White
         )
-        // Warm orange / peach family (Banglalink, Warm actions) -> pastel peach-apricot + crisp glass edge
+        // Warm orange / amber family -> frosted amber-coral glass + crisp Fresnel rim + white ink
         r > 0.7f && g in 0.25f..0.72f && b < 0.35f -> PastelGlassButtonSpec(
             gradientColors = listOf(
-                Color(0xFFFFD8B0).copy(alpha = 0.95f),
-                Color(0xFFFFE4C9).copy(alpha = 0.91f),
-                Color(0xFFFFEFDC).copy(alpha = 0.89f)
+                Color(0xFFF97316).copy(alpha = 0.88f),
+                Color(0xFFEA580C).copy(alpha = 0.84f),
+                Color(0xFFC2410C).copy(alpha = 0.88f)
             ),
-            shadowColor = Color(0xFFF97316).copy(alpha = if (isQuartz) 0.20f else 0.28f),
+            shadowColor = Color(0xFFEA580C).copy(alpha = if (isQuartz) 0.18f else 0.24f),
             rimColors = listOf(
-                Color.White.copy(alpha = 0.96f),
-                Color(0xFFEA580C).copy(alpha = if (isQuartz) 0.45f else 0.55f),
-                Color.White.copy(alpha = 0.72f)
-            ),
-            innerRimColors = listOf(
-                Color.White.copy(alpha = 0.65f),
-                Color.Transparent,
-                Color(0xFFFFEDD5).copy(alpha = 0.40f)
-            ),
-            contentColor = Color(0xFF9A3412)
-        )
-        // Primary / Sky / Periwinkle family -> pastel sky-lavender frosted gradient + crisp glass edge
-        else -> PastelGlassButtonSpec(
-            gradientColors = listOf(
-                Color(0xFFCDE4FF).copy(alpha = 0.95f),
-                Color(0xFFDFEEFF).copy(alpha = 0.91f),
-                Color(0xFFEAE5FF).copy(alpha = 0.89f)
-            ),
-            shadowColor = Color(0xFF3B82F6).copy(alpha = if (isQuartz) 0.24f else 0.30f),
-            rimColors = listOf(
-                Color.White.copy(alpha = 0.96f),
-                Color(0xFF2563EB).copy(alpha = if (isQuartz) 0.42f else 0.52f),
+                Color.White.copy(alpha = 0.94f),
+                Color(0xFFFDBA74).copy(alpha = 0.30f),
+                Color(0xFFFED7AA).copy(alpha = 0.24f),
                 Color.White.copy(alpha = 0.74f)
             ),
             innerRimColors = listOf(
-                Color.White.copy(alpha = 0.68f),
+                Color.White.copy(alpha = 0.44f),
                 Color.Transparent,
-                Color(0xFFDBEAFE).copy(alpha = 0.42f)
+                Color(0xFFFFEDD5).copy(alpha = 0.30f)
             ),
-            contentColor = Color(0xFF1E3A8A)
+            contentColor = Color.White
+        )
+        // Primary / Sapphire Blue family -> rich frosted cobalt-sapphire glass + crisp Fresnel rim + white ink
+        else -> PastelGlassButtonSpec(
+            gradientColors = if (isQuartz) {
+                listOf(
+                    Color(0xFF3B82F6).copy(alpha = 0.88f),
+                    Color(0xFF2563EB).copy(alpha = 0.84f),
+                    Color(0xFF1D4ED8).copy(alpha = 0.88f)
+                )
+            } else {
+                listOf(
+                    Color(0xFF2563EB).copy(alpha = 0.84f),
+                    Color(0xFF1D4ED8).copy(alpha = 0.78f),
+                    Color(0xFF1E3A8A).copy(alpha = 0.84f)
+                )
+            },
+            shadowColor = Color(0xFF1D4ED8).copy(alpha = if (isQuartz) 0.20f else 0.26f),
+            rimColors = listOf(
+                Color.White.copy(alpha = 0.96f),
+                Color(0xFF93C5FD).copy(alpha = 0.32f),
+                Color(0xFFBFDBFE).copy(alpha = 0.26f),
+                Color.White.copy(alpha = 0.78f)
+            ),
+            innerRimColors = listOf(
+                Color.White.copy(alpha = 0.48f),
+                Color.Transparent,
+                Color(0xFFDBEAFE).copy(alpha = 0.32f)
+            ),
+            contentColor = Color.White
         )
     }
 }
 
 /**
- * Returns the crisp, high-contrast foreground icon/label color paired with [GlassColoredButtonBackdrop]
- * so pastel frosted buttons in Glass themes always maintain >= 8:1 contrast.
+ * Returns the crisp, high-contrast foreground icon/label color paired with [GlassColoredButtonBackdrop].
  */
 @Composable
 fun glassColoredButtonContentColor(baseColor: Color): Color {
@@ -609,8 +725,9 @@ fun glassColoredButtonContentColor(baseColor: Color): Color {
 }
 
 /**
- * Minimalist pastel frosted glass button backdrop with soft multi-hue gradient,
- * subtle smooth BlurMaskFilter depth shadow, and delicate light rim (no harsh edges).
+ * Translucent frosted glass button & capsule backdrop inspired by layered red-and-blue Liquid Glass:
+ * fixed -75deg diagonal frosted glaze (--angle-1), soft button-shadow wrap underneath,
+ * and fixed -45deg Fresnel specular edge rim (--angle-2) with inset catchlight.
  */
 @Composable
 fun GlassBlurredButtonBackdrop(
@@ -619,110 +736,99 @@ fun GlassBlurredButtonBackdrop(
     alpha: Float = LocalGlassAlpha.current,
     tintColor: Color? = null,
     isActive: Boolean = false,
-    activeTintAlpha: Float = 0.28f,
+    activeTintAlpha: Float = 0.34f,
     fillBlurRadius: Dp = 10.dp,
-    edgeBlurRadius: Dp = 14.dp,
+    edgeBlurRadius: Dp = 16.dp,
     rimBlurRadius: Dp = 3.dp
 ) {
     val mode = LocalGlassMode.current
     if (mode == GlassMode.None) return
 
     val isQuartz = mode == GlassMode.Quartz
-    val topAlpha = if (isQuartz) (alpha + 0.24f).coerceIn(0.82f, 0.96f) else (alpha * 0.72f).coerceIn(0.36f, 0.62f)
-    val midAlpha = if (isQuartz) (alpha + 0.16f).coerceIn(0.76f, 0.92f) else (alpha * 0.62f).coerceIn(0.30f, 0.54f)
-    val bottomAlpha = if (isQuartz) (alpha + 0.12f).coerceIn(0.72f, 0.90f) else (alpha * 0.56f).coerceIn(0.26f, 0.48f)
+    val topAlpha = if (isQuartz) (alpha + 0.08f).coerceIn(0.62f, 0.78f) else (alpha * 0.78f).coerceIn(0.40f, 0.56f)
+    val midAlpha = if (isQuartz) (alpha - 0.06f).coerceIn(0.48f, 0.66f) else (alpha * 0.60f).coerceIn(0.30f, 0.44f)
+    val bottomAlpha = if (isQuartz) (alpha + 0.02f).coerceIn(0.56f, 0.72f) else (alpha * 0.72f).coerceIn(0.36f, 0.52f)
 
     val activeTint = if (isActive && tintColor != null) tintColor else null
 
-    val frostBrush = if (isQuartz) {
+    val frostColors = if (isQuartz) {
         val c1 = Color(0xFFFFFFFF).copy(alpha = topAlpha)
-        val c2 = Color(0xFFEDF4FF).copy(alpha = midAlpha) // whisper pastel sky
-        val c3 = Color(0xFFF3EEFF).copy(alpha = bottomAlpha) // whisper pastel lavender
+        val c2 = Color(0xFFEAF2FF).copy(alpha = midAlpha)
+        val c3 = Color(0xFFF6EEF6).copy(alpha = bottomAlpha)
         if (activeTint != null) {
-            val blend = (activeTintAlpha * 0.85f).coerceIn(0.18f, 0.42f)
-            Brush.linearGradient(
-                colors = listOf(
-                    lerp(c1, activeTint.copy(alpha = 0.94f), blend * 0.75f),
-                    lerp(c2, activeTint.copy(alpha = 0.92f), blend),
-                    lerp(c3, Color(0xFFEAFBF5).copy(alpha = 0.90f), blend * 0.8f)
-                )
+            val blend = (activeTintAlpha * 1.15f).coerceIn(0.28f, 0.58f)
+            listOf(
+                lerp(c1, activeTint.copy(alpha = 0.88f), blend * 0.85f),
+                lerp(c2, activeTint.copy(alpha = 0.82f), blend),
+                lerp(c3, activeTint.copy(alpha = 0.86f), blend * 0.75f)
             )
         } else {
-            Brush.linearGradient(colors = listOf(c1, c2, c3))
+            listOf(c1, c2, c3)
         }
     } else {
-        // Luminous airy pastel-frosted mist over Obsidian without heavy dark slabs
-        val c1 = Color(0xFF64748B).copy(alpha = topAlpha)
-        val c2 = Color(0xFF475569).copy(alpha = midAlpha)
-        val c3 = Color(0xFF3B485E).copy(alpha = bottomAlpha)
+        val c1 = Color(0xFF283952).copy(alpha = topAlpha)
+        val c2 = Color(0xFF182438).copy(alpha = midAlpha)
+        val c3 = Color(0xFF24233C).copy(alpha = bottomAlpha)
         if (activeTint != null) {
-            val blend = (activeTintAlpha * 0.95f).coerceIn(0.20f, 0.44f)
-            Brush.linearGradient(
-                colors = listOf(
-                    lerp(c1, activeTint.copy(alpha = 0.55f), blend),
-                    lerp(c2, activeTint.copy(alpha = 0.45f), blend),
-                    lerp(c3, Color(0xFF93C5FD).copy(alpha = 0.28f), 0.35f)
-                )
+            val blend = (activeTintAlpha * 1.25f).coerceIn(0.32f, 0.64f)
+            listOf(
+                lerp(c1, activeTint.copy(alpha = 0.76f), blend),
+                lerp(c2, activeTint.copy(alpha = 0.68f), blend * 0.9f),
+                lerp(c3, activeTint.copy(alpha = 0.74f), blend * 0.8f)
             )
         } else {
-            Brush.linearGradient(
-                colors = listOf(
-                    lerp(c1, Color(0xFF93C5FD).copy(alpha = 0.42f), 0.26f),
-                    lerp(c2, Color(0xFFC4B5FD).copy(alpha = 0.36f), 0.22f),
-                    lerp(c3, Color(0xFF6EE7B7).copy(alpha = 0.30f), 0.16f)
-                )
+            listOf(
+                lerp(c1, Color(0xFF3B82F6).copy(alpha = 0.42f), 0.22f),
+                lerp(c2, Color(0xFF1E293B).copy(alpha = 0.46f), 0.20f),
+                lerp(c3, Color(0xFFE11D48).copy(alpha = 0.30f), 0.16f)
             )
         }
     }
 
-    val sheenBrush = Brush.verticalGradient(
-        colors = listOf(
-            Color.White.copy(alpha = if (isQuartz) 0.52f else 0.16f),
-            Color.Transparent
-        )
-    )
-
     val depthShadowColor = when {
-        activeTint != null -> activeTint.copy(alpha = if (isQuartz) 0.22f else 0.28f)
-        isQuartz -> Color(0xFF94A3B8).copy(alpha = 0.18f)
-        else -> Color(0xFF0F172A).copy(alpha = 0.30f)
+        activeTint != null -> activeTint.copy(alpha = if (isQuartz) 0.18f else 0.24f)
+        isQuartz -> Color(0xFF334155).copy(alpha = 0.13f)
+        else -> Color(0xFF020617).copy(alpha = 0.26f)
     }
 
     val auraGlowColor = when {
         activeTint != null -> activeTint.copy(alpha = if (isQuartz) 0.16f else 0.22f)
-        isQuartz -> Color(0xFFBAE6FD).copy(alpha = 0.22f)
-        else -> Color(0xFF93C5FD).copy(alpha = 0.12f)
+        isQuartz -> Color(0xFF93C5FD).copy(alpha = 0.22f)
+        else -> Color(0xFF60A5FA).copy(alpha = 0.14f)
     }
 
-    val silkyRimBrush = when {
-        activeTint != null -> Brush.linearGradient(
-            colors = listOf(
-                Color.White.copy(alpha = 0.92f),
-                activeTint.copy(alpha = if (isQuartz) 0.42f else 0.55f),
-                Color.White.copy(alpha = 0.62f)
-            )
+    val fresnelRimColors = when {
+        activeTint != null -> listOf(
+            Color.White.copy(alpha = if (isQuartz) 0.96f else 0.84f),
+            activeTint.copy(alpha = if (isQuartz) 0.36f else 0.42f),
+            Color.White.copy(alpha = if (isQuartz) 0.28f else 0.18f),
+            Color.White.copy(alpha = if (isQuartz) 0.82f else 0.62f)
         )
-        isQuartz -> Brush.linearGradient(
-            colors = listOf(
-                Color.White.copy(alpha = 0.95f),
-                Color(0xFFDBEAFE).copy(alpha = 0.55f),
-                Color.White.copy(alpha = 0.72f)
-            )
+        isQuartz -> listOf(
+            Color.White.copy(alpha = 0.96f),
+            Color(0xFFBFDBFE).copy(alpha = 0.42f),
+            Color(0xFFFECDD3).copy(alpha = 0.34f),
+            Color.White.copy(alpha = 0.82f)
         )
-        else -> Brush.linearGradient(
-            colors = listOf(
-                Color.White.copy(alpha = 0.44f),
-                Color(0xFF93C5FD).copy(alpha = 0.22f),
-                Color.White.copy(alpha = 0.28f)
-            )
+        else -> listOf(
+            Color.White.copy(alpha = 0.80f),
+            Color(0xFF93C5FD).copy(alpha = 0.24f),
+            Color(0xFFFDA4AF).copy(alpha = 0.16f),
+            Color.White.copy(alpha = 0.54f)
         )
     }
 
-    val shadowBlur = edgeBlurRadius.coerceIn(8.dp, 16.dp)
-    val rimStroke = (rimBlurRadius.value * 0.26f).coerceIn(0.65f, 0.85f).dp
+    val innerEdgeColors = listOf(
+        Color.White.copy(alpha = if (isQuartz) 0.46f else 0.24f),
+        Color.Transparent,
+        Color.White.copy(alpha = if (isQuartz) 0.30f else 0.14f)
+    )
+
+    val shadowBlur = edgeBlurRadius.coerceIn(11.dp, 18.dp)
+    val rimStroke = (rimBlurRadius.value * 0.36f).coerceIn(0.95f, 1.25f).dp
 
     Box(modifier = modifier) {
-        // Smooth subtle depth shadow + whisper-soft pastel aura behind the button
+        // CSS button-shadow layer
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -743,10 +849,10 @@ fun GlassBlurredButtonBackdrop(
                     val auraPaint = android.graphics.Paint().apply {
                         isAntiAlias = true
                         style = android.graphics.Paint.Style.STROKE
-                        strokeWidth = 2.5.dp.toPx()
+                        strokeWidth = 2.2.dp.toPx()
                         color = auraGlowColor.toArgb()
                         maskFilter = android.graphics.BlurMaskFilter(
-                            (shadowBlur * 0.75f).toPx(),
+                            (shadowBlur * 0.7f).toPx(),
                             android.graphics.BlurMaskFilter.Blur.NORMAL
                         )
                     }
@@ -761,22 +867,74 @@ fun GlassBlurredButtonBackdrop(
                     }
                 }
         )
-        // Frosted pastel body + delicate top sheen + smooth light rim
+        // Frosted glass surface with fixed -75deg (--angle-1) sheen & -45deg (--angle-2) Fresnel rim
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .zIndex(0.5f)
-                .clip(shape)
-                .background(frostBrush, shape)
-                .background(sheenBrush, shape)
-                .border(rimStroke, silkyRimBrush, shape)
+                .drawWithCache {
+                    val outline = shape.createOutline(size, layoutDirection, this)
+                    val (a1Start, a1End) = angledLinearGradientOffsets(
+                        size.width,
+                        size.height,
+                        LIQUID_GLASS_ANGLE_1_DEG
+                    )
+                    val (a2Start, a2End) = angledLinearGradientOffsets(
+                        size.width,
+                        size.height,
+                        LIQUID_GLASS_ANGLE_2_DEG
+                    )
+                    val frostBrush = Brush.linearGradient(
+                        colors = frostColors,
+                        start = a1Start,
+                        end = a1End
+                    )
+                    val sheenBrush = Brush.linearGradient(
+                        0.0f to Color.White.copy(alpha = if (isQuartz) 0.44f else 0.20f),
+                        0.38f to Color.White.copy(alpha = if (isQuartz) 0.08f else 0.04f),
+                        0.72f to Color.Transparent,
+                        1.0f to Color.White.copy(alpha = if (isQuartz) 0.22f else 0.09f),
+                        start = a1Start,
+                        end = a1End
+                    )
+                    val fresnelRimBrush = Brush.linearGradient(
+                        colors = fresnelRimColors,
+                        start = a2Start,
+                        end = a2End
+                    )
+                    val innerEdgeBrush = Brush.linearGradient(
+                        colors = innerEdgeColors,
+                        start = a1Start,
+                        end = a1End
+                    )
+                    val rimPx = rimStroke.toPx()
+                    val innerPx = 0.65.dp.toPx()
+                    val outerOutline = insetOutline(outline, rimPx * 0.5f)
+                    val innerOutline = insetOutline(outline, rimPx + innerPx * 0.5f)
+
+                    onDrawBehind {
+                        drawOutline(outline = outline, brush = frostBrush)
+                        drawOutline(outline = outline, brush = sheenBrush)
+                        drawOutline(
+                            outline = innerOutline,
+                            brush = innerEdgeBrush,
+                            style = Stroke(width = innerPx)
+                        )
+                        drawOutline(
+                            outline = outerOutline,
+                            brush = fresnelRimBrush,
+                            style = Stroke(width = rimPx)
+                        )
+                    }
+                }
         )
     }
 }
 
 /**
- * Pastel frosted glass action button backdrop (e.g. Call, Answer, End Call, Decline)
- * featuring soft pastel gradients, subtle smooth shadow for depth, and light silky edges.
+ * Rich frosted glass action button backdrop (e.g. Call, Answer, End Call, Decline, Primary actions)
+ * preserving distinct action colors with fixed -75deg (--angle-1) sheen, soft button-shadow depth,
+ * and fixed -45deg (--angle-2) dual-rim Fresnel catchlight.
  */
 @Composable
 fun GlassColoredButtonBackdrop(
@@ -784,7 +942,7 @@ fun GlassColoredButtonBackdrop(
     shape: Shape = CircleShape,
     modifier: Modifier = Modifier,
     fillBlurRadius: Dp = 6.dp,
-    edgeBlurRadius: Dp = 14.dp,
+    edgeBlurRadius: Dp = 15.dp,
     rimBlurRadius: Dp = 2.5.dp
 ) {
     val mode = LocalGlassMode.current
@@ -795,21 +953,10 @@ fun GlassColoredButtonBackdrop(
 
     val isQuartz = mode == GlassMode.Quartz
     val spec = resolvePastelGlassSpec(color, isQuartz = isQuartz)
-    val bodyBrush = Brush.linearGradient(colors = spec.gradientColors)
-    val sheenBrush = Brush.verticalGradient(
-        colors = listOf(
-            Color.White.copy(alpha = if (isQuartz) 0.42f else 0.34f),
-            Color.White.copy(alpha = 0.06f),
-            Color.Transparent
-        )
-    )
-    val sharpOuterRimBrush = Brush.linearGradient(colors = spec.rimColors)
-    val innerCatchlightBrush = Brush.linearGradient(colors = spec.innerRimColors)
-    val outerRimWidth = if (isQuartz) 1.4.dp else 1.15.dp
-    val shadowBlur = edgeBlurRadius.coerceIn(10.dp, 18.dp)
+    val outerRimWidth = if (isQuartz) 1.3.dp else 1.2.dp
+    val shadowBlur = edgeBlurRadius.coerceIn(11.dp, 18.dp)
 
     Box(modifier = modifier) {
-        // Subtle smooth ambient depth shadow behind button (zero jagged edges)
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -817,7 +964,7 @@ fun GlassColoredButtonBackdrop(
                 .drawWithCache {
                     val outline = shape.createOutline(size, layoutDirection, this)
                     val path = Path().apply { addOutline(outline) }.asAndroidPath()
-                    val offsetY = 3.dp.toPx()
+                    val offsetY = 2.5.dp.toPx()
                     val shadowPaint = android.graphics.Paint().apply {
                         isAntiAlias = true
                         style = android.graphics.Paint.Style.FILL
@@ -837,27 +984,75 @@ fun GlassColoredButtonBackdrop(
                     }
                 }
         )
-        // Rounded frosted gradient body + dual-layer sharp glass bevel edge
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .zIndex(0.5f)
-                .clip(shape)
-                .background(bodyBrush, shape)
-                .background(sheenBrush, shape)
-                .border(outerRimWidth, sharpOuterRimBrush, shape)
-                .padding(outerRimWidth)
-                .border(0.75.dp, innerCatchlightBrush, shape)
+                .drawWithCache {
+                    val outline = shape.createOutline(size, layoutDirection, this)
+                    val (a1Start, a1End) = angledLinearGradientOffsets(
+                        size.width,
+                        size.height,
+                        LIQUID_GLASS_ANGLE_1_DEG
+                    )
+                    val (a2Start, a2End) = angledLinearGradientOffsets(
+                        size.width,
+                        size.height,
+                        LIQUID_GLASS_ANGLE_2_DEG
+                    )
+                    val bodyBrush = Brush.linearGradient(
+                        colors = spec.gradientColors,
+                        start = a1Start,
+                        end = a1End
+                    )
+                    val sheenBrush = Brush.linearGradient(
+                        0.0f to Color.White.copy(alpha = if (isQuartz) 0.40f else 0.30f),
+                        0.40f to Color.White.copy(alpha = 0.06f),
+                        0.78f to Color.Transparent,
+                        1.0f to Color.White.copy(alpha = 0.16f),
+                        start = a1Start,
+                        end = a1End
+                    )
+                    val sharpOuterRimBrush = Brush.linearGradient(
+                        colors = spec.rimColors,
+                        start = a2Start,
+                        end = a2End
+                    )
+                    val innerCatchlightBrush = Brush.linearGradient(
+                        colors = spec.innerRimColors,
+                        start = a1Start,
+                        end = a1End
+                    )
+                    val rimPx = outerRimWidth.toPx()
+                    val innerPx = 0.7.dp.toPx()
+                    val outerOutline = insetOutline(outline, rimPx * 0.5f)
+                    val innerOutline = insetOutline(outline, rimPx + innerPx * 0.5f)
+
+                    onDrawBehind {
+                        drawOutline(outline = outline, brush = bodyBrush)
+                        drawOutline(outline = outline, brush = sheenBrush)
+                        drawOutline(
+                            outline = innerOutline,
+                            brush = innerCatchlightBrush,
+                            style = Stroke(width = innerPx)
+                        )
+                        drawOutline(
+                            outline = outerOutline,
+                            brush = sharpOuterRimBrush,
+                            style = Stroke(width = rimPx)
+                        )
+                    }
+                }
         )
     }
 }
 
 /**
- * Blurred frosted surface backdrop for cards/headers/floating bars without blurring child text.
+ * Frosted glass card/surface backdrop with serene specular top sheen and Fresnel border.
  */
 @Composable
 fun GlassBlurredSurfaceBackdrop(
-    shape: Shape = RoundedCornerShape(24.dp),
+    shape: Shape = RoundedCornerShape(26.dp),
     modifier: Modifier = Modifier,
     alpha: Float = LocalGlassAlpha.current,
     fillBlurRadius: Dp = 10.dp,
@@ -869,7 +1064,7 @@ fun GlassBlurredSurfaceBackdrop(
         alpha = alpha,
         fillBlurRadius = fillBlurRadius,
         edgeBlurRadius = edgeBlurRadius,
-        rimBlurRadius = 2.5.dp
+        rimBlurRadius = 2.8.dp
     )
 }
 
@@ -997,35 +1192,37 @@ fun GlassAdaptiveButton(
 }
 
 fun glassMenuContainerColor(mode: GlassMode, fallback: Color): Color = when (mode) {
-    GlassMode.Quartz -> Color(0xDDF4F8FD)
-    GlassMode.Obsidian -> Color(0xD6141C26)
+    GlassMode.Quartz -> Color(0xCCF3F7FE)
+    GlassMode.Obsidian -> Color(0xC9111B2B)
     GlassMode.None -> fallback
 }
 
 fun glassMenuScrimColor(mode: GlassMode, fallback: Color): Color = when (mode) {
-    GlassMode.Quartz -> Color(0x360F172A)
-    GlassMode.Obsidian -> Color(0x70000000)
+    GlassMode.Quartz -> Color(0x300F172A)
+    GlassMode.Obsidian -> Color(0x6E020617)
     GlassMode.None -> fallback
 }
 
 fun glassMenuBorderStroke(mode: GlassMode): BorderStroke? = when (mode) {
     GlassMode.Quartz -> BorderStroke(
-        width = 1.dp,
+        width = 1.05.dp,
         brush = Brush.linearGradient(
             colors = listOf(
                 Color.White.copy(alpha = 0.96f),
-                Color(0xFF64748B).copy(alpha = 0.24f),
-                Color.White.copy(alpha = 0.72f)
+                Color(0xFF93C5FD).copy(alpha = 0.34f),
+                Color(0xFFFDA4AF).copy(alpha = 0.24f),
+                Color.White.copy(alpha = 0.80f)
             )
         )
     )
     GlassMode.Obsidian -> BorderStroke(
-        width = 1.dp,
+        width = 1.05.dp,
         brush = Brush.linearGradient(
             colors = listOf(
-                Color.White.copy(alpha = 0.44f),
-                Color.White.copy(alpha = 0.12f),
-                Color.White.copy(alpha = 0.26f)
+                Color.White.copy(alpha = 0.72f),
+                Color(0xFF60A5FA).copy(alpha = 0.20f),
+                Color(0xFFFB7185).copy(alpha = 0.16f),
+                Color.White.copy(alpha = 0.44f)
             )
         )
     )
@@ -1099,68 +1296,70 @@ fun GlassDropdownMenu(
 }
 
 /**
- * Applies smooth frosted glassmorphism (Soft pastel gradient sheen + Subtle depth shadow + Silky light rim).
+ * Applies smooth frosted glassmorphism inspired by layered red-and-blue Liquid Glass cards:
+ * fixed -75deg (--angle-1) frosted glaze + sheen, subtle button-shadow halo,
+ * and fixed -45deg (--angle-2) Fresnel rim.
  */
 @Composable
 fun Modifier.glass(
-    shape: Shape = RoundedCornerShape(16.dp),
-    borderWidth: Dp = 0.8.dp,
+    shape: Shape = RoundedCornerShape(22.dp),
+    borderWidth: Dp = 1.dp,
     alpha: Float = LocalGlassAlpha.current
 ): Modifier {
     val mode = LocalGlassMode.current
     if (mode == GlassMode.None) return this
 
     val isQuartz = mode == GlassMode.Quartz
-    val topAlpha = if (isQuartz) (alpha + 0.22f).coerceAtMost(0.94f) else (alpha * 0.72f).coerceIn(0.32f, 0.62f)
-    val bottomAlpha = if (isQuartz) (alpha + 0.08f).coerceAtMost(0.88f) else (alpha * 0.56f).coerceIn(0.24f, 0.52f)
+    val topAlpha = if (isQuartz) (alpha + 0.08f).coerceIn(0.62f, 0.78f) else (alpha * 0.76f).coerceIn(0.38f, 0.56f)
+    val midAlpha = if (isQuartz) (alpha - 0.05f).coerceIn(0.48f, 0.66f) else (alpha * 0.58f).coerceIn(0.28f, 0.44f)
+    val bottomAlpha = if (isQuartz) (alpha + 0.02f).coerceIn(0.56f, 0.72f) else (alpha * 0.68f).coerceIn(0.34f, 0.50f)
 
-    val frostBrush = if (isQuartz) {
-        Brush.linearGradient(
-            colors = listOf(
-                Color.White.copy(alpha = topAlpha),
-                Color(0xFFEDF5FF).copy(alpha = bottomAlpha),
-                Color(0xFFF3EEFF).copy(alpha = bottomAlpha)
-            )
+    val frostColors = if (isQuartz) {
+        listOf(
+            Color.White.copy(alpha = topAlpha),
+            Color(0xFFEDF4FF).copy(alpha = midAlpha),
+            Color(0xFFF6EEF6).copy(alpha = bottomAlpha)
         )
     } else {
-        Brush.linearGradient(
-            colors = listOf(
-                Color(0xFF475569).copy(alpha = topAlpha),
-                Color(0xFF334155).copy(alpha = bottomAlpha),
-                Color(0xFF283548).copy(alpha = bottomAlpha)
-            )
+        listOf(
+            Color(0xFF27374F).copy(alpha = topAlpha),
+            Color(0xFF172235).copy(alpha = midAlpha),
+            Color(0xFF222139).copy(alpha = bottomAlpha)
         )
     }
 
     val blurryHaloColor = if (isQuartz) {
-        Color(0xFF94A3B8).copy(alpha = 0.16f)
+        Color(0xFF475569).copy(alpha = 0.11f)
     } else {
-        Color(0xFF0F172A).copy(alpha = 0.28f)
+        Color(0xFF020617).copy(alpha = 0.24f)
     }
     val blurryHighlightColor = if (isQuartz) {
-        Color(0xFFBAE6FD).copy(alpha = 0.22f)
+        Color(0xFF93C5FD).copy(alpha = 0.18f)
     } else {
-        Color(0xFF93C5FD).copy(alpha = 0.12f)
+        Color(0xFF60A5FA).copy(alpha = 0.12f)
     }
 
-    val sharpBorderWidth = if (borderWidth > 0.dp) borderWidth.coerceIn(0.65.dp, 0.85.dp) else 0.dp
-    val sharpSpecularBorder = if (isQuartz) {
-        Brush.linearGradient(
-            colors = listOf(
-                Color.White.copy(alpha = 0.94f),
-                Color(0xFFDBEAFE).copy(alpha = 0.52f),
-                Color.White.copy(alpha = 0.72f)
-            )
+    val sharpBorderWidth = if (borderWidth > 0.dp) borderWidth.coerceIn(0.85.dp, 1.25.dp) else 0.dp
+    val specularRimColors = if (isQuartz) {
+        listOf(
+            Color.White.copy(alpha = 0.96f),
+            Color(0xFFBFDBFE).copy(alpha = 0.36f),
+            Color(0xFFFECDD3).copy(alpha = 0.30f),
+            Color.White.copy(alpha = 0.80f)
         )
     } else {
-        Brush.linearGradient(
-            colors = listOf(
-                Color.White.copy(alpha = 0.42f),
-                Color(0xFF93C5FD).copy(alpha = 0.20f),
-                Color.White.copy(alpha = 0.26f)
-            )
+        listOf(
+            Color.White.copy(alpha = 0.74f),
+            Color(0xFF60A5FA).copy(alpha = 0.22f),
+            Color(0xFFFB7185).copy(alpha = 0.16f),
+            Color.White.copy(alpha = 0.48f)
         )
     }
+    val innerCatchlightColors = listOf(
+        Color.White.copy(alpha = if (isQuartz) 0.42f else 0.20f),
+        Color.Transparent,
+        Color.White.copy(alpha = if (isQuartz) 0.22f else 0.10f)
+    )
 
     return this
         .drawWithCache {
@@ -1173,7 +1372,7 @@ fun Modifier.glass(
                 style = android.graphics.Paint.Style.FILL
                 color = blurryHaloColor.toArgb()
                 maskFilter = android.graphics.BlurMaskFilter(
-                    9.dp.toPx(),
+                    12.dp.toPx(),
                     android.graphics.BlurMaskFilter.Blur.NORMAL
                 )
             }
@@ -1183,7 +1382,7 @@ fun Modifier.glass(
                 strokeWidth = 2.dp.toPx()
                 color = blurryHighlightColor.toArgb()
                 maskFilter = android.graphics.BlurMaskFilter(
-                    5.dp.toPx(),
+                    6.dp.toPx(),
                     android.graphics.BlurMaskFilter.Blur.NORMAL
                 )
             }
@@ -1198,12 +1397,63 @@ fun Modifier.glass(
             }
         }
         .clip(shape)
-        .background(frostBrush, shape)
-        .then(
-            if (sharpBorderWidth > 0.dp) {
-                Modifier.border(sharpBorderWidth, sharpSpecularBorder, shape)
-            } else Modifier
-        )
+        .drawWithCache {
+            val outline = shape.createOutline(size, layoutDirection, this)
+            val (a1Start, a1End) = angledLinearGradientOffsets(
+                size.width,
+                size.height,
+                LIQUID_GLASS_ANGLE_1_DEG
+            )
+            val (a2Start, a2End) = angledLinearGradientOffsets(
+                size.width,
+                size.height,
+                LIQUID_GLASS_ANGLE_2_DEG
+            )
+            val frostBrush = Brush.linearGradient(
+                colors = frostColors,
+                start = a1Start,
+                end = a1End
+            )
+            val sheenBrush = Brush.linearGradient(
+                0.0f to Color.White.copy(alpha = if (isQuartz) 0.40f else 0.16f),
+                0.38f to Color.White.copy(alpha = if (isQuartz) 0.08f else 0.03f),
+                0.74f to Color.Transparent,
+                1.0f to Color.White.copy(alpha = if (isQuartz) 0.16f else 0.07f),
+                start = a1Start,
+                end = a1End
+            )
+            val borderPx = sharpBorderWidth.toPx()
+            val innerPx = 0.6.dp.toPx()
+            val outerOutline = insetOutline(outline, borderPx * 0.5f)
+            val innerOutline = insetOutline(outline, borderPx + innerPx * 0.5f)
+            val sharpSpecularBorder = Brush.linearGradient(
+                colors = specularRimColors,
+                start = a2Start,
+                end = a2End
+            )
+            val innerCatchlight = Brush.linearGradient(
+                colors = innerCatchlightColors,
+                start = a1Start,
+                end = a1End
+            )
+
+            onDrawBehind {
+                drawOutline(outline = outline, brush = frostBrush)
+                drawOutline(outline = outline, brush = sheenBrush)
+                if (borderPx > 0f) {
+                    drawOutline(
+                        outline = innerOutline,
+                        brush = innerCatchlight,
+                        style = Stroke(width = innerPx)
+                    )
+                    drawOutline(
+                        outline = outerOutline,
+                        brush = sharpSpecularBorder,
+                        style = Stroke(width = borderPx)
+                    )
+                }
+            }
+        }
 }
 
 /**
@@ -1275,20 +1525,22 @@ fun Modifier.glassBottomPanel(borderWidth: Dp = 0.8.dp): Modifier {
     val fillBrush = if (isQuartz) {
         Brush.verticalGradient(
             colors = listOf(
-                Color.White.copy(alpha = 0.72f),
-                Color(0xFFEEF3FA).copy(alpha = 0.84f)
+                Color.White.copy(alpha = 0.26f),
+                Color(0xFFEAF2FC).copy(alpha = 0.34f),
+                Color(0xFFE2ECF9).copy(alpha = 0.42f)
             )
         )
     } else {
         Brush.verticalGradient(
             colors = listOf(
-                Color(0xFF1A212B).copy(alpha = 0.72f),
-                Color(0xFF10151C).copy(alpha = 0.84f)
+                Color(0xFF162030).copy(alpha = 0.32f),
+                Color(0xFF101827).copy(alpha = 0.40f),
+                Color(0xFF0B121E).copy(alpha = 0.48f)
             )
         )
     }
-    val blurryRimColor = if (isQuartz) Color.White.copy(alpha = 0.75f) else Color.White.copy(alpha = 0.24f)
-    val topRim = if (isQuartz) Color.White.copy(alpha = 0.96f) else Color.White.copy(alpha = 0.34f)
+    val blurryRimColor = if (isQuartz) Color.White.copy(alpha = 0.58f) else Color.White.copy(alpha = 0.24f)
+    val topRim = if (isQuartz) Color.White.copy(alpha = 0.88f) else Color.White.copy(alpha = 0.36f)
     val sharpStroke = borderWidth.coerceAtLeast(0.75.dp)
 
     return this

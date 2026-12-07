@@ -7,6 +7,9 @@ import android.util.Log
 import com.ipdial.data.model.CallDirection
 import com.ipdial.data.model.CallSession
 import com.ipdial.data.model.CallState
+import com.ipdial.data.sip.MizuBalanceEngine
+import com.ipdial.data.sip.MizuBalanceSource
+import com.ipdial.data.sip.MizuParsedBalance
 import com.ipdial.util.DeviceUtil
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -22,11 +25,13 @@ import org.pjsip.pjsua2.*
 class SipCallDelegate(
     acct: Account,
     callId: Int = -1,
+    private val accountId: String = "",
     private val callMap: MutableMap<Int, SipCallDelegate>,
     private val _callSession: MutableStateFlow<CallSession?>,
     private val audioManager: AudioManager,
     private val endpoint: () -> Endpoint?,
-    private val log: (String, Boolean) -> Unit
+    private val log: (String, Boolean) -> Unit,
+    private val onBalanceDetected: (String, MizuParsedBalance) -> Unit = { _, _ -> }
 ) : Call(acct, callId) {
 
     private var _isDeleteScheduled = false
@@ -179,6 +184,7 @@ class SipCallDelegate(
             }
 
             log("Call $currentCallId state changed to ${ci.stateText} (code=${safeStatusCode(ci)}, reason=${ci.lastReason})", false)
+            inspectSipEventForBalance(try { prm.e } catch (_: Throwable) { null }, MizuBalanceSource.SIP_CALL, ci.lastReason)
             val newState = when (ci.state) {
                 pjsip_inv_state.PJSIP_INV_STATE_CALLING -> CallState.CALLING
                 pjsip_inv_state.PJSIP_INV_STATE_INCOMING -> CallState.INCOMING
@@ -425,6 +431,7 @@ class SipCallDelegate(
 
     override fun onCallTsxState(prm: OnCallTsxStateParam) {
         try {
+            inspectSipEventForBalance(try { prm.e } catch (_: Throwable) { null }, MizuBalanceSource.SIP_INFO)
             val currentCallId = try { getId() } catch (_: Throwable) { -1 }
             if (currentCallId != -1) {
                 val callInfo = try { info } catch (_: Throwable) { null }
@@ -653,6 +660,75 @@ class SipCallDelegate(
             }
         } catch (e: Throwable) {
             log("onCallMediaState failed: ${e.message}", true)
+        }
+    }
+
+    override fun onInstantMessage(prm: OnInstantMessageParam) {
+        try {
+            val accId = resolveBalanceAccountId() ?: return
+            val fromUri = try { prm.fromUri.orEmpty() } catch (_: Throwable) { "" }
+            val body = try { prm.msgBody.orEmpty() } catch (_: Throwable) { "" }
+            val wholeMsg = try { prm.rdata?.wholeMsg } catch (_: Throwable) { null }
+            val parsed = wholeMsg?.takeIf { it.isNotBlank() }?.let {
+                MizuBalanceEngine.extractFromRawSipMessage(it, MizuBalanceSource.SIP_MESSAGE)
+            } ?: body.takeIf { it.isNotBlank() }?.let {
+                MizuBalanceEngine.parseSystemSipMessageBody(it, fromUri, MizuBalanceSource.SIP_MESSAGE)
+            }
+            if (parsed != null) {
+                onBalanceDetected(accId, parsed)
+            }
+        } catch (_: Throwable) {}
+    }
+
+    private fun resolveBalanceAccountId(): String? =
+        accountId.takeIf { it.isNotBlank() }
+            ?: _callSession.value?.accountId?.takeIf { it.isNotBlank() }
+
+    private fun inspectSipEventForBalance(
+        event: SipEvent?,
+        defaultSource: MizuBalanceSource,
+        fallbackReason: String? = null
+    ) {
+        val accId = resolveBalanceAccountId() ?: return
+        try {
+            val wholeMsg = extractWholeMsgSafely(event)
+            if (!wholeMsg.isNullOrBlank()) {
+                val src = when {
+                    wholeMsg.startsWith("NOTIFY ", ignoreCase = true) -> MizuBalanceSource.SIP_SUBSCRIBE_NOTIFY
+                    wholeMsg.startsWith("INFO ", ignoreCase = true) -> MizuBalanceSource.SIP_INFO
+                    wholeMsg.startsWith("MESSAGE ", ignoreCase = true) -> MizuBalanceSource.SIP_MESSAGE
+                    else -> defaultSource
+                }
+                val parsed = MizuBalanceEngine.extractFromRawSipMessage(wholeMsg, src)
+                if (parsed != null) {
+                    onBalanceDetected(accId, parsed)
+                    return
+                }
+            }
+            if (!fallbackReason.isNullOrBlank()) {
+                val fromReason = MizuBalanceEngine.parseKeyValueSoftswitchBalance(fallbackReason, defaultSource)
+                if (fromReason != null) {
+                    onBalanceDetected(accId, fromReason)
+                }
+            }
+        } catch (_: Throwable) {}
+    }
+
+    private fun extractWholeMsgSafely(event: SipEvent?): String? {
+        if (event == null) return null
+        return try {
+            when (event.type) {
+                pjsip_event_id_e.PJSIP_EVENT_RX_MSG -> event.body?.rxMsg?.rdata?.wholeMsg
+                pjsip_event_id_e.PJSIP_EVENT_TSX_STATE -> {
+                    val tsxState = event.body?.tsxState
+                    if (tsxState?.type == pjsip_event_id_e.PJSIP_EVENT_RX_MSG) {
+                        tsxState.src?.rdata?.wholeMsg
+                    } else null
+                }
+                else -> null
+            }
+        } catch (_: Throwable) {
+            null
         }
     }
 }

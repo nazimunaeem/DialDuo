@@ -49,10 +49,11 @@ fun SearchBarRow(
     val view = LocalView.current
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
+    val barShape = if (isGlass) RoundedCornerShape(50) else RoundedCornerShape(24.dp)
     Surface(
         modifier = modifier
-            .then(if (isGlass) Modifier.glass(RoundedCornerShape(24.dp)) else Modifier),
-        shape = RoundedCornerShape(24.dp),
+            .then(if (isGlass) Modifier.glass(barShape, borderWidth = 1.05.dp, alpha = 0.64f) else Modifier),
+        shape = barShape,
         color = if (isGlass) Color.Transparent else MaterialTheme.colorScheme.surfaceVariant,
     ) {
         Row(

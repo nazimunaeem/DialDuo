@@ -59,6 +59,9 @@ import com.ipdial.data.model.HeaderBalanceOptionItem
 import com.ipdial.data.model.HeaderBalanceResolver
 import com.ipdial.data.model.RegStatus
 import com.ipdial.data.model.SipAccount
+import com.ipdial.data.sip.MizuBalanceEngine
+import com.ipdial.data.sip.MizuBalanceSource
+import com.ipdial.data.sip.MizuBalanceTone
 import com.ipdial.ui.SipViewModel
 import com.ipdial.ui.screens.balance.HeaderBalancePickerSheet
 import com.ipdial.ui.theme.GlassDropdownMenu
@@ -630,7 +633,39 @@ fun RegStatusIndicator(
 
         if (activeAccount != null && vm != null) {
             val balanceMap by vm.balances.collectAsState()
-            val balance = balanceMap[activeAccount.id]
+            val sipBalanceStates by vm.sipBalanceStates.collectAsState()
+            val sipState = sipBalanceStates[activeAccount.id]
+            val rawBalance = sipState?.balanceText ?: balanceMap[activeAccount.id]
+
+            val (displayBalance, tone) = remember(sipState?.amount, sipState?.currency, rawBalance) {
+                when {
+                    sipState?.amount != null -> {
+                        MizuBalanceEngine.formatBalanceDisplay(
+                            sipState.amount,
+                            sipState.currency,
+                            compact = true
+                        ) to MizuBalanceEngine.classifyTone(sipState.amount)
+                    }
+                    !rawBalance.isNullOrBlank() && rawBalance.trim() != "—" -> {
+                        val parsed = MizuBalanceEngine.parseRawBalancePayload(
+                            rawBalance,
+                            MizuBalanceSource.HTTPS_URL
+                        )
+                        if (parsed != null) {
+                            parsed.compactText to parsed.tone
+                        } else {
+                            rawBalance.trim() to MizuBalanceTone.NEUTRAL
+                        }
+                    }
+                    else -> "..." to MizuBalanceTone.NEUTRAL
+                }
+            }
+            val chipFg = when (tone) {
+                MizuBalanceTone.CRITICAL -> Color(0xFFDC2626)
+                MizuBalanceTone.LOW -> Color(0xFFD97706)
+                MizuBalanceTone.NORMAL -> Color(0xFF059669)
+                MizuBalanceTone.NEUTRAL -> MaterialTheme.colorScheme.primary
+            }
 
             LaunchedEffect(activeAccount.id) {
                 vm.fetchBalance(activeAccount, context)
@@ -640,30 +675,24 @@ fun RegStatusIndicator(
                 modifier = Modifier
                     .padding(top = 1.dp)
                     .clip(RoundedCornerShape(4.dp))
-                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.1f))
+                    .background(chipFg.copy(alpha = 0.12f))
                     .clickable {
                         vm.fetchBalance(activeAccount, context)
                     }
                     .padding(horizontal = 6.dp, vertical = 2.dp)
-                    .widthIn(min = 60.dp),
+                    .widthIn(min = 52.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.Center
             ) {
-                val cleanBalance = (balance ?: "...").replace("BDT", "").replace("৳", "").trim()
                 Text(
-                    text = cleanBalance,
+                    text = displayBalance,
                     style = MaterialTheme.typography.labelSmall.copy(
                         fontSize = 9.sp,
                         fontWeight = FontWeight.Bold
                     ),
-                    color = MaterialTheme.colorScheme.primary,
-                    maxLines = 1
-                )
-                Spacer(Modifier.width(3.dp))
-                Text(
-                    text = "৳",
-                    fontSize = 10.sp,
-                    color = MaterialTheme.colorScheme.primary
+                    color = chipFg,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
         }

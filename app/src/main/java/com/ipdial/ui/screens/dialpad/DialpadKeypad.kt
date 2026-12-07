@@ -273,20 +273,23 @@ fun DialpadKeypad(
             }
         }
     } else {
-        val gridDividerThickness = if (isGlass) 0.5.dp else 1.dp
-        val gridDividerColor = when (glassMode) {
-            GlassMode.Quartz -> Color(0xFF0F172A).copy(alpha = 0.09f)
-            GlassMode.Obsidian -> Color.White.copy(alpha = 0.12f)
-            GlassMode.None -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+        val gridShape = RoundedCornerShape(16.dp)
+        val gridBorderThickness = if (isGlass) 0.85.dp else 0.9.dp
+        val gridBorderColor = when (glassMode) {
+            GlassMode.Quartz -> Color(0xFF0F172A).copy(alpha = 0.18f)
+            GlassMode.Obsidian -> Color.White.copy(alpha = 0.22f)
+            GlassMode.None -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.72f)
         }
+        val rows = keys.chunked(3)
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 0.dp)
+                .padding(horizontal = if (paneWidth != null) 0.dp else 12.dp)
+                .clip(gridShape)
                 .background(if (isGlass) Color.Transparent else MaterialTheme.colorScheme.surface)
+                .border(gridBorderThickness, gridBorderColor, gridShape)
         ) {
-            HorizontalDivider(thickness = gridDividerThickness, color = gridDividerColor)
-            keys.chunked(3).forEach { row ->
+            rows.forEachIndexed { rowIndex, row ->
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -312,14 +315,16 @@ fun DialpadKeypad(
                         )
                         if (colIndex < 2) {
                             VerticalDivider(
-                                thickness = gridDividerThickness,
-                                color = gridDividerColor,
+                                thickness = gridBorderThickness,
+                                color = gridBorderColor,
                                 modifier = Modifier.fillMaxHeight()
                             )
                         }
                     }
                 }
-                HorizontalDivider(thickness = gridDividerThickness, color = gridDividerColor)
+                if (rowIndex < rows.lastIndex) {
+                    HorizontalDivider(thickness = gridBorderThickness, color = gridBorderColor)
+                }
             }
         }
     }
@@ -358,6 +363,7 @@ fun DialKeyRounded(
                 GlassBlurredButtonBackdrop(
                     shape = CircleShape,
                     modifier = Modifier.matchParentSize().zIndex(0f),
+                    alpha = 0.72f,
                     fillBlurRadius = 10.dp,
                     edgeBlurRadius = 14.dp,
                     rimBlurRadius = 3.dp
@@ -446,6 +452,7 @@ fun RotaryKey(
             GlassBlurredButtonBackdrop(
                 shape = CircleShape,
                 modifier = Modifier.matchParentSize().zIndex(0f),
+                alpha = 0.72f,
                 fillBlurRadius = 9.dp,
                 edgeBlurRadius = 13.dp,
                 rimBlurRadius = 3.dp
@@ -519,8 +526,8 @@ fun DialKey(
 ) {
     val glassMode = LocalGlassMode.current
     val glassCellFill = when (glassMode) {
-        GlassMode.Quartz -> Color.White.copy(alpha = 0.16f)
-        GlassMode.Obsidian -> Color.White.copy(alpha = 0.04f)
+        GlassMode.Quartz -> Color.White.copy(alpha = 0.28f)
+        GlassMode.Obsidian -> Color.White.copy(alpha = 0.08f)
         GlassMode.None -> Color.Transparent
     }
     Box(
@@ -589,6 +596,7 @@ fun DialKeyOneHand(
             GlassBlurredButtonBackdrop(
                 shape = shape,
                 modifier = Modifier.matchParentSize().zIndex(0f),
+                alpha = 0.72f,
                 fillBlurRadius = 10.dp,
                 edgeBlurRadius = 14.dp,
                 rimBlurRadius = 3.dp

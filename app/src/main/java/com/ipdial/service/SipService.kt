@@ -21,8 +21,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -130,6 +131,7 @@ class SipService : Service() {
     private var defaultNetworkCallback: ConnectivityManager.NetworkCallback? = null
     private var wakeLockRenewalJob: kotlinx.coroutines.Job? = null
     @Volatile private var lastForegroundSignature: String? = null
+    @Volatile private var latestBalanceSummary: ServiceNotificationBalanceSummary? = null
 
     private lateinit var wakeLockManager: SipWakeLockManager
     private lateinit var ringtonePlayer: SipRingtonePlayer
@@ -322,6 +324,7 @@ class SipService : Service() {
         }
 
         observeCallState()
+        observeBalancesForNotification()
 
         scope.launch {
             while (true) {
@@ -330,6 +333,64 @@ class SipService : Service() {
                     SipEngine.nullSessionIfStale()
                 } catch (_: Throwable) {}
             }
+        }
+    }
+
+    private data class OperatorBalanceSnapshots(
+        val myBlSession: com.ipdial.data.mybl.MyBlSession,
+        val gpLines: List<com.ipdial.data.gp.GpLineAccount>,
+        val robiLines: List<com.ipdial.data.robi.RobiLineAccount>,
+        val cirkleLines: List<com.ipdial.data.cirkle.CirkleLineAccount>,
+        val teletalkLines: List<com.ipdial.data.teletalk.TeletalkLineAccount>
+    )
+
+    private fun observeBalancesForNotification() {
+        scope.launch(Dispatchers.IO) {
+            val sipBalancesFlow = combine(
+                repo.accounts,
+                SipEngine.sipDetectedBalances,
+                repo.sipBalanceCache
+            ) { accounts, detected, cached ->
+                Triple(accounts, detected, cached)
+            }
+            val operatorLinesFlow = combine(
+                repo.myBlSession,
+                repo.gpLines,
+                repo.robiLines,
+                repo.cirkleLines,
+                repo.teletalkLines
+            ) { bl, gp, robi, cirkle, tt ->
+                OperatorBalanceSnapshots(bl, gp, robi, cirkle, tt)
+            }
+            combine(
+                sipBalancesFlow,
+                operatorLinesFlow,
+                repo.headerBalanceSelections,
+                repo.headerBalanceCustomized
+            ) { sipTriple, operators, selections, customized ->
+                sipTriple.second.forEach { (accountId, parsed) ->
+                    if (sipTriple.third[accountId] != parsed.displayText) {
+                        repo.saveSipBalanceCache(accountId, parsed.displayText)
+                    }
+                }
+                buildServiceNotificationBalanceSummary(
+                    accounts = sipTriple.first,
+                    detectedSipBalances = sipTriple.second,
+                    cachedSipBalances = sipTriple.third,
+                    myBlSession = operators.myBlSession,
+                    gpLines = operators.gpLines,
+                    robiLines = operators.robiLines,
+                    cirkleLines = operators.cirkleLines,
+                    teletalkLines = operators.teletalkLines,
+                    selectedKeys = selections,
+                    isCustomized = customized
+                )
+            }
+                .distinctUntilChanged()
+                .collect { summary ->
+                    latestBalanceSummary = summary
+                    syncForegroundNotificationAndType(SipEngine.callSession.value)
+                }
         }
     }
 
@@ -1327,17 +1388,19 @@ class SipService : Service() {
         val mode = SipForegroundPolicy.resolveForegroundMode(session)
         val primaryType = SipForegroundPolicy.resolveForegroundServiceType(mode, Build.VERSION.SDK_INT)
         val fallbackType = SipForegroundPolicy.resolveFallbackForegroundServiceType(mode, Build.VERSION.SDK_INT)
+        val balanceSummary = latestBalanceSummary
         val signature = if (mode == SipForegroundPolicy.ForegroundMode.ACTIVE_CALL && session != null) {
             "$mode|$primaryType|${session.callId}|${session.state}|${session.isOnHold}|${session.remoteDisplayName}"
         } else {
-            "$mode|$primaryType"
+            val balSig = balanceSummary?.let { "${it.collapsedText}|${it.expandedLines.joinToString("\n")}" }.orEmpty()
+            "$mode|$primaryType|$balSig"
         }
         if (!force && signature == lastForegroundSignature) return
 
         val notification = if (mode == SipForegroundPolicy.ForegroundMode.ACTIVE_CALL && session != null) {
             buildOngoingCallNotification(this, session)
         } else {
-            buildServiceNotification(this)
+            buildServiceNotification(this, balanceSummary)
         }
 
         val promoted = startForegroundCompat(notification, primaryType)

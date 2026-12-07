@@ -102,20 +102,20 @@ fun FloatingPillNavBar(
     val borderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.18f)
 
     val activeIndicatorBg = when {
-        isQuartz -> Color.White.copy(alpha = 0.96f)
-        isGlass -> Color.White.copy(alpha = 0.22f)
+        isQuartz -> Color.White.copy(alpha = 0.88f)
+        isGlass -> Color(0xFF2563EB).copy(alpha = 0.42f)
         else -> MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
     }
 
     val activeContentColor = when {
-        isQuartz -> Color(0xFF0058C4)
+        isQuartz -> Color(0xFF1D4ED8)
         isGlass -> Color.White
         else -> MaterialTheme.colorScheme.primary
     }
 
     val inactiveContentColor = when {
-        isQuartz -> Color(0xFF1E293B).copy(alpha = 0.80f)
-        isGlass -> Color.White.copy(alpha = 0.86f)
+        isQuartz -> Color(0xFF1E293B).copy(alpha = 0.85f)
+        isGlass -> Color.White.copy(alpha = 0.88f)
         else -> MaterialTheme.colorScheme.onSurfaceVariant
     }
 
@@ -150,9 +150,9 @@ fun FloatingPillNavBar(
                 GlassBlurredButtonBackdrop(
                     shape = containerShape,
                     modifier = Modifier.matchParentSize().zIndex(0f),
-                    alpha = 0.84f,
+                    alpha = 0.68f,
                     fillBlurRadius = 11.dp,
-                    edgeBlurRadius = 15.dp,
+                    edgeBlurRadius = 16.dp,
                     rimBlurRadius = 3.dp
                 )
             }
@@ -197,35 +197,49 @@ fun FloatingPillNavBar(
                             if (isQuartz) {
                                 Modifier
                                     .shadow(
-                                        elevation = 4.dp,
+                                        elevation = 3.dp,
                                         shape = RoundedCornerShape(22.dp),
-                                        ambientColor = Color(0xFF60A5FA).copy(alpha = 0.18f),
-                                        spotColor = Color(0xFF94A3B8).copy(alpha = 0.16f)
+                                        ambientColor = Color(0xFF3B82F6).copy(alpha = 0.14f),
+                                        spotColor = Color(0xFF64748B).copy(alpha = 0.12f)
                                     )
                                     .clip(RoundedCornerShape(22.dp))
                                     .background(
                                         Brush.linearGradient(
                                             listOf(
-                                                Color.White.copy(alpha = 0.96f),
-                                                Color(0xFFE6F1FF).copy(alpha = 0.94f)
+                                                Color.White.copy(alpha = 0.92f),
+                                                Color(0xFFE5F0FF).copy(alpha = 0.86f)
                                             )
                                         )
                                     )
                                     .border(
-                                        0.75.dp,
-                                        Color(0xFFDBEAFE).copy(alpha = 0.85f),
+                                        0.9.dp,
+                                        Brush.linearGradient(
+                                            listOf(
+                                                Color.White.copy(alpha = 0.98f),
+                                                Color(0xFF93C5FD).copy(alpha = 0.60f),
+                                                Color.White.copy(alpha = 0.80f)
+                                            )
+                                        ),
                                         RoundedCornerShape(22.dp)
                                     )
                             } else if (isGlass) {
                                 Modifier
                                     .clip(RoundedCornerShape(22.dp))
-                                    .background(activeIndicatorBg)
-                                    .border(
-                                        0.75.dp,
+                                    .background(
                                         Brush.linearGradient(
                                             listOf(
-                                                Color.White.copy(alpha = 0.44f),
-                                                Color(0xFF93C5FD).copy(alpha = 0.22f)
+                                                Color(0xFF3B82F6).copy(alpha = 0.44f),
+                                                Color(0xFF1D4ED8).copy(alpha = 0.36f)
+                                            )
+                                        )
+                                    )
+                                    .border(
+                                        0.9.dp,
+                                        Brush.linearGradient(
+                                            listOf(
+                                                Color.White.copy(alpha = 0.72f),
+                                                Color(0xFF60A5FA).copy(alpha = 0.34f),
+                                                Color.White.copy(alpha = 0.46f)
                                             )
                                         ),
                                         RoundedCornerShape(22.dp)
@@ -298,9 +312,9 @@ fun FloatingPillNavBar(
                 GlassBlurredButtonBackdrop(
                     shape = CircleShape,
                     modifier = Modifier.matchParentSize().zIndex(0f),
-                    alpha = 0.80f,
+                    alpha = 0.68f,
                     fillBlurRadius = 11.dp,
-                    edgeBlurRadius = 15.dp,
+                    edgeBlurRadius = 16.dp,
                     rimBlurRadius = 3.dp
                 )
             }

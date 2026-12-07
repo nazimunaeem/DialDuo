@@ -42,6 +42,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
@@ -169,13 +171,13 @@ private fun ThemePreviewCard(
             // Mini phone-style preview
             val previewBgBrush = when {
                 preview.mode == ThemeMode.GlassAuto -> Brush.linearGradient(
-                    colors = listOf(Color(0xFFEDF3FA), Color(0xFF334155), Color(0xFF0A0F17))
+                    colors = listOf(Color(0xFFDBEAFE), Color(0xFF3B82F6), Color(0xFFBE123C), Color(0xFF070D1A))
                 )
                 preview.mode == ThemeMode.Obsidian -> Brush.linearGradient(
-                    colors = listOf(Color(0xFF0D1420), Color(0xFF0A1F2E), Color(0xFF101926))
+                    colors = listOf(Color(0xFF070D1A), Color(0xFF1D4ED8), Color(0xFF9F1239), Color(0xFF0A1324))
                 )
                 preview.mode == ThemeMode.Quartz -> Brush.linearGradient(
-                    colors = listOf(Color(0xFFF4F8FC), Color(0xFFE3EFFC), Color(0xFFF6F9FE))
+                    colors = listOf(Color(0xFFEBF3FC), Color(0xFFDBEAFE), Color(0xFFFFE4E6), Color(0xFFE7EFFA))
                 )
                 else -> Brush.linearGradient(colors = listOf(preview.background, preview.background))
             }
@@ -185,6 +187,28 @@ private fun ThemePreviewCard(
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(12.dp))
                     .background(previewBgBrush)
+                    .then(
+                        if (previewIsGlass) {
+                            val dotColor = if (preview.mode == ThemeMode.Obsidian) {
+                                Color.White.copy(alpha = 0.12f)
+                            } else {
+                                Color.Black.copy(alpha = 0.14f)
+                            }
+                            Modifier.drawBehind {
+                                val step = 9.dp.toPx()
+                                val r = 0.75.dp.toPx()
+                                var y = 2.dp.toPx()
+                                while (y < size.height) {
+                                    var x = 2.dp.toPx()
+                                    while (x < size.width) {
+                                        drawCircle(dotColor, radius = r, center = Offset(x, y))
+                                        x += step
+                                    }
+                                    y += step
+                                }
+                            }
+                        } else Modifier
+                    )
                     .border(
                         width = if (previewIsGlass) 0.75.dp else 1.dp,
                         color = preview.onSurface.copy(alpha = if (previewIsGlass) 0.14f else 0.08f),

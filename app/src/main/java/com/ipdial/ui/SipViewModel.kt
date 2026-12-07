@@ -84,6 +84,9 @@ import com.ipdial.data.scheduler.ScheduledCallAlertService
 import com.ipdial.data.scheduler.ScheduledCallAlertState
 import com.ipdial.data.scheduler.ScheduledCallRepository
 import com.ipdial.data.scheduler.ScheduledCallStatus
+import com.ipdial.data.sip.MizuBalanceEngine
+import com.ipdial.data.sip.MizuBalanceSource
+import com.ipdial.data.sip.MizuParsedBalance
 import com.ipdial.service.SipAudioController
 import com.ipdial.service.SipEngine
 import com.ipdial.service.sim.DefaultDialerHelper
@@ -934,9 +937,29 @@ class SipViewModel @JvmOverloads constructor(
         }
         if (!callUiOnly) {
             viewModelScope.launch {
+                val cachedSip = repo.sipBalanceCache.first()
+                if (cachedSip.isNotEmpty()) {
+                    _balances.update { curr -> cachedSip + curr }
+                }
+            }
+            viewModelScope.launch {
+                SipEngine.sipDetectedBalances.collect { detectedMap ->
+                    detectedMap.forEach { (accountId, parsed) ->
+                        applyParsedSipBalance(accountId, parsed)
+                    }
+                }
+            }
+            viewModelScope.launch {
+                val seenAccountSignatures = mutableMapOf<String, String>()
                 accounts.collect { accList ->
+                    val enabledIds = accList.filter { it.isEnabled }.map { it.id }.toSet()
+                    seenAccountSignatures.keys.retainAll(enabledIds)
                     accList.filter { it.isEnabled }.forEach { acc ->
-                        fetchBalance(acc)
+                        val sig = "${acc.username}|${acc.domain}|${acc.balanceUrl}|${acc.regStatus == RegStatus.REGISTERED}"
+                        if (seenAccountSignatures[acc.id] != sig) {
+                            seenAccountSignatures[acc.id] = sig
+                            fetchBalance(acc)
+                        }
                     }
                 }
             }
@@ -1518,7 +1541,10 @@ class SipViewModel @JvmOverloads constructor(
     }
 
     fun deleteAccount(id: String) = viewModelScope.launch(Dispatchers.IO) {
+        SipEngine.clearSipDetectedBalance(id)
         repo.deleteAccount(id)
+        _sipBalanceStates.update { curr -> curr - id }
+        _balances.update { curr -> curr - id }
     }
 
     fun setDefaultAccount(id: String) = viewModelScope.launch { repo.setDefault(id) }
@@ -2773,16 +2799,62 @@ class SipViewModel @JvmOverloads constructor(
         }
     }
 
+    private fun applyParsedSipBalance(
+        accountId: String,
+        parsed: MizuParsedBalance
+    ) {
+        val displayText = parsed.displayText
+        val username = accounts.value.firstOrNull { it.id == accountId }?.username?.trim().orEmpty()
+        _balances.update { curr ->
+            val next = curr.toMutableMap()
+            next[accountId] = displayText
+            if (username.isNotBlank()) {
+                next[username] = displayText
+            }
+            next
+        }
+        _sipBalanceStates.update { curr ->
+            val existing = curr[accountId]
+            if (existing != null && existing.updatedAtMs > parsed.timestampMs &&
+                parsed.source != MizuBalanceSource.HTTPS_URL &&
+                parsed.source != MizuBalanceSource.BILLING_API
+            ) {
+                curr
+            } else {
+                curr + (accountId to SipAccountBalanceState(
+                    accountId = accountId,
+                    isLoading = false,
+                    balanceText = displayText,
+                    amount = parsed.amount,
+                    currency = parsed.currency,
+                    sourceLabel = parsed.source.label,
+                    errorMessage = null,
+                    updatedAtMs = parsed.timestampMs
+                ))
+            }
+        }
+        if (parsed.source == MizuBalanceSource.HTTPS_URL || parsed.source == MizuBalanceSource.BILLING_API) {
+            SipEngine.reportSipDetectedBalance(accountId, parsed)
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            repo.saveSipBalanceCache(accountId, displayText)
+        }
+    }
+
     fun fetchBalance(account: SipAccount, context: Context? = null) {
         val host = account.domain.trim()
         val username = account.username.trim()
         val password = account.password.trim()
+        val customBalanceUrl = account.balanceUrl.trim()
         if (host.isBlank() || username.isBlank()) {
             _sipBalanceStates.update { curr ->
                 curr + (account.id to SipAccountBalanceState(
                     accountId = account.id,
                     isLoading = false,
                     balanceText = curr[account.id]?.balanceText,
+                    amount = curr[account.id]?.amount,
+                    currency = curr[account.id]?.currency.orEmpty(),
+                    sourceLabel = curr[account.id]?.sourceLabel.orEmpty(),
                     errorMessage = "Missing host or username"
                 ))
             }
@@ -2790,108 +2862,207 @@ class SipViewModel @JvmOverloads constructor(
         }
 
         _sipBalanceStates.update { curr ->
+            val prev = curr[account.id]
             curr + (account.id to SipAccountBalanceState(
                 accountId = account.id,
                 isLoading = true,
-                balanceText = curr[account.id]?.balanceText ?: _balances.value[account.id],
+                balanceText = prev?.balanceText ?: _balances.value[account.id],
+                amount = prev?.amount,
+                currency = prev?.currency.orEmpty(),
+                sourceLabel = prev?.sourceLabel.orEmpty(),
                 errorMessage = null,
-                updatedAtMs = curr[account.id]?.updatedAtMs ?: 0L
+                updatedAtMs = prev?.updatedAtMs ?: 0L
             ))
         }
 
         viewModelScope.launch(Dispatchers.IO) {
-            val endpoints = if (host.contains("amarip") || host == "103.170.231.10") {
-                listOf(
-                    "https://sip.amarip.net/api/mobile/login",
-                    "https://billing.amarip.net/api/mobile/login"
-                )
-            } else {
-                listOf(
-                    "https://billing.webvoice.net/api/mobile/login",
-                    "https://sip.amarip.net/api/mobile/login"
-                )
-            }
-
-            var fetchedBalance: String? = null
+            var parsedResult: MizuParsedBalance? = null
+            var rawFallbackText: String? = null
             var lastError: String? = null
 
-            for (urlString in endpoints) {
-                var conn: java.net.HttpURLConnection? = null
-                try {
-                    conn = java.net.URL(urlString).openConnection() as java.net.HttpURLConnection
-                    conn.requestMethod = "POST"
-                    conn.setRequestProperty("Content-Type", "application/json")
-                    conn.setRequestProperty("Accept", "application/json")
-                    conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 10) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36")
-                    conn.doOutput = true
-                    conn.connectTimeout = 10000
-                    conn.readTimeout = 10000
-
-                    val jsonBody = org.json.JSONObject().apply {
-                        put("username", username)
-                        put("password", password)
-                    }
-
-                    conn.outputStream.use { os ->
-                        os.write(jsonBody.toString().toByteArray(Charsets.UTF_8))
-                    }
-
-                    val responseCode = conn.responseCode
-                    if (responseCode in 200..299) {
-                        val body = conn.inputStream.bufferedReader().use { it.readText() }
-                        android.util.Log.d("SipViewModel", "fetchBalance response from $urlString for $username: $body")
-                        val json = org.json.JSONObject(body)
-                        val dataObj = json.optJSONObject("data")
-                        val clientObj = dataObj?.optJSONObject("client")
-                        val balance = clientObj?.optString("balance_text")
-                            ?.ifBlank { null }
-                            ?: dataObj?.optString("balance_text")
-                            ?.ifBlank { null }
-                            ?: json.optString("balance_text", "")
-
-                        if (balance.isNotBlank()) {
-                            fetchedBalance = balance
-                            android.util.Log.d("SipViewModel", "fetchBalance SUCCEEDED for $username: $balance")
-                            break
+            // 1. Custom Mizu-style HTTPS balance URL template (if configured on account)
+            if (customBalanceUrl.isNotBlank()) {
+                val expanded = MizuBalanceEngine.expandUrlTemplate(customBalanceUrl, account)
+                if (!expanded.startsWith("https://", ignoreCase = true) &&
+                    !expanded.startsWith("http://", ignoreCase = true)
+                ) {
+                    lastError = "Invalid balance URL"
+                } else {
+                    var conn: java.net.HttpURLConnection? = null
+                    try {
+                        conn = java.net.URL(expanded).openConnection() as java.net.HttpURLConnection
+                        conn.requestMethod = "GET"
+                        conn.setRequestProperty("Accept", "application/json, text/plain, */*")
+                        conn.setRequestProperty("User-Agent", "IPDial/2.1 (Android)")
+                        conn.connectTimeout = 10000
+                        conn.readTimeout = 10000
+                        val code = conn.responseCode
+                        if (code in 200..299) {
+                            val body = conn.inputStream.bufferedReader().use { it.readText() }
+                            val parsed = MizuBalanceEngine.parseRawBalancePayload(
+                                payload = body,
+                                source = MizuBalanceSource.HTTPS_URL
+                            )
+                            if (parsed != null) {
+                                parsedResult = parsed
+                            } else {
+                                val trimmed = body.trim()
+                                if (trimmed.isNotBlank() && trimmed.length <= 48 && !trimmed.contains("<html", ignoreCase = true)) {
+                                    rawFallbackText = trimmed
+                                } else {
+                                    lastError = "Unrecognized balance format"
+                                }
+                            }
                         } else {
-                            lastError = "Balance unavailable"
+                            lastError = "HTTP $code"
                         }
-                    } else {
-                        lastError = "HTTP $responseCode"
-                        android.util.Log.w("SipViewModel", "fetchBalance $urlString HTTP $responseCode for $username")
+                    } catch (e: Exception) {
+                        lastError = e.message ?: "Network error"
+                        android.util.Log.e("SipViewModel", "fetchBalance HTTPS URL error: ${e.message}")
+                    } finally {
+                        try { conn?.disconnect() } catch (_: Exception) {}
                     }
-                } catch (e: Exception) {
-                    lastError = e.message ?: "Network error"
-                    android.util.Log.e("SipViewModel", "fetchBalance exception at $urlString: ${e.message}")
-                } finally {
-                    try { conn?.disconnect() } catch (_: Exception) {}
+                }
+            } else if (MizuBalanceEngine.isBillingRestProvider(host)) {
+                // 2. Bangladeshi VoIP billing REST providers (AmarIP / BanglaCall / Webvoice)
+                val endpoints = if (host.contains("amarip", ignoreCase = true) || host == "103.170.231.10") {
+                    listOf(
+                        "https://sip.amarip.net/api/mobile/login",
+                        "https://billing.amarip.net/api/mobile/login"
+                    )
+                } else {
+                    listOf(
+                        "https://billing.webvoice.net/api/mobile/login",
+                        "https://sip.amarip.net/api/mobile/login"
+                    )
+                }
+
+                for (urlString in endpoints) {
+                    var conn: java.net.HttpURLConnection? = null
+                    try {
+                        conn = java.net.URL(urlString).openConnection() as java.net.HttpURLConnection
+                        conn.requestMethod = "POST"
+                        conn.setRequestProperty("Content-Type", "application/json")
+                        conn.setRequestProperty("Accept", "application/json")
+                        conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 10) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36")
+                        conn.doOutput = true
+                        conn.connectTimeout = 10000
+                        conn.readTimeout = 10000
+
+                        val jsonBody = org.json.JSONObject().apply {
+                            put("username", username)
+                            put("password", password)
+                        }
+                        conn.outputStream.use { os ->
+                            os.write(jsonBody.toString().toByteArray(Charsets.UTF_8))
+                        }
+
+                        val responseCode = conn.responseCode
+                        if (responseCode in 200..299) {
+                            val body = conn.inputStream.bufferedReader().use { it.readText() }
+                            val json = org.json.JSONObject(body)
+                            val dataObj = json.optJSONObject("data")
+                            val clientObj = dataObj?.optJSONObject("client")
+                            val balance = clientObj?.optString("balance_text")
+                                ?.ifBlank { null }
+                                ?: dataObj?.optString("balance_text")
+                                    ?.ifBlank { null }
+                                ?: json.optString("balance_text", "")
+
+                            if (balance.isNotBlank()) {
+                                val parsed = MizuBalanceEngine.parseRawBalancePayload(
+                                    payload = balance,
+                                    source = MizuBalanceSource.BILLING_API,
+                                    fallbackCurrency = "BDT"
+                                )
+                                if (parsed != null) {
+                                    parsedResult = parsed
+                                } else {
+                                    rawFallbackText = balance
+                                }
+                                break
+                            } else {
+                                val fallbackParsed = MizuBalanceEngine.parseRawBalancePayload(
+                                    payload = body,
+                                    source = MizuBalanceSource.BILLING_API,
+                                    fallbackCurrency = "BDT"
+                                )
+                                if (fallbackParsed != null) {
+                                    parsedResult = fallbackParsed
+                                    break
+                                } else {
+                                    lastError = "Balance unavailable"
+                                }
+                            }
+                        } else {
+                            lastError = "HTTP $responseCode"
+                            android.util.Log.w("SipViewModel", "fetchBalance $urlString HTTP $responseCode for $username")
+                        }
+                    } catch (e: Exception) {
+                        lastError = e.message ?: "Network error"
+                        android.util.Log.e("SipViewModel", "fetchBalance exception at $urlString: ${e.message}")
+                    } finally {
+                        try { conn?.disconnect() } catch (_: Exception) {}
+                    }
+                }
+            } else {
+                // 3. Universal SIP signaling provider (KS Network, iTelSwitchPlus, VoipSwitch, VOS3000, PortaBilling, Sippy)
+                if (account.isEnabled) {
+                    SipEngine.probeAccountBalance(account.id)
+                }
+                val existingSip = SipEngine.sipDetectedBalances.value[account.id]
+                if (existingSip != null) {
+                    parsedResult = existingSip
+                } else {
+                    delay(700L)
+                    parsedResult = SipEngine.sipDetectedBalances.value[account.id]
                 }
             }
 
             withContext(Dispatchers.Main) {
-                if (fetchedBalance != null) {
-                    val current = _balances.value.toMutableMap()
-                    current[account.id] = fetchedBalance!!
-                    current[username] = fetchedBalance!!
-                    _balances.value = current
-                    _sipBalanceStates.update { curr ->
-                        curr + (account.id to SipAccountBalanceState(
-                            accountId = account.id,
-                            isLoading = false,
-                            balanceText = fetchedBalance,
-                            errorMessage = null,
-                            updatedAtMs = System.currentTimeMillis()
-                        ))
+                val sipFallback = parsedResult ?: SipEngine.sipDetectedBalances.value[account.id]
+                when {
+                    sipFallback != null -> {
+                        applyParsedSipBalance(account.id, sipFallback)
                     }
-                } else {
-                    _sipBalanceStates.update { curr ->
-                        curr + (account.id to SipAccountBalanceState(
-                            accountId = account.id,
-                            isLoading = false,
-                            balanceText = curr[account.id]?.balanceText ?: _balances.value[account.id],
-                            errorMessage = lastError ?: "Balance unavailable",
-                            updatedAtMs = curr[account.id]?.updatedAtMs ?: 0L
-                        ))
+                    rawFallbackText != null -> {
+                        val display = rawFallbackText!!
+                        _balances.update { curr ->
+                            val next = curr.toMutableMap()
+                            next[account.id] = display
+                            next[username] = display
+                            next
+                        }
+                        _sipBalanceStates.update { curr ->
+                            curr + (account.id to SipAccountBalanceState(
+                                accountId = account.id,
+                                isLoading = false,
+                                balanceText = display,
+                                amount = null,
+                                currency = "",
+                                sourceLabel = if (customBalanceUrl.isNotBlank()) MizuBalanceSource.HTTPS_URL.label else MizuBalanceSource.BILLING_API.label,
+                                errorMessage = null,
+                                updatedAtMs = System.currentTimeMillis()
+                            ))
+                        }
+                        viewModelScope.launch(Dispatchers.IO) {
+                            repo.saveSipBalanceCache(account.id, display)
+                        }
+                    }
+                    else -> {
+                        _sipBalanceStates.update { curr ->
+                            val prev = curr[account.id]
+                            curr + (account.id to SipAccountBalanceState(
+                                accountId = account.id,
+                                isLoading = false,
+                                balanceText = prev?.balanceText ?: _balances.value[account.id],
+                                amount = prev?.amount,
+                                currency = prev?.currency.orEmpty(),
+                                sourceLabel = prev?.sourceLabel?.ifBlank { "SIP Signaling" } ?: "SIP Signaling",
+                                errorMessage = lastError,
+                                updatedAtMs = prev?.updatedAtMs ?: 0L
+                            ))
+                        }
                     }
                 }
             }

@@ -58,6 +58,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -309,9 +310,10 @@ fun AccountEditSheet(
     var authUsername by remember { mutableStateOf(existing?.authUsername ?: "") }
     var password     by remember { mutableStateOf(existing?.password ?: "") }
     var domain    by remember { mutableStateOf(existing?.domain ?: "") }
-    var proxy     by remember { mutableStateOf(existing?.proxy ?: "") }
-    var port      by remember { mutableStateOf(existing?.port?.toString() ?: "") }
-    var transport by remember { mutableStateOf(existing?.transport ?: Transport.UDP) }
+    var proxy      by remember { mutableStateOf(existing?.proxy ?: "") }
+    var port       by remember { mutableStateOf(existing?.port?.toString() ?: "") }
+    var balanceUrl by remember { mutableStateOf(existing?.balanceUrl ?: "") }
+    var transport  by remember { mutableStateOf(existing?.transport ?: Transport.UDP) }
     var userManuallySelectedTransport by remember { mutableStateOf(existing != null) }
     var showPass  by remember { mutableStateOf(false) }
 
@@ -366,8 +368,8 @@ fun AccountEditSheet(
 
     val savedLabels by vm.repo.savedLabels.collectAsState(initial = emptyList<String>())
     val savedHosts by vm.repo.savedHosts.collectAsState(initial = emptyList<String>())
-    val suggestedLabels = listOf("iCallBD", "BanglaCall").plus(savedLabels).distinct()
-    val suggestedHosts = listOf("103.129.202.202", "103.170.231.10", "sip.amarip.net").plus(savedHosts).distinct()
+    val suggestedLabels = listOf("iCallBD", "BanglaCall", "KS Network").plus(savedLabels).distinct()
+    val suggestedHosts = listOf("103.129.202.202", "103.170.231.10", "sip.amarip.net", "110.76.128.122").plus(savedHosts).distinct()
 
     // Auto-detect transport based on domain, proxy, and port unless user manually changed it
     // Note: on edit (existing != null) we leave the account's stored transport untouched —
@@ -490,6 +492,20 @@ fun AccountEditSheet(
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                 modifier = Modifier.fillMaxWidth()
             )
+            OutlinedTextField(
+                value = balanceUrl,
+                onValueChange = { balanceUrl = it },
+                label = { Text("Balance URL Template (optional)") },
+                placeholder = { Text("https://.../balance?user=USERNAME&md5=MD5CHECKSUM") },
+                supportingText = {
+                    Text("Optional HTTPS balance URL; supports USERNAME, PASSWORD, AUTHUSER, DOMAIN, MD5CHECKSUM")
+                },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("account_balance_url_input")
+            )
 
             Column {
                 Text(
@@ -568,6 +584,7 @@ fun AccountEditSheet(
                             domain = trimmedDomain,
                             proxy = proxy.trim(),
                             port = port.trim().toIntOrNull(),
+                            balanceUrl = balanceUrl.trim(),
                             transport = transport,
                             isDefault = if (isFirstAccount || (existing == null && currentAccounts.none { it.isDefault })) true else (existing?.isDefault ?: false),
                             codec = existing?.codec,

@@ -49,4 +49,28 @@ class IPDialThemeTest {
         assertTrue(glassFallbackSurfaceColor(GlassMode.Obsidian).alpha == 1f)
         assertEquals(Color.Transparent, glassFallbackSurfaceColor(GlassMode.None))
     }
+
+    @Test
+    fun liquidGlassAngles_matchFixedCssSpecs() {
+        assertEquals(-75f, LIQUID_GLASS_ANGLE_1_DEG, 0.001f)
+        assertEquals(-45f, LIQUID_GLASS_ANGLE_2_DEG, 0.001f)
+    }
+
+    @Test
+    fun angledLinearGradientOffsets_respectsCssAngleDirection() {
+        val (s1, e1) = angledLinearGradientOffsets(200f, 100f, LIQUID_GLASS_ANGLE_1_DEG)
+        // -75deg moves right-to-left and slightly bottom-to-top
+        assertTrue(e1.x < s1.x)
+        assertTrue(e1.y < s1.y)
+        // Centered around box center (100, 50)
+        assertEquals(100f, (s1.x + e1.x) * 0.5f, 0.01f)
+        assertEquals(50f, (s1.y + e1.y) * 0.5f, 0.01f)
+
+        val (s2, e2) = angledLinearGradientOffsets(120f, 120f, LIQUID_GLASS_ANGLE_2_DEG)
+        // -45deg on a square maps bottom-right corner to top-left corner
+        assertEquals(120f, s2.x, 0.01f)
+        assertEquals(120f, s2.y, 0.01f)
+        assertEquals(0f, e2.x, 0.01f)
+        assertEquals(0f, e2.y, 0.01f)
+    }
 }

@@ -12,6 +12,8 @@ import com.ipdial.data.model.*
 import com.ipdial.data.model.CallSession
 import com.ipdial.data.model.CallState
 import com.ipdial.data.model.SipAccount
+import com.ipdial.data.sip.MizuBalanceEngine
+import com.ipdial.data.sip.MizuParsedBalance
 import com.ipdial.util.DeviceUtil
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -19,6 +21,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.channels.BufferOverflow
 import org.pjsip.pjsua2.*
 
@@ -190,6 +193,39 @@ object SipEngine {
         onBufferOverflow = BufferOverflow.DROP_OLDEST
     )
     val registrationEvents: SharedFlow<RegistrationEvent> = _registrationEvents.asSharedFlow()
+
+    private val _sipDetectedBalances = MutableStateFlow<Map<String, MizuParsedBalance>>(emptyMap())
+    val sipDetectedBalances: StateFlow<Map<String, MizuParsedBalance>> = _sipDetectedBalances.asStateFlow()
+
+    private val lastProbeAtMs = java.util.concurrent.ConcurrentHashMap<String, Long>()
+
+    internal fun reportSipDetectedBalance(accountId: String, parsed: MizuParsedBalance) {
+        if (accountId.isBlank()) return
+        _sipDetectedBalances.update { curr ->
+            curr + (accountId to parsed)
+        }
+        logEx("MizuBalance [$accountId] via ${parsed.source.label}: ${parsed.displayText}", false)
+    }
+
+    fun clearSipDetectedBalance(accountId: String) {
+        lastProbeAtMs.remove(accountId)
+        _sipDetectedBalances.update { curr -> curr - accountId }
+    }
+
+    fun probeAccountBalance(accountId: String) {
+        val now = System.currentTimeMillis()
+        val prev = lastProbeAtMs[accountId] ?: 0L
+        if (now - prev < 3_000L) return
+        lastProbeAtMs[accountId] = now
+        runOnPjsipThread {
+            registerCurrentThreadEx()
+            synchronized(pjsipLock) {
+                try {
+                    accountMap[accountId]?.setRegistration(true)
+                } catch (_: Throwable) {}
+            }
+        }
+    }
 
     @Volatile
     var onIncomingCall: ((CallSession) -> Unit)? = null
@@ -442,6 +478,24 @@ object SipEngine {
                             val trimmed = msg.trim()
                             com.ipdial.util.SipLogger.log("PJSIP", trimmed)
                             Log.d("PJSIP", trimmed)
+                            if (trimmed.contains("RX ", ignoreCase = false) ||
+                                trimmed.contains("Balance", ignoreCase = true) ||
+                                trimmed.contains("Credit", ignoreCase = true) ||
+                                trimmed.contains("iTelSwitch", ignoreCase = true)
+                            ) {
+                                try {
+                                    val parsed = MizuBalanceEngine.extractFromRawSipLogMessage(trimmed)
+                                    if (parsed != null) {
+                                        val matchedId = MizuBalanceEngine.matchAccountIdForRawSipPacket(
+                                            trimmed,
+                                            accountConfigs.values
+                                        )
+                                        if (matchedId != null) {
+                                            reportSipDetectedBalance(matchedId, parsed)
+                                        }
+                                    }
+                                } catch (_: Throwable) {}
+                            }
                         }
                     }
                 }
@@ -733,6 +787,11 @@ object SipEngine {
                     sipOutboundUse = 0
                     udpKaIntervalSec = 15
                 }
+
+                mwiConfig.apply {
+                    enabled = true
+                    expirationSec = 3600
+                }
             }
 
             val pjAcc = SipAccountDelegate(
@@ -742,7 +801,8 @@ object SipEngine {
                 _callSession = _callSession,
                 _registrationEvents = _registrationEvents,
                 onIncomingCall = onIncomingCall,
-                log = ::log
+                log = ::log,
+                onBalanceDetected = ::reportSipDetectedBalance
             )
             try {
                 // HACK: Add config BEFORE create to ensure callbacks have access to it
@@ -1080,11 +1140,13 @@ object SipEngine {
             log("making call to $destUri")
             val call = SipCallDelegate(
                 acct = pjAcc,
+                accountId = accountId,
                 callMap = callMap,
                 _callSession = _callSession,
                 audioManager = resolvedAudioManager,
                 endpoint = { endpoint },
-                log = ::logEx
+                log = ::logEx,
+                onBalanceDetected = ::reportSipDetectedBalance
             )
 
             // D5: clear any stale disconnect info from a previous call so the next
