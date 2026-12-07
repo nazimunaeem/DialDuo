@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.Context
 import android.content.Intent
 import android.database.ContentObserver
+import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.net.ConnectivityManager
@@ -32,6 +33,7 @@ import com.ipdial.data.model.CallState
 import com.ipdial.data.model.CallTransport
 import com.ipdial.data.model.ConferenceUiState
 import com.ipdial.data.model.Contact
+import com.ipdial.data.model.InCallStyle
 import com.ipdial.data.model.IncomingCallMode
 import com.ipdial.data.model.InspectStatus
 import com.ipdial.data.model.KeypadDesign
@@ -291,28 +293,31 @@ class SipViewModel @JvmOverloads constructor(
         .stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
     val themeMode: StateFlow<ThemeMode> = repo.themeMode
-        .stateIn(viewModelScope, SharingStarted.Eagerly, AppState.cachedThemeMode ?: ThemeMode.System)
+        .stateIn(viewModelScope, SharingStarted.Eagerly, AppState.cachedThemeMode ?: repo.getThemeModeSync())
         
     val dndEnabled: StateFlow<Boolean> = repo.dndEnabled
         .stateIn(viewModelScope, SharingStarted.Eagerly, false)
 
     val fullScreenContactPhoto: StateFlow<Boolean> = repo.fullScreenContactPhoto
-        .stateIn(viewModelScope, SharingStarted.Eagerly, false)
+        .stateIn(viewModelScope, SharingStarted.Eagerly, repo.getFullScreenContactPhotoSync())
 
     val globalVibrate: StateFlow<Boolean> = repo.globalVibrate
         .stateIn(viewModelScope, SharingStarted.Eagerly, true)
 
     val fontSizeMultiplier: StateFlow<Float> = repo.fontSizeMultiplier
-        .stateIn(viewModelScope, SharingStarted.Eagerly, AppState.cachedFontMultiplier ?: 1.0f)
+        .stateIn(viewModelScope, SharingStarted.Eagerly, AppState.cachedFontMultiplier ?: repo.getFontSizeMultiplierSync())
         
     val appIconAlias: StateFlow<String> = repo.appIconAlias
         .stateIn(viewModelScope, SharingStarted.Eagerly, "Default")
         
     val keypadDesign: StateFlow<KeypadDesign> = repo.keypadDesign
-        .stateIn(viewModelScope, SharingStarted.Eagerly, KeypadDesign.Grid)
+        .stateIn(viewModelScope, SharingStarted.Eagerly, repo.getKeypadDesignSync())
 
     val incomingCallMode: StateFlow<IncomingCallMode> = repo.incomingCallMode
-        .stateIn(viewModelScope, SharingStarted.Eagerly, IncomingCallMode.Slider)
+        .stateIn(viewModelScope, SharingStarted.Eagerly, repo.getIncomingCallModeSync())
+
+    val inCallStyle: StateFlow<InCallStyle> = repo.inCallStyle
+        .stateIn(viewModelScope, SharingStarted.Eagerly, repo.getInCallStyleSync())
 
     val defaultDomain: StateFlow<String> = repo.defaultDomain
         .stateIn(viewModelScope, SharingStarted.Eagerly, "103.129.202.202")
@@ -581,6 +586,19 @@ class SipViewModel @JvmOverloads constructor(
         try {
             getApplication<Application>().contentResolver.unregisterContentObserver(contactsObserver)
         } catch (_: Throwable) {}
+        try {
+            audioManagerRef?.let { am ->
+                audioDeviceCallback?.let { am.unregisterAudioDeviceCallback(it) }
+                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+                    (commDeviceListener as? AudioManager.OnCommunicationDeviceChangedListener)?.let {
+                        am.removeOnCommunicationDeviceChangedListener(it)
+                    }
+                }
+            }
+        } catch (_: Throwable) {}
+        audioDeviceCallback = null
+        commDeviceListener = null
+        audioManagerRef = null
         contactsSyncJob?.cancel()
         subscriptionManager = null
         subscriptionsChangedListener = null
@@ -589,25 +607,46 @@ class SipViewModel @JvmOverloads constructor(
 
     fun backspace() { dialBackspace() }
 
+    private fun isVoiceBluetoothDevice(type: Int): Boolean {
+        if (type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO) return true
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S &&
+            type == AudioDeviceInfo.TYPE_BLE_HEADSET
+        ) return true
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P &&
+            type == AudioDeviceInfo.TYPE_HEARING_AID
+        ) return true
+        return false
+    }
+
     fun updateBluetoothAvailability() {
-        val am = getApplication<Application>().getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+        val am = audioManagerRef ?: (getApplication<Application>().getSystemService(Context.AUDIO_SERVICE) as? AudioManager)
         if (am == null) {
             _sipHasBluetoothDevice.value = false
             return
         }
         val hasBt = try {
-            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.M) {
-                am.getDevices(AudioManager.GET_DEVICES_OUTPUTS).any {
-                    it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO
-                }
+            val fromComm = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+                am.availableCommunicationDevices.any { isVoiceBluetoothDevice(it.type) }
+            } else false
+            fromComm || if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.M) {
+                am.getDevices(AudioManager.GET_DEVICES_OUTPUTS).any { isVoiceBluetoothDevice(it.type) }
             } else {
                 @Suppress("DEPRECATION")
-                am.isBluetoothScoAvailableOffCall
+                am.isBluetoothScoAvailableOffCall || am.isBluetoothScoOn
             }
         } catch (_: Throwable) {
             false
         }
         _sipHasBluetoothDevice.value = hasBt
+        if (!hasBt && _sipAudioDeviceMode.value == AudioDeviceMode.BLUETOOTH) {
+            val activeSipCall = callSession.value?.takeIf { it.transport == CallTransport.SIP }
+            val fallbackMode = if (activeSipCall?.isSpeaker == true) AudioDeviceMode.SPEAKER else AudioDeviceMode.EARPIECE
+            _sipAudioDeviceMode.value = fallbackMode
+            if (activeSipCall != null) {
+                SipEngine.setPreferredAudioRoute(fallbackMode)
+                SipEngine.audioRouter?.routeAudioToDefault()
+            }
+        }
     }
 
     fun toggleRecording() {
@@ -693,6 +732,7 @@ class SipViewModel @JvmOverloads constructor(
     fun setAppIcon(context: Context, alias: String) = viewModelScope.launch { repo.setAppIconAlias(alias) }
     fun setKeypadDesign(context: Context, design: KeypadDesign) = viewModelScope.launch { repo.setKeypadDesign(design) }
     fun setIncomingCallMode(context: Context, mode: IncomingCallMode) = viewModelScope.launch { repo.setIncomingCallMode(mode) }
+    fun setInCallStyle(context: Context, style: InCallStyle) = viewModelScope.launch { repo.setInCallStyle(style) }
     fun setDefaultDomain(domain: String) = viewModelScope.launch { repo.setDefaultDomain(domain) }
     fun setBatteryNoticeShown(shown: Boolean) = viewModelScope.launch { repo.setBatteryNoticeShown(shown) }
     fun setAutoRecord(context: Context, enabled: Boolean) = viewModelScope.launch { repo.setAutoRecordEnabled(enabled) }
@@ -848,6 +888,9 @@ class SipViewModel @JvmOverloads constructor(
     // Keeps the SIM line list fresh when SIMs are inserted/removed or the default data SIM changes.
     private var subscriptionManager: SubscriptionManager? = null
     private var subscriptionsChangedListener: SubscriptionManager.OnSubscriptionsChangedListener? = null
+    private var audioManagerRef: AudioManager? = null
+    private var audioDeviceCallback: AudioDeviceCallback? = null
+    private var commDeviceListener: Any? = null
 
     private val callLogObserver = object : ContentObserver(Handler(Looper.getMainLooper())) {
         override fun onChange(selfChange: Boolean) {
@@ -932,6 +975,40 @@ class SipViewModel @JvmOverloads constructor(
         viewModelScope.launch {
             repo.disableProximitySensor.collect { AppState.disableProximitySensor = it }
         }
+        try {
+            val am = getApplication<Application>().getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+            audioManagerRef = am
+            if (am != null) {
+                val cb = object : AudioDeviceCallback() {
+                    override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>?) {
+                        updateBluetoothAvailability()
+                    }
+
+                    override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>?) {
+                        updateBluetoothAvailability()
+                    }
+                }
+                am.registerAudioDeviceCallback(cb, Handler(Looper.getMainLooper()))
+                audioDeviceCallback = cb
+                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+                    val commListener = AudioManager.OnCommunicationDeviceChangedListener { device ->
+                        if (callSession.value?.transport == CallTransport.SIP && device != null) {
+                            val confirmed = when {
+                                isVoiceBluetoothDevice(device.type) -> AudioDeviceMode.BLUETOOTH
+                                device.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER -> AudioDeviceMode.SPEAKER
+                                else -> AudioDeviceMode.EARPIECE
+                            }
+                            _sipAudioDeviceMode.value = confirmed
+                            SipEngine.setConfirmedAudioRoute(confirmed)
+                        }
+                        updateBluetoothAvailability()
+                    }
+                    am.addOnCommunicationDeviceChangedListener(getApplication<Application>().mainExecutor, commListener)
+                    commDeviceListener = commListener
+                }
+                updateBluetoothAvailability()
+            }
+        } catch (_: Throwable) {}
         viewModelScope.launch {
             contactsRepo.allContacts.collect { _contacts.value = it }
         }
@@ -1670,14 +1747,22 @@ class SipViewModel @JvmOverloads constructor(
         }
         _sipAudioDeviceMode.value = next
         SipEngine.setPreferredAudioRoute(next)
-        val speakerChanged = (current == AudioDeviceMode.SPEAKER) != (next == AudioDeviceMode.SPEAKER)
-        SipAudioController.setSpeaker(next == AudioDeviceMode.SPEAKER)
         val router = SipEngine.audioRouter
-        when (next) {
-            AudioDeviceMode.SPEAKER -> router?.routeAudioToSpeaker(true)
-            AudioDeviceMode.BLUETOOTH -> router?.routeAudioToBluetooth()
-            AudioDeviceMode.EARPIECE -> router?.routeAudioToEarpiece()
+        val routedOk = when (next) {
+            AudioDeviceMode.SPEAKER -> router?.routeAudioToSpeaker(true) ?: true
+            AudioDeviceMode.BLUETOOTH -> router?.routeAudioToBluetooth() ?: false
+            AudioDeviceMode.EARPIECE -> router?.routeAudioToEarpiece() ?: true
         }
+        val finalMode = if (next == AudioDeviceMode.BLUETOOTH && !routedOk) {
+            _sipAudioDeviceMode.value = AudioDeviceMode.EARPIECE
+            SipEngine.setPreferredAudioRoute(AudioDeviceMode.EARPIECE)
+            router?.routeAudioToEarpiece()
+            AudioDeviceMode.EARPIECE
+        } else {
+            next
+        }
+        val speakerChanged = (current == AudioDeviceMode.SPEAKER) != (finalMode == AudioDeviceMode.SPEAKER)
+        SipAudioController.setSpeaker(finalMode == AudioDeviceMode.SPEAKER)
         // When toggling between Bluetooth and Earpiece, session.isSpeaker stays false, so
         // SipService's speakerChanged observer does not fire; reconnect the audio bridge after
         // the OS settles on the new communication device.

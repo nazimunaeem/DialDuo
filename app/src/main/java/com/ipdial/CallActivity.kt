@@ -93,6 +93,28 @@ class CallActivity : ComponentActivity() {
     private val showDialpadSignal = mutableIntStateOf(0)
     private var initialShowDialpad = false
     private var finishingCall = false
+    private var latchedStartedFromAppUi = false
+    private var latchedUserLeftMidCall = false
+    private var latchedCallKey: String? = null
+
+    private fun syncCallOriginLatch(session: CallSession?) {
+        if (!isSessionLive(session) || session == null) return
+        val key = CallPresentationTracker.callKeyFor(session)
+        val sameTransportOrFirst = latchedCallKey == null ||
+            latchedCallKey == key ||
+            latchedCallKey?.substringBefore(':') == key.substringBefore(':')
+        if (!sameTransportOrFirst) {
+            latchedStartedFromAppUi = false
+            latchedUserLeftMidCall = false
+        }
+        latchedCallKey = key
+        if (CallPresentationTracker.startedFromAppUi) {
+            latchedStartedFromAppUi = true
+        }
+        if (CallPresentationTracker.userLeftCallTaskMidCall) {
+            latchedUserLeftMidCall = true
+        }
+    }
 
     private fun currentLiveSession(): CallSession? {
         val candidates = listOf(
@@ -142,6 +164,7 @@ class CallActivity : ComponentActivity() {
             LaunchedEffect(liveSession) {
                 if (liveSession != null && liveSession?.state != CallState.DISCONNECTED && liveSession?.state != CallState.IDLE) {
                     lastSessionSnapshot = liveSession
+                    syncCallOriginLatch(liveSession)
                 }
             }
 
@@ -231,6 +254,7 @@ class CallActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        finishingCall = false
         applyCallWindowFlags(turnScreenOn = IncomingCallPresentationHelper.isCallLaunchAction(intent.action))
         handleCallIntent(intent)
     }
@@ -246,6 +270,7 @@ class CallActivity : ComponentActivity() {
         if (!isSessionLive(live)) {
             closeCallUiAndRestoreOrigin()
         } else if (live != null) {
+            syncCallOriginLatch(live)
             CallPresentationTracker.onCallUiForegrounded(live)
         }
     }
@@ -304,7 +329,10 @@ class CallActivity : ComponentActivity() {
             initialShowDialpad = true
             showDialpadSignal.intValue += 1
         }
-        currentLiveSession()?.let { CallPresentationTracker.markUiLaunchedForCall(it) }
+        currentLiveSession()?.let {
+            syncCallOriginLatch(it)
+            CallPresentationTracker.markUiLaunchedForCall(it)
+        }
     }
 
     private fun hideSystemKeyboard() {
@@ -349,8 +377,10 @@ class CallActivity : ComponentActivity() {
         if (finishingCall || isFinishing) return
         finishingCall = true
 
-        val startedFromApp = CallPresentationTracker.startedFromAppUi
-        val leftMidCall = CallPresentationTracker.userLeftCallTaskMidCall
+        val snapshotKey = latchedCallKey ?: currentLiveSession()?.let { CallPresentationTracker.callKeyFor(it) }
+        val (endedStartedFromApp, endedLeftMidCall) = CallPresentationTracker.consumeEndedCallReturnOrigin(snapshotKey)
+        val startedFromApp = latchedStartedFromAppUi || CallPresentationTracker.startedFromAppUi || endedStartedFromApp
+        val leftMidCall = latchedUserLeftMidCall || CallPresentationTracker.userLeftCallTaskMidCall || endedLeftMidCall
         if (startedFromApp) {
             CallPresentationTracker.markReturningFromCallToMainUi()
         }
@@ -358,18 +388,21 @@ class CallActivity : ComponentActivity() {
             startedFromAppUi = startedFromApp,
             userLeftCallTaskMidCall = leftMidCall
         )
+        latchedStartedFromAppUi = false
+        latchedUserLeftMidCall = false
+        latchedCallKey = null
         CallPresentationTracker.onCallEndedCleanup()
 
         if (shouldBringMainFront) {
             try {
-                startActivity(
-                    Intent(this, MainActivity::class.java).apply {
-                        action = CallPresentationPolicy.ACTION_RETURN_FROM_CALL
-                        flags = Intent.FLAG_ACTIVITY_NEW_TASK or
-                            Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or
-                            Intent.FLAG_ACTIVITY_SINGLE_TOP
-                    }
-                )
+                val returnIntent = Intent(this, MainActivity::class.java).apply {
+                    action = CallPresentationPolicy.ACTION_RETURN_FROM_CALL
+                    flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+                        Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or
+                        Intent.FLAG_ACTIVITY_SINGLE_TOP
+                }
+                val animOpts = android.app.ActivityOptions.makeCustomAnimation(this, 0, 0).toBundle()
+                startActivity(returnIntent, animOpts)
             } catch (e: Throwable) {
                 Log.w("CallActivity", "Unable to bring MainActivity to front on call end: ${e.message}")
             }

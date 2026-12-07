@@ -16,6 +16,7 @@ import com.google.gson.JsonElement
 import com.google.gson.reflect.TypeToken
 import com.ipdial.R
 import java.lang.reflect.Type
+import com.ipdial.data.model.InCallStyle
 import com.ipdial.data.model.IncomingCallMode
 import com.ipdial.data.model.KeypadDesign
 import com.ipdial.data.model.PreferredCodec
@@ -56,6 +57,10 @@ class AccountRepository(private val context: Context) {
             }
         })
         .create()
+    private val syncPrefs by lazy {
+        context.applicationContext.getSharedPreferences("ipdial_sync_prefs", Context.MODE_PRIVATE)
+    }
+
     private val accountsKey = stringPreferencesKey("accounts")
     private val ringtoneKey = stringPreferencesKey("global_ringtone")
     private val dndKey = booleanPreferencesKey("dnd_enabled")
@@ -65,6 +70,7 @@ class AccountRepository(private val context: Context) {
     private val appIconKey = stringPreferencesKey("app_icon_alias")
     private val keypadDesignKey = stringPreferencesKey("keypad_design")
     private val incomingCallModeKey = stringPreferencesKey("incoming_call_mode")
+    private val inCallStyleKey = stringPreferencesKey("in_call_style")
     private val defaultDomainKey = stringPreferencesKey("default_domain")
     private val lastDialedKey = stringPreferencesKey("last_dialed")
     private val lastDialLineKey = stringPreferencesKey("last_dial_line")
@@ -187,26 +193,82 @@ class AccountRepository(private val context: Context) {
         ContentResolver.SCHEME_ANDROID_RESOURCE + "://" +
             context.packageName + "/" + R.raw.ipdial_ringtone
 
-    val themeMode: Flow<ThemeMode> = context.dataStore.data.map { prefs -> 
-        try { ThemeMode.valueOf(prefs[themeKey] ?: "System") } catch (_: Exception) { ThemeMode.System }
+    val themeMode: Flow<ThemeMode> = context.dataStore.data.map { prefs ->
+        val mode = try { ThemeMode.valueOf(prefs[themeKey] ?: "System") } catch (_: Exception) { ThemeMode.System }
+        mirrorStringSync("theme_mode", mode.name)
+        mode
     }
     val dndEnabled: Flow<Boolean> = context.dataStore.data.map { prefs -> prefs[dndKey] ?: false }
     val globalVibrate: Flow<Boolean> = context.dataStore.data.map { prefs -> prefs[vibrateKey] ?: true }
 
-    val fontSizeMultiplier: Flow<Float> = context.dataStore.data.map { prefs -> 
-        prefs[fontSizeKey]?.toFloatOrNull() ?: 1.0f 
+    val fontSizeMultiplier: Flow<Float> = context.dataStore.data.map { prefs ->
+        val mult = prefs[fontSizeKey]?.toFloatOrNull() ?: 1.0f
+        mirrorStringSync("font_size_multiplier", mult.toString())
+        mult
     }
-    
-    val appIconAlias: Flow<String> = context.dataStore.data.map { prefs -> 
+
+    val appIconAlias: Flow<String> = context.dataStore.data.map { prefs ->
         prefs[appIconKey] ?: "Default"
     }
 
     val keypadDesign: Flow<KeypadDesign> = context.dataStore.data.map { prefs ->
-        try { KeypadDesign.valueOf(prefs[keypadDesignKey] ?: "Rounded") } catch (_: Exception) { KeypadDesign.Rounded }
+        val design = try { KeypadDesign.valueOf(prefs[keypadDesignKey] ?: "Rounded") } catch (_: Exception) { KeypadDesign.Rounded }
+        mirrorStringSync("keypad_design", design.name)
+        design
     }
 
     val incomingCallMode: Flow<IncomingCallMode> = context.dataStore.data.map { prefs ->
-        try { IncomingCallMode.valueOf(prefs[incomingCallModeKey] ?: "Slider") } catch (_: Exception) { IncomingCallMode.Slider }
+        val mode = try { IncomingCallMode.valueOf(prefs[incomingCallModeKey] ?: "Slider") } catch (_: Exception) { IncomingCallMode.Slider }
+        mirrorStringSync("incoming_call_mode", mode.name)
+        mode
+    }
+
+    val inCallStyle: Flow<InCallStyle> = context.dataStore.data.map { prefs ->
+        val style = try { InCallStyle.valueOf(prefs[inCallStyleKey] ?: "Classic") } catch (_: Exception) { InCallStyle.Classic }
+        mirrorStringSync("in_call_style", style.name)
+        style
+    }
+
+    fun getThemeModeSync(): ThemeMode = try {
+        ThemeMode.valueOf(syncPrefs.getString("theme_mode", ThemeMode.System.name) ?: ThemeMode.System.name)
+    } catch (_: Exception) {
+        ThemeMode.System
+    }
+
+    fun getFontSizeMultiplierSync(): Float =
+        syncPrefs.getString("font_size_multiplier", "1.0")?.toFloatOrNull() ?: 1.0f
+
+    fun getKeypadDesignSync(): KeypadDesign = try {
+        KeypadDesign.valueOf(syncPrefs.getString("keypad_design", KeypadDesign.Rounded.name) ?: KeypadDesign.Rounded.name)
+    } catch (_: Exception) {
+        KeypadDesign.Rounded
+    }
+
+    fun getIncomingCallModeSync(): IncomingCallMode = try {
+        IncomingCallMode.valueOf(syncPrefs.getString("incoming_call_mode", IncomingCallMode.Slider.name) ?: IncomingCallMode.Slider.name)
+    } catch (_: Exception) {
+        IncomingCallMode.Slider
+    }
+
+    fun getInCallStyleSync(): InCallStyle = try {
+        InCallStyle.valueOf(syncPrefs.getString("in_call_style", InCallStyle.Classic.name) ?: InCallStyle.Classic.name)
+    } catch (_: Exception) {
+        InCallStyle.Classic
+    }
+
+    fun getFullScreenContactPhotoSync(): Boolean =
+        syncPrefs.getBoolean("full_screen_contact_photo", false)
+
+    private fun mirrorStringSync(key: String, value: String) {
+        if (syncPrefs.getString(key, null) != value) {
+            syncPrefs.edit().putString(key, value).apply()
+        }
+    }
+
+    private fun mirrorBooleanSync(key: String, value: Boolean) {
+        if (!syncPrefs.contains(key) || syncPrefs.getBoolean(key, !value) != value) {
+            syncPrefs.edit().putBoolean(key, value).apply()
+        }
     }
 
     val defaultDomain: Flow<String> = context.dataStore.data.map { prefs ->
@@ -236,7 +298,11 @@ class AccountRepository(private val context: Context) {
 
     val sipEcEnabled: Flow<Boolean> = context.dataStore.data.map { it[sipEcEnabledKey] ?: false }
     val sipNsEnabled: Flow<Boolean> = context.dataStore.data.map { it[sipNsEnabledKey] ?: false }
-    val fullScreenContactPhoto: Flow<Boolean> = context.dataStore.data.map { it[fullScreenContactPhotoKey] ?: false }
+    val fullScreenContactPhoto: Flow<Boolean> = context.dataStore.data.map {
+        val enabled = it[fullScreenContactPhotoKey] ?: false
+        mirrorBooleanSync("full_screen_contact_photo", enabled)
+        enabled
+    }
     val alwaysAskDialLine: Flow<Boolean> = context.dataStore.data.map { it[alwaysAskDialLineKey] ?: true }
     val dialpadVibrate: Flow<Boolean> = context.dataStore.data.map { it[dialpadVibrateKey] ?: true }
     val dialpadBeep: Flow<Boolean> = context.dataStore.data.map { it[dialpadBeepKey] ?: false }
@@ -717,13 +783,29 @@ class AccountRepository(private val context: Context) {
         return newId
     }
 
-    suspend fun setThemeMode(mode: ThemeMode) = context.dataStore.edit { it[themeKey] = mode.name }
+    suspend fun setThemeMode(mode: ThemeMode) {
+        mirrorStringSync("theme_mode", mode.name)
+        context.dataStore.edit { it[themeKey] = mode.name }
+    }
     suspend fun setDnd(enabled: Boolean) = context.dataStore.edit { it[dndKey] = enabled }
     suspend fun setGlobalVibrate(enabled: Boolean) = context.dataStore.edit { it[vibrateKey] = enabled }
-    suspend fun setFontSizeMultiplier(multiplier: Float) = context.dataStore.edit { it[fontSizeKey] = multiplier.toString() }
+    suspend fun setFontSizeMultiplier(multiplier: Float) {
+        mirrorStringSync("font_size_multiplier", multiplier.toString())
+        context.dataStore.edit { it[fontSizeKey] = multiplier.toString() }
+    }
     suspend fun setAppIconAlias(alias: String) = context.dataStore.edit { it[appIconKey] = alias }
-    suspend fun setKeypadDesign(design: KeypadDesign) = context.dataStore.edit { it[keypadDesignKey] = design.name }
-    suspend fun setIncomingCallMode(mode: IncomingCallMode) = context.dataStore.edit { it[incomingCallModeKey] = mode.name }
+    suspend fun setKeypadDesign(design: KeypadDesign) {
+        mirrorStringSync("keypad_design", design.name)
+        context.dataStore.edit { it[keypadDesignKey] = design.name }
+    }
+    suspend fun setIncomingCallMode(mode: IncomingCallMode) {
+        mirrorStringSync("incoming_call_mode", mode.name)
+        context.dataStore.edit { it[incomingCallModeKey] = mode.name }
+    }
+    suspend fun setInCallStyle(style: InCallStyle) {
+        mirrorStringSync("in_call_style", style.name)
+        context.dataStore.edit { it[inCallStyleKey] = style.name }
+    }
     suspend fun setDefaultDomain(domain: String) = context.dataStore.edit { it[defaultDomainKey] = domain }
     suspend fun setLastDialedNumber(number: String) = context.dataStore.edit { it[lastDialedKey] = number }
     suspend fun setLastDialLineId(id: String?) = context.dataStore.edit { prefs ->
@@ -748,7 +830,10 @@ class AccountRepository(private val context: Context) {
 
     suspend fun setSipEcEnabled(enabled: Boolean) = context.dataStore.edit { it[sipEcEnabledKey] = enabled }
     suspend fun setSipNsEnabled(enabled: Boolean) = context.dataStore.edit { it[sipNsEnabledKey] = enabled }
-    suspend fun setFullScreenContactPhoto(enabled: Boolean) = context.dataStore.edit { it[fullScreenContactPhotoKey] = enabled }
+    suspend fun setFullScreenContactPhoto(enabled: Boolean) {
+        mirrorBooleanSync("full_screen_contact_photo", enabled)
+        context.dataStore.edit { it[fullScreenContactPhotoKey] = enabled }
+    }
     suspend fun setAlwaysAskDialLine(ask: Boolean) = context.dataStore.edit { it[alwaysAskDialLineKey] = ask }
     suspend fun setDialpadVibrate(enabled: Boolean) = context.dataStore.edit { it[dialpadVibrateKey] = enabled }
     suspend fun setDialpadBeep(enabled: Boolean) = context.dataStore.edit { it[dialpadBeepKey] = enabled }
@@ -764,13 +849,17 @@ class AccountRepository(private val context: Context) {
         }
     }
 
-    suspend fun resetSettings() = context.dataStore.edit { prefs ->
-        prefs.remove(themeKey)
-        prefs.remove(fontSizeKey)
-        prefs.remove(appIconKey)
-        prefs.remove(keypadDesignKey)
-        prefs.remove(incomingCallModeKey)
-        prefs.remove(defaultDomainKey)
+    suspend fun resetSettings() {
+        syncPrefs.edit().clear().apply()
+        context.dataStore.edit { prefs ->
+            prefs.remove(themeKey)
+            prefs.remove(fontSizeKey)
+            prefs.remove(appIconKey)
+            prefs.remove(keypadDesignKey)
+            prefs.remove(incomingCallModeKey)
+            prefs.remove(inCallStyleKey)
+            prefs.remove(defaultDomainKey)
+        }
     }
 
     suspend fun saveAccounts(list: List<SipAccount>) {
@@ -860,6 +949,7 @@ class AccountRepository(private val context: Context) {
             addProperty("appIconAlias", prefs[appIconKey] ?: "Default")
             addProperty("keypadDesign", prefs[keypadDesignKey] ?: KeypadDesign.Rounded.name)
             addProperty("incomingCallMode", prefs[incomingCallModeKey] ?: IncomingCallMode.Slider.name)
+            addProperty("inCallStyle", prefs[inCallStyleKey] ?: InCallStyle.Classic.name)
             addProperty("defaultDomain", prefs[defaultDomainKey] ?: "103.129.202.202")
             addProperty("dndEnabled", prefs[dndKey] ?: false)
             addProperty("globalVibrate", prefs[vibrateKey] ?: true)
@@ -898,23 +988,40 @@ class AccountRepository(private val context: Context) {
         context.dataStore.edit { prefs ->
             if (json.has("themeMode")) {
                 val mode = runCatching { ThemeMode.valueOf(str("themeMode")) }.getOrNull()
-                if (mode != null) prefs[themeKey] = mode.name
+                if (mode != null) {
+                    prefs[themeKey] = mode.name
+                    mirrorStringSync("theme_mode", mode.name)
+                }
             }
             if (json.has("fontSizeMultiplier")) {
                 val mult = runCatching { json.get("fontSizeMultiplier").asFloat }.getOrDefault(1.0f)
                     .coerceIn(0.75f, 1.5f)
                 prefs[fontSizeKey] = mult.toString()
+                mirrorStringSync("font_size_multiplier", mult.toString())
             }
             if (json.has("appIconAlias")) {
                 prefs[appIconKey] = str("appIconAlias", "Default").ifBlank { "Default" }
             }
             if (json.has("keypadDesign")) {
                 val design = runCatching { KeypadDesign.valueOf(str("keypadDesign")) }.getOrNull()
-                if (design != null) prefs[keypadDesignKey] = design.name
+                if (design != null) {
+                    prefs[keypadDesignKey] = design.name
+                    mirrorStringSync("keypad_design", design.name)
+                }
             }
             if (json.has("incomingCallMode")) {
                 val mode = runCatching { IncomingCallMode.valueOf(str("incomingCallMode")) }.getOrNull()
-                if (mode != null) prefs[incomingCallModeKey] = mode.name
+                if (mode != null) {
+                    prefs[incomingCallModeKey] = mode.name
+                    mirrorStringSync("incoming_call_mode", mode.name)
+                }
+            }
+            if (json.has("inCallStyle")) {
+                val style = runCatching { InCallStyle.valueOf(str("inCallStyle")) }.getOrNull()
+                if (style != null) {
+                    prefs[inCallStyleKey] = style.name
+                    mirrorStringSync("in_call_style", style.name)
+                }
             }
             if (json.has("defaultDomain")) {
                 prefs[defaultDomainKey] = str("defaultDomain", "103.129.202.202")
@@ -938,7 +1045,11 @@ class AccountRepository(private val context: Context) {
                 val tp = runCatching { TurnTransport.valueOf(str("turnTransport")) }.getOrNull()
                 if (tp != null) prefs[turnTransportKey] = tp.name
             }
-            if (json.has("fullScreenContactPhoto")) prefs[fullScreenContactPhotoKey] = bool("fullScreenContactPhoto", false)
+            if (json.has("fullScreenContactPhoto")) {
+                val enabled = bool("fullScreenContactPhoto", false)
+                prefs[fullScreenContactPhotoKey] = enabled
+                mirrorBooleanSync("full_screen_contact_photo", enabled)
+            }
             if (json.has("alwaysAskDialLine")) prefs[alwaysAskDialLineKey] = bool("alwaysAskDialLine", true)
             if (json.has("dialpadVibrate")) prefs[dialpadVibrateKey] = bool("dialpadVibrate", true)
             if (json.has("dialpadBeep")) prefs[dialpadBeepKey] = bool("dialpadBeep", false)

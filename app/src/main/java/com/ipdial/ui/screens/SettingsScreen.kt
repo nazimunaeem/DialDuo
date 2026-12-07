@@ -639,15 +639,21 @@ fun SettingsScreen(
 
             item {
                 val mode by vm.incomingCallMode.collectAsState()
+                val inCallStyle by vm.inCallStyle.collectAsState()
+                val incomingLabel = when (mode) {
+                    IncomingCallMode.Slider -> "Slider"
+                    IncomingCallMode.Buttons -> "Buttons"
+                    IncomingCallMode.MinimalWhite -> "Pebble Tap"
+                    IncomingCallMode.PebbleSwipe -> "Pebble Swipe"
+                }
+                val inCallLabel = when (inCallStyle) {
+                    com.ipdial.data.model.InCallStyle.Classic -> "Basalt"
+                    com.ipdial.data.model.InCallStyle.RedPillEight -> "Garnet"
+                }
                 SettingsRow(
                     icon = Icons.Default.Call,
-                    title = "Incoming Call Style",
-                    subtitle = when (mode) {
-                        IncomingCallMode.Slider -> "Slider"
-                        IncomingCallMode.Buttons -> "Buttons"
-                        IncomingCallMode.MinimalWhite -> "Pebble Tap"
-                        IncomingCallMode.PebbleSwipe -> "Pebble Swipe"
-                    },
+                    title = "Call Style",
+                    subtitle = "$incomingLabel • In-call: $inCallLabel",
                     onClick = {
                         onNavigateToIncomingCallStyle()
                     }

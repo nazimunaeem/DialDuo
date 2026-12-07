@@ -62,6 +62,9 @@ object SipForegroundPolicy {
      * answered without direct foreground/UI eligibility on Android 14+.
      */
     fun resolveFallbackForegroundServiceType(mode: ForegroundMode, sdkInt: Int): Int? {
+        if (mode == ForegroundMode.IDLE && sdkInt >= 34) {
+            return FGS_TYPE_DATA_SYNC
+        }
         if (mode == ForegroundMode.ACTIVE_CALL && sdkInt >= 30) {
             return FGS_TYPE_PHONE_CALL
         }

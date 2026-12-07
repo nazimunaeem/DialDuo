@@ -99,16 +99,31 @@ class SipForegroundPolicyTest {
     }
 
     @Test
-    fun resolveFallbackForegroundServiceType_returnsPhoneCallOnlyForActiveCallApi30Plus() {
+    fun resolveFallbackForegroundServiceType_returnsExpectedFallbacksForActiveAndIdleApi34Plus() {
         assertEquals(
             SipForegroundPolicy.FGS_TYPE_PHONE_CALL,
             SipForegroundPolicy.resolveFallbackForegroundServiceType(SipForegroundPolicy.ForegroundMode.ACTIVE_CALL, 34)
+        )
+        assertEquals(
+            SipForegroundPolicy.FGS_TYPE_DATA_SYNC,
+            SipForegroundPolicy.resolveFallbackForegroundServiceType(SipForegroundPolicy.ForegroundMode.IDLE, 34)
+        )
+        assertNull(
+            SipForegroundPolicy.resolveFallbackForegroundServiceType(SipForegroundPolicy.ForegroundMode.IDLE, 33)
         )
         assertNull(
             SipForegroundPolicy.resolveFallbackForegroundServiceType(SipForegroundPolicy.ForegroundMode.ACTIVE_CALL, 29)
         )
         assertNull(
             SipForegroundPolicy.resolveFallbackForegroundServiceType(SipForegroundPolicy.ForegroundMode.INCOMING_RINGING, 34)
+        )
+    }
+
+    @Test
+    fun inCallStyleEnum_exposesClassicAndRedPillEightOptions() {
+        assertEquals(
+            listOf(com.ipdial.data.model.InCallStyle.Classic, com.ipdial.data.model.InCallStyle.RedPillEight),
+            com.ipdial.data.model.InCallStyle.entries
         )
     }
 

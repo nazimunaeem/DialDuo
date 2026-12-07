@@ -514,10 +514,12 @@ class MainActivity : ComponentActivity() {
                         confirmButton = {
                             Button(onClick = {
                                 showBatteryDialog.value = false
-                                val intent = Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
-                                    data = android.net.Uri.fromParts("package", packageName, null)
-                                }
-                                startActivity(intent)
+                                try {
+                                    val intent = Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                                        data = android.net.Uri.fromParts("package", packageName, null)
+                                    }
+                                    startActivity(intent)
+                                } catch (_: Throwable) {}
                             }) {
                                 Text("Open Settings")
                             }
@@ -771,12 +773,16 @@ class MainActivity : ComponentActivity() {
     private var showBatteryDialog = mutableStateOf(false)
 
     private fun checkBatteryOptimizations() {
-        val pm = getSystemService(POWER_SERVICE) as android.os.PowerManager
-        if (!pm.isIgnoringBatteryOptimizations(packageName)) {
-            showBatteryDialog.value = true
-        }
-        lifecycleScope.launch {
-            vm.setBatteryNoticeShown(true)
+        try {
+            val pm = getSystemService(POWER_SERVICE) as? android.os.PowerManager
+            if (pm != null && !pm.isIgnoringBatteryOptimizations(packageName)) {
+                showBatteryDialog.value = true
+            }
+            lifecycleScope.launch {
+                vm.setBatteryNoticeShown(true)
+            }
+        } catch (t: Throwable) {
+            Log.w("MainActivity", "Battery optimization check skipped: ${t.message}")
         }
     }
 }
@@ -796,7 +802,7 @@ sealed class NavDest(val route: String, val label: String, val icon: ImageVector
     object ThemeSettings : NavDest("theme_settings", "Theme", Icons.Default.Settings)
     object Backup : NavDest("backup", "Backup & Restore", Icons.Default.Folder)
     object CallScheduler : NavDest("call_scheduler", "Call Scheduler", Icons.Default.Schedule)
-    object IncomingCallStyle : NavDest("incoming_call_style", "Incoming Call Style", Icons.Default.Call)
+    object IncomingCallStyle : NavDest("incoming_call_style", "Call Style", Icons.Default.Call)
     object DialpadStyle : NavDest("dialpad_style", "Dialpad Style", Icons.Default.Dialpad)
     object ServerInspector : NavDest("server_inspector", "Server Inspector", Icons.Default.NetworkCheck)
     object CallStats : NavDest("call_stats?contactId={contactId}&number={number}&title={title}", "Call Statistics", Icons.Default.BarChart) {
@@ -995,13 +1001,21 @@ fun IPDialApp(
 
     LaunchedEffect(callSession?.callId, callSession?.state) {
         val activeSession = callSession
-        if (isCallScreenVisible(activeSession) && activeSession != null &&
-            !com.ipdial.service.CallPresentationTracker.isOutgoingPreparationPending()
-        ) {
-            com.ipdial.service.IncomingCallPresentationHelper.launchCallActivityIfPolicyAllows(
-                context = context,
-                session = activeSession
-            )
+        if (isCallScreenVisible(activeSession) && activeSession != null) {
+            if (activeSession.direction == CallDirection.OUTGOING &&
+                (AppState.isMainActivityActive || com.ipdial.service.CallPresentationTracker.isOutgoingPreparationPending())
+            ) {
+                com.ipdial.service.CallPresentationTracker.onCallStarted(
+                    session = activeSession,
+                    isMainActivityForeground = AppState.isMainActivityActive
+                )
+            }
+            if (!com.ipdial.service.CallPresentationTracker.isOutgoingPreparationPending()) {
+                com.ipdial.service.IncomingCallPresentationHelper.launchCallActivityIfPolicyAllows(
+                    context = context,
+                    session = activeSession
+                )
+            }
         }
     }
 

@@ -250,6 +250,8 @@ enum class KeypadDesign { Grid, Rounded, Ring, OneHandLeft, OneHandRight }
 
 enum class IncomingCallMode { Slider, Buttons, MinimalWhite, PebbleSwipe }
 
+enum class InCallStyle { Classic, RedPillEight }
+
 enum class ThemeMode { System, Light, Dark, Dynamic, GlassAuto, Obsidian, Quartz }
 
 data class CodecInfo(

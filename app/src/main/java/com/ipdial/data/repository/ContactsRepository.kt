@@ -17,6 +17,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -55,11 +56,15 @@ class ContactsRepository(private val context: Context) {
     }
 
     init {
-        try {
-            kotlinx.coroutines.runBlocking(Dispatchers.IO) {
-                buildNumberIndex()
+        if (!indexLoadingStarted.getAndSet(true)) {
+            kotlinx.coroutines.CoroutineScope(Dispatchers.IO + kotlinx.coroutines.SupervisorJob()).launch {
+                try {
+                    buildNumberIndex()
+                } catch (_: Throwable) {
+                    indexLoadingStarted.set(false)
+                }
             }
-        } catch (_: Throwable) {}
+        }
     }
 
     companion object {
@@ -70,6 +75,7 @@ class ContactsRepository(private val context: Context) {
         private var cachedContactsList: List<Contact> = emptyList()
         @Volatile
         private var indexBuilt = false
+        private val indexLoadingStarted = java.util.concurrent.atomic.AtomicBoolean(false)
         private val syncMutex = Mutex()
 
         internal fun classifyExternalMimeType(mimeType: String, summary: String = ""): String {

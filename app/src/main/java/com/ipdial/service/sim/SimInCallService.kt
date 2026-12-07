@@ -88,6 +88,27 @@ class SimInCallService : InCallService() {
         }
     }
 
+    override fun onCallEndpointChanged(callEndpoint: android.telecom.CallEndpoint) {
+        super.onCallEndpointChanged(callEndpoint)
+        try {
+            SimCallManager.onCallEndpointChanged(callEndpoint)
+        } catch (_: Throwable) {}
+    }
+
+    override fun onAvailableCallEndpointsChanged(availableEndpoints: MutableList<android.telecom.CallEndpoint>) {
+        super.onAvailableCallEndpointsChanged(availableEndpoints)
+        try {
+            SimCallManager.onAvailableCallEndpointsChanged(availableEndpoints)
+        } catch (_: Throwable) {}
+    }
+
+    override fun onMuteStateChanged(isMuted: Boolean) {
+        super.onMuteStateChanged(isMuted)
+        try {
+            SimCallManager.onMuteStateChanged(isMuted)
+        } catch (_: Throwable) {}
+    }
+
     @Deprecated("Deprecated in Java")
     override fun onCallAudioStateChanged(audioState: CallAudioState?) {
         @Suppress("DEPRECATION")

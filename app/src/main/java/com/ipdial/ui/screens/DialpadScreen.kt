@@ -50,6 +50,7 @@ import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -341,6 +342,7 @@ fun DialpadScreen(
                                         GlassColoredButtonBackdrop(
                                             color = ForestGreen,
                                             shape = CircleShape,
+                                            edgeBlurRadius = 10.dp,
                                             modifier = Modifier.matchParentSize().zIndex(0f)
                                         )
                                     }
@@ -349,8 +351,17 @@ fun DialpadScreen(
                                         modifier = Modifier
                                             .matchParentSize()
                                             .zIndex(1f)
-                                            .clip(CircleShape)
-                                            .then(if (isGlass) Modifier else Modifier.background(ForestGreen))
+                                            .then(
+                                                if (isGlass) {
+                                                    Modifier.clip(CircleShape)
+                                                } else {
+                                                    Modifier
+                                                        .shadow(8.dp, CircleShape)
+                                                        .clip(CircleShape)
+                                                        .background(ForestGreen)
+                                                        .border(1.5.dp, Color(0xFFA7F3D0).copy(alpha = 0.52f), CircleShape)
+                                                }
+                                            )
                                             .clickableWithRipple(onClick = callAction)
                                     ) {
                                         Icon(
@@ -689,6 +700,7 @@ fun DialpadScreen(
                                         GlassColoredButtonBackdrop(
                                             color = ForestGreen,
                                             shape = CircleShape,
+                                            edgeBlurRadius = 10.dp,
                                             modifier = Modifier.matchParentSize().zIndex(0f)
                                         )
                                     }
@@ -697,8 +709,17 @@ fun DialpadScreen(
                                         modifier = Modifier
                                             .matchParentSize()
                                             .zIndex(1f)
-                                            .clip(CircleShape)
-                                            .then(if (isGlass) Modifier else Modifier.background(ForestGreen))
+                                            .then(
+                                                if (isGlass) {
+                                                    Modifier.clip(CircleShape)
+                                                } else {
+                                                    Modifier
+                                                        .shadow(8.dp, CircleShape)
+                                                        .clip(CircleShape)
+                                                        .background(ForestGreen)
+                                                        .border(1.5.dp, Color(0xFFA7F3D0).copy(alpha = 0.52f), CircleShape)
+                                                }
+                                            )
                                             .clickableWithRipple(onClick = callAction)
                                     ) {
                                         Icon(
@@ -722,6 +743,7 @@ fun DialpadScreen(
                                 GlassColoredButtonBackdrop(
                                     color = ForestGreen,
                                     shape = CircleShape,
+                                    edgeBlurRadius = 10.dp,
                                     modifier = Modifier.matchParentSize().zIndex(0f)
                                 )
                             }
@@ -730,8 +752,17 @@ fun DialpadScreen(
                                 modifier = Modifier
                                     .matchParentSize()
                                     .zIndex(1f)
-                                    .clip(CircleShape)
-                                    .then(if (isGlass) Modifier else Modifier.background(ForestGreen))
+                                    .then(
+                                        if (isGlass) {
+                                            Modifier.clip(CircleShape)
+                                        } else {
+                                            Modifier
+                                                .shadow(8.dp, CircleShape)
+                                                .clip(CircleShape)
+                                                .background(ForestGreen)
+                                                .border(1.5.dp, Color(0xFFA7F3D0).copy(alpha = 0.52f), CircleShape)
+                                        }
+                                    )
                                     .clickableWithRipple(onClick = callAction)
                             ) {
                                 Icon(

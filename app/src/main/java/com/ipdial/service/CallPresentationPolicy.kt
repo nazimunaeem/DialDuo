@@ -185,6 +185,15 @@ object CallPresentationTracker {
     private var suppressNextMainReopen: Boolean = false
 
     @Volatile
+    private var lastEndedCallKey: String? = null
+
+    @Volatile
+    private var lastEndedStartedFromAppUi: Boolean = false
+
+    @Volatile
+    private var lastEndedUserLeftMidCall: Boolean = false
+
+    @Volatile
     private var trackedCallKey: String? = null
 
     private val hostedCallKeys = java.util.Collections.synchronizedSet(mutableSetOf<String>())
@@ -219,19 +228,34 @@ object CallPresentationTracker {
         isMainActivityForeground: Boolean,
         nowMs: Long = System.currentTimeMillis()
     ) {
+        if (session.state == CallState.DISCONNECTED || session.state == CallState.IDLE) return
         val key = callKeyFor(session)
-        if (trackedCallKey == key || key in hostedCallKeys) return
-        if (trackedCallKey != null && trackedCallKey!!.startsWith("${session.transport.name}:")) {
-            if (hostedInMainActivity) {
+        val preparedFromMainApp = session.direction == CallDirection.OUTGOING &&
+            (nowMs - outgoingFromAppPreparedAtMs) in 0L..OUTGOING_FROM_APP_WINDOW_MS
+        if (trackedCallKey == key || key in hostedCallKeys) {
+            if (!startedFromAppUi && (isMainActivityForeground || preparedFromMainApp)) {
+                if (preparedFromMainApp) outgoingFromAppPreparedAtMs = 0L
+                startedFromAppUi = true
+                hostedInMainActivity = true
                 hostedCallKeys.add(key)
             }
             return
         }
-        val preparedFromMainApp = session.direction == CallDirection.OUTGOING &&
-            (nowMs - outgoingFromAppPreparedAtMs) in 0L..OUTGOING_FROM_APP_WINDOW_MS
+        if (trackedCallKey != null && trackedCallKey!!.startsWith("${session.transport.name}:")) {
+            if (hostedInMainActivity) {
+                hostedCallKeys.add(key)
+                return
+            }
+            if (!(session.direction == CallDirection.OUTGOING && (preparedFromMainApp || isMainActivityForeground))) {
+                return
+            }
+        }
         if (preparedFromMainApp) {
             outgoingFromAppPreparedAtMs = 0L
         }
+        lastEndedCallKey = null
+        lastEndedStartedFromAppUi = false
+        lastEndedUserLeftMidCall = false
         trackedCallKey = key
         startedFromAppUi = isMainActivityForeground || preparedFromMainApp
         hostedInMainActivity = startedFromAppUi
@@ -248,7 +272,7 @@ object CallPresentationTracker {
         if (session == null || !hostedInMainActivity) return false
         val key = callKeyFor(session)
         if (trackedCallKey == key || key in hostedCallKeys) return true
-        return trackedCallKey?.startsWith("${session.transport.name}:") == true
+        return trackedCallKey == "${session.transport.name}:-1"
     }
 
     fun hasLaunchedUiForCall(session: CallSession): Boolean =
@@ -286,8 +310,34 @@ object CallPresentationTracker {
         return value
     }
 
+    fun consumeEndedCallReturnOrigin(callKey: String? = null): Pair<Boolean, Boolean> {
+        if (trackedCallKey != null) {
+            return startedFromAppUi to userLeftCallTaskMidCall
+        }
+        val matches = lastEndedStartedFromAppUi && (
+            callKey == null ||
+                lastEndedCallKey == null ||
+                callKey == lastEndedCallKey ||
+                callKey.substringBefore(':') == lastEndedCallKey?.substringBefore(':')
+            )
+        val result = if (matches) {
+            lastEndedStartedFromAppUi to lastEndedUserLeftMidCall
+        } else {
+            false to false
+        }
+        lastEndedCallKey = null
+        lastEndedStartedFromAppUi = false
+        lastEndedUserLeftMidCall = false
+        return result
+    }
+
     fun onCallEndedCleanup(callKey: String? = null) {
         if (callKey == null || trackedCallKey == callKey || callKey in hostedCallKeys) {
+            if (trackedCallKey != null) {
+                lastEndedCallKey = callKey ?: trackedCallKey
+                lastEndedStartedFromAppUi = startedFromAppUi
+                lastEndedUserLeftMidCall = userLeftCallTaskMidCall
+            }
             trackedCallKey = null
             hostedCallKeys.clear()
             launchedUiForCallKey = null

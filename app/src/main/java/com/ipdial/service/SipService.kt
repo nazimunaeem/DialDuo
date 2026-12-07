@@ -284,7 +284,11 @@ class SipService : Service() {
         SipEngine.audioRouter = audioRouter
         incomingCallHandler = SipIncomingCallHandler(this, scope, repo, contactsRepo, wakeLockManager)
 
-        TelecomHelper.registerPhoneAccount(applicationContext)
+        try {
+            TelecomHelper.registerPhoneAccount(applicationContext)
+        } catch (e: Throwable) {
+            Log.w("SipService", "Telecom phone account registration failed: ${e.message}")
+        }
 
         SipEngine.onIncomingCall = { session ->
             incomingCallHandler.handle(session)
@@ -1239,6 +1243,7 @@ class SipService : Service() {
                     }
                     ringtonePlayer.stopRingtone()
                     SipEngine.setPreferredAudioRoute(null)
+                    SipEngine.setConfirmedAudioRoute(null)
                     audioRouter.restoreAudio()
 
                     stopCallWakeLockRenewal()
@@ -1445,7 +1450,15 @@ class SipService : Service() {
 
     private fun startServiceForeground() {
         try {
-            syncForegroundNotificationAndType(SipEngine.callSession.value, force = true)
+            val promoted = syncForegroundNotificationAndType(SipEngine.callSession.value, force = true)
+            if (!promoted) {
+                Log.e("SipService", "Unable to promote SIP service to foreground cleanly; stopping self")
+                try {
+                    stopForeground(STOP_FOREGROUND_REMOVE)
+                } catch (_: Throwable) {
+                }
+                stopSelf()
+            }
         } catch (e: Throwable) {
             Log.e("SipService", "startServiceForeground failed", e)
             // Never stay alive as a service started via startForegroundService()
@@ -1462,7 +1475,7 @@ class SipService : Service() {
     private fun syncForegroundNotificationAndType(
         session: com.ipdial.data.model.CallSession?,
         force: Boolean = false
-    ) {
+    ): Boolean {
         val mode = SipForegroundPolicy.resolveForegroundMode(session)
         val primaryType = SipForegroundPolicy.resolveForegroundServiceType(mode, Build.VERSION.SDK_INT)
         val fallbackType = SipForegroundPolicy.resolveFallbackForegroundServiceType(mode, Build.VERSION.SDK_INT)
@@ -1485,7 +1498,7 @@ class SipService : Service() {
             val balSig = balanceSummary?.let { "${it.collapsedText}|${it.expandedLines.joinToString("\n")}" }.orEmpty()
             "$mode|$primaryType|$balSig"
         }
-        if (!force && signature == lastForegroundSignature) return
+        if (!force && signature == lastForegroundSignature) return true
 
         val notification = if (mode == SipForegroundPolicy.ForegroundMode.ACTIVE_CALL && session != null) {
             buildOngoingCallNotification(this, session, conferenceState = confState)
@@ -1496,22 +1509,24 @@ class SipService : Service() {
         val promoted = startForegroundCompat(notification, primaryType)
         if (promoted) {
             lastForegroundSignature = signature
-            return
+            return true
         }
 
         if (fallbackType != null && startForegroundCompat(notification, fallbackType)) {
             lastForegroundSignature = "$mode|$fallbackType|${session?.callId}|${session?.state}"
-            return
+            return true
         }
 
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             try {
                 startForeground(NOTIF_ID_SERVICE, notification)
                 lastForegroundSignature = "$mode|legacy|${session?.callId}|${session?.state}"
+                return true
             } catch (e: Exception) {
                 Log.e("SipService", "Absolute FGS update failure", e)
             }
         }
+        return false
     }
 
     private fun startForegroundCompat(notification: android.app.Notification, fgsType: Int): Boolean {

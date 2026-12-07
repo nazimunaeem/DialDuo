@@ -16,21 +16,49 @@ class SipAudioRouter(
     private var audioFocusRequest: AudioFocusRequest? = null
 
     /**
-     * Returns true if a Bluetooth SCO device (headset/handsfree) is connected.
-     * SCO is the only Bluetooth profile that supports full-duplex audio for calls.
+     * Returns true if a full-duplex voice-capable Bluetooth audio device
+     * (SCO, BLE Headset, or Hearing Aid) is currently available for calls.
      * A2DP is a one-way music profile with no mic path and must NOT be used for VoIP.
      */
     fun isBluetoothConnected(): Boolean {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            val devices = audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
-            return devices.any {
-                it.type == android.media.AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
-                    (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
-                        it.type == android.media.AudioDeviceInfo.TYPE_BLE_HEADSET)
+        return try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                val commMatch = audioManager.availableCommunicationDevices.any { isVoiceBluetoothDevice(it.type) }
+                if (commMatch) return true
             }
-        } else {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS).any { isVoiceBluetoothDevice(it.type) }
+            } else {
+                @Suppress("DEPRECATION")
+                audioManager.isBluetoothScoAvailableOffCall || audioManager.isBluetoothScoOn
+            }
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    private fun isVoiceBluetoothDevice(type: Int): Boolean {
+        if (type == android.media.AudioDeviceInfo.TYPE_BLUETOOTH_SCO) return true
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+            type == android.media.AudioDeviceInfo.TYPE_BLE_HEADSET
+        ) return true
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P &&
+            type == android.media.AudioDeviceInfo.TYPE_HEARING_AID
+        ) return true
+        return false
+    }
+
+    private fun stopBluetoothScoIfNeeded() {
+        try {
             @Suppress("DEPRECATION")
-            return audioManager.isBluetoothScoAvailableOffCall
+            if (audioManager.isBluetoothScoOn) {
+                @Suppress("DEPRECATION")
+                audioManager.stopBluetoothSco()
+                @Suppress("DEPRECATION")
+                audioManager.isBluetoothScoOn = false
+            }
+        } catch (e: Throwable) {
+            Log.w(TAG, "stopBluetoothScoIfNeeded failed: ${e.message}")
         }
     }
 
@@ -41,23 +69,29 @@ class SipAudioRouter(
         when {
             session.isSpeaker || preferred == com.ipdial.data.model.AudioDeviceMode.SPEAKER -> routeAudioToSpeaker(true)
             preferred == com.ipdial.data.model.AudioDeviceMode.EARPIECE -> routeAudioToEarpiece()
-            preferred == com.ipdial.data.model.AudioDeviceMode.BLUETOOTH && isBluetoothConnected() -> routeAudioToBluetooth()
-            isBluetoothConnected() -> routeAudioToBluetooth()
+            preferred == com.ipdial.data.model.AudioDeviceMode.BLUETOOTH && isBluetoothConnected() -> {
+                if (!routeAudioToBluetooth()) routeAudioToEarpiece()
+            }
+            isBluetoothConnected() -> {
+                if (!routeAudioToBluetooth()) routeAudioToEarpiece()
+            }
             else -> routeAudioToEarpiece()
         }
     }
 
-    fun routeAudioToEarpiece() {
+    fun routeAudioToEarpiece(): Boolean {
         val session = SipEngine.callSession.value
         if (session != null && session.callId >= 0) {
             val connection = SipConnectionService.getConnection(session.callId)
             @Suppress("DEPRECATION")
-            connection?.setAudioRoute(android.telecom.CallAudioState.ROUTE_EARPIECE)
+            connection?.setAudioRoute(android.telecom.CallAudioState.ROUTE_WIRED_OR_EARPIECE)
         }
+        stopBluetoothScoIfNeeded()
         audioManager.mode = AudioManager.MODE_IN_COMMUNICATION
         audioManager.isMicrophoneMute = false
         @Suppress("DEPRECATION")
         audioManager.isSpeakerphoneOn = false
+        var routed = true
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             val devices = audioManager.availableCommunicationDevices
             val preferredDevice =
@@ -65,57 +99,56 @@ class SipAudioRouter(
                     ?: devices.find { it.type == android.media.AudioDeviceInfo.TYPE_USB_HEADSET }
                     ?: devices.find { it.type == android.media.AudioDeviceInfo.TYPE_BUILTIN_EARPIECE }
             if (preferredDevice != null) {
-                val res = audioManager.setCommunicationDevice(preferredDevice)
-                Log.d(TAG, "setCommunicationDevice (${preferredDevice.type}): $res")
+                routed = audioManager.setCommunicationDevice(preferredDevice)
+                Log.d(TAG, "setCommunicationDevice (${preferredDevice.type}): $routed")
             } else {
                 audioManager.clearCommunicationDevice()
                 Log.d(TAG, "Earpiece/headset device not found, clearCommunicationDevice")
             }
         }
+        SipEngine.setConfirmedAudioRoute(com.ipdial.data.model.AudioDeviceMode.EARPIECE)
+        return routed
     }
 
-    fun routeAudioToSpeaker(on: Boolean) {
+    fun routeAudioToSpeaker(on: Boolean): Boolean {
+        if (!on) {
+            return routeAudioToEarpiece()
+        }
         val session = SipEngine.callSession.value
         if (session != null && session.callId >= 0) {
             val connection = SipConnectionService.getConnection(session.callId)
             if (connection != null) {
-                val route = if (on) android.telecom.CallAudioState.ROUTE_SPEAKER else android.telecom.CallAudioState.ROUTE_EARPIECE
                 @Suppress("DEPRECATION")
-                connection.setAudioRoute(route)
-                Log.d(TAG, "Routed audio via Telecom Connection to speaker=$on")
+                connection.setAudioRoute(android.telecom.CallAudioState.ROUTE_SPEAKER)
+                Log.d(TAG, "Routed audio via Telecom Connection to speaker=true")
             }
         }
 
+        stopBluetoothScoIfNeeded()
         audioManager.mode = AudioManager.MODE_IN_COMMUNICATION
         audioManager.isMicrophoneMute = false
         @Suppress("DEPRECATION")
-        audioManager.isSpeakerphoneOn = on
+        audioManager.isSpeakerphoneOn = true
 
         // Extend EC tail on speakerphone: the acoustic echo path from speaker to mic
         // is much longer on speakerphone (especially on low-end / Chinese OEM devices
-        // with large chassis). 600 ms covers even the worst cases.
+        // with large chassis).
         // Only apply if hardware AEC is NOT available to avoid double-processing.
         val hasHwAec = try { android.media.audiofx.AcousticEchoCanceler.isAvailable() } catch(e: Exception) { false }
         val isEmulator = com.ipdial.util.DeviceUtil.isEmulator()
 
         if (!hasHwAec || isEmulator) {
-            // setEcOptions is a pjlib call and MUST run on the registered PJSIP
-            // thread; calling it from an unregistered coroutine thread aborts
-            // pjsua (pj_thread_this() assertion). runOnPjsipThread posts it to
-            // the PJSIP thread where registerCurrentThreadEx() makes it safe.
             SipEngine.runOnPjsipThread {
                 SipEngine.registerCurrentThreadEx()
                 synchronized(SipEngine.pjsipLock) {
                     try {
                         val adm = SipEngine.endpoint?.audDevManager()
                         if (adm != null) {
-                            // The bundled software EC can crash inside AudioRecord on
-                            // Android devices, so rely on the platform audio path.
                             adm.setEcOptions(0, 0)
-                            Log.d(TAG, "Software EC kept off; relying on device HAL AEC (speaker=$on)")
+                            Log.d(TAG, "Software EC kept off; relying on device HAL AEC (speaker=true)")
                         }
                     } catch (e: Throwable) {
-                        Log.w(TAG, "Failed to confirm EC options for speaker=$on: ${e.message}")
+                        Log.w(TAG, "Failed to confirm EC options for speaker=true: ${e.message}")
                     }
                 }
             }
@@ -123,35 +156,22 @@ class SipAudioRouter(
             Log.d(TAG, "Hardware AEC active, skipping software EC adjustment for speaker.")
         }
 
+        var routed = true
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            if (on) {
-                val devices = audioManager.availableCommunicationDevices
-                val speakerDevice = devices.find { it.type == android.media.AudioDeviceInfo.TYPE_BUILTIN_SPEAKER }
-                if (speakerDevice != null) {
-                    val res = audioManager.setCommunicationDevice(speakerDevice)
-                    Log.d(TAG, "setCommunicationDevice speaker: $res")
-                } else {
-                    Log.e(TAG, "Built-in speaker device not found")
-                }
+            val devices = audioManager.availableCommunicationDevices
+            val speakerDevice = devices.find { it.type == android.media.AudioDeviceInfo.TYPE_BUILTIN_SPEAKER }
+            if (speakerDevice != null) {
+                routed = audioManager.setCommunicationDevice(speakerDevice)
+                Log.d(TAG, "setCommunicationDevice speaker: $routed")
             } else {
-                val devices = audioManager.availableCommunicationDevices
-                val nonSpeakerDevice =
-                    devices.find { it.type == android.media.AudioDeviceInfo.TYPE_WIRED_HEADSET }
-                        ?: devices.find { it.type == android.media.AudioDeviceInfo.TYPE_USB_HEADSET }
-                        ?: devices.find { it.type == android.media.AudioDeviceInfo.TYPE_BUILTIN_EARPIECE }
-                if (nonSpeakerDevice != null) {
-                    val res = audioManager.setCommunicationDevice(nonSpeakerDevice)
-                    Log.d(TAG, "setCommunicationDevice non-speaker (${nonSpeakerDevice.type}): $res")
-                } else {
-                    audioManager.clearCommunicationDevice()
-                    Log.d(TAG, "clearCommunicationDevice")
-                }
+                Log.e(TAG, "Built-in speaker device not found")
             }
         }
+        SipEngine.setConfirmedAudioRoute(com.ipdial.data.model.AudioDeviceMode.SPEAKER)
+        return routed
     }
 
-
-    fun routeAudioToBluetooth() {
+    fun routeAudioToBluetooth(): Boolean {
         val session = SipEngine.callSession.value
         if (session != null && session.callId >= 0) {
             val connection = SipConnectionService.getConnection(session.callId)
@@ -165,24 +185,30 @@ class SipAudioRouter(
         audioManager.isSpeakerphoneOn = false
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             val devices = audioManager.availableCommunicationDevices
-            // Only SCO supports full-duplex (microphone + speaker) for VoIP.
-            // A2DP is a music-only profile with no mic path; selecting it here
-            // would silence the caller's microphone entirely.
-            val btDevice = devices.find {
-                it.type == android.media.AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
-                    it.type == android.media.AudioDeviceInfo.TYPE_BLE_HEADSET
-            }
+            // Only SCO / BLE Headset / Hearing Aid support voice call audio.
+            val btDevice = devices.find { isVoiceBluetoothDevice(it.type) }
             if (btDevice != null) {
                 val res = audioManager.setCommunicationDevice(btDevice)
                 Log.d(TAG, "setCommunicationDevice Bluetooth (${btDevice.type}): $res")
+                if (res) {
+                    SipEngine.setConfirmedAudioRoute(com.ipdial.data.model.AudioDeviceMode.BLUETOOTH)
+                }
+                return res
             } else {
-                Log.e(TAG, "Bluetooth SCO/BLE device not found in available devices")
+                Log.e(TAG, "Bluetooth SCO/BLE/HearingAid device not found in availableCommunicationDevices")
+                return false
             }
         } else {
+            if (!isBluetoothConnected()) {
+                Log.e(TAG, "Bluetooth SCO unavailable off-call / disconnected")
+                return false
+            }
             @Suppress("DEPRECATION")
             audioManager.startBluetoothSco()
             @Suppress("DEPRECATION")
             audioManager.isBluetoothScoOn = true
+            SipEngine.setConfirmedAudioRoute(com.ipdial.data.model.AudioDeviceMode.BLUETOOTH)
+            return true
         }
     }
 

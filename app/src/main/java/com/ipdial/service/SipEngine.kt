@@ -192,7 +192,7 @@ object SipEngine {
     private val _confirmedAudioRoute = MutableStateFlow<AudioDeviceMode?>(null)
     val confirmedAudioRoute: StateFlow<AudioDeviceMode?> = _confirmedAudioRoute.asStateFlow()
 
-    fun setConfirmedAudioRoute(route: AudioDeviceMode) {
+    fun setConfirmedAudioRoute(route: AudioDeviceMode?) {
         _confirmedAudioRoute.value = route
     }
 
@@ -1744,6 +1744,7 @@ object SipEngine {
     fun forceClearCallSession() {
         disconnectGraceUntilMs = 0L
         preferredAudioRoute = null
+        _confirmedAudioRoute.value = null
         val ids = sipLegs.keys.toList() + callMap.keys.toList()
         val distinctIds = ids.distinct().filter { it >= 0 }
         log("forceClearCallSession: clearing all SIP sessions ids=$distinctIds")

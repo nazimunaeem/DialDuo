@@ -9,6 +9,7 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.VectorConverter
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
@@ -17,7 +18,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -59,6 +60,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -89,11 +91,12 @@ import com.ipdial.ui.theme.LocalGlassMode
 import com.ipdial.ui.theme.LocalIsDarkTheme
 import com.ipdial.ui.theme.glassColoredButtonContentColor
 import kotlinx.coroutines.launch
+import kotlin.math.hypot
 
-internal val MinimalDeclineRed = Color(0xFFEE5B5B)
-internal val MinimalAnswerGreen = Color(0xFF42844B)
-internal val MinimalDarkDeclineRed = Color(0xFFE54D4D)
-internal val MinimalDarkAnswerGreen = Color(0xFF338A4B)
+internal val MinimalDeclineRed = Color(0xFFDC2626)
+internal val MinimalAnswerGreen = Color(0xFF15803D)
+internal val MinimalDarkDeclineRed = Color(0xFFE11D48)
+internal val MinimalDarkAnswerGreen = Color(0xFF16A34A)
 internal val MinimalDarkBackground = Color(0xFF0E1116)
 private val MinimalPrimaryText = Color(0xFF1F2229)
 private val MinimalSecondaryText = Color(0xFF8A8F99)
@@ -189,11 +192,11 @@ internal fun MinimalIncomingCallContent(
     val scope = rememberCoroutineScope()
     val haptics = LocalHapticFeedback.current
     val swipeThresholdPx = with(density) { 68.dp.toPx() }
-    val maxDragUpPx = with(density) { 148.dp.toPx() }
-    val maxDragDownPx = with(density) { 14.dp.toPx() }
+    val maxDragPx = with(density) { 148.dp.toPx() }
+    val maxBackPx = with(density) { 14.dp.toPx() }
 
-    val declineOffset = remember(swipeToAct) { Animatable(0f) }
-    val answerOffset = remember(swipeToAct) { Animatable(0f) }
+    val declineOffset = remember(swipeToAct) { Animatable(Offset.Zero, Offset.VectorConverter) }
+    val answerOffset = remember(swipeToAct) { Animatable(Offset.Zero, Offset.VectorConverter) }
     var isDeclineDragging by remember(swipeToAct) { mutableStateOf(false) }
     var isAnswerDragging by remember(swipeToAct) { mutableStateOf(false) }
     var declineTriggered by remember(swipeToAct) { mutableStateOf(false) }
@@ -410,10 +413,14 @@ internal fun MinimalIncomingCallContent(
             )
         }
 
-        // Flush bottom-left Hangup Pebble (Tap or Upward Swipe)
+        // Flush bottom-left Hangup Pebble (Tap or Up & Right Swipe)
         val declineIdlePx = if (swipeToAct && !isDeclineDragging) with(density) { declineFloatDp.dp.toPx() } else 0f
-        val declineDragProgress = ((-declineOffset.value) / swipeThresholdPx).coerceIn(0f, 1.25f)
-        val declineReady = -declineOffset.value >= swipeThresholdPx
+        val declineDistancePx = hypot(
+            declineOffset.value.x.coerceAtLeast(0f),
+            (-declineOffset.value.y).coerceAtLeast(0f)
+        )
+        val declineDragProgress = (declineDistancePx / swipeThresholdPx).coerceIn(0f, 1.25f)
+        val declineReady = declineDistancePx >= swipeThresholdPx
         val declineTint = if (isGlass) glassColoredButtonContentColor(EndRed) else Color.White
 
         Box(
@@ -423,7 +430,9 @@ internal fun MinimalIncomingCallContent(
                 .height(declineHeight)
                 .zIndex(2f)
                 .graphicsLayer {
-                    translationY = if (swipeToAct) declineOffset.value + declineIdlePx else 0f
+                    val diagonalIdle = declineIdlePx * 0.7f
+                    translationX = if (swipeToAct) declineOffset.value.x - diagonalIdle else 0f
+                    translationY = if (swipeToAct) declineOffset.value.y + diagonalIdle else 0f
                     val scale = 1f + declineDragProgress * 0.05f
                     scaleX = scale
                     scaleY = scale
@@ -434,6 +443,7 @@ internal fun MinimalIncomingCallContent(
                 GlassColoredButtonBackdrop(
                     color = EndRed,
                     shape = MinimalDeclineBlobShape,
+                    edgeBlurRadius = 10.dp,
                     modifier = Modifier.matchParentSize().zIndex(0f)
                 )
             } else {
@@ -441,8 +451,10 @@ internal fun MinimalIncomingCallContent(
                     modifier = Modifier
                         .matchParentSize()
                         .zIndex(0f)
+                        .shadow(8.dp, MinimalDeclineBlobShape)
                         .clip(MinimalDeclineBlobShape)
                         .background(if (isDark) MinimalDarkDeclineRed else MinimalDeclineRed)
+                        .border(1.5.dp, Color.White.copy(alpha = if (isDark) 0.24f else 0.34f), MinimalDeclineBlobShape)
                 )
             }
             Box(
@@ -454,7 +466,7 @@ internal fun MinimalIncomingCallContent(
                         if (swipeToAct) {
                             Modifier
                                 .pointerInput(swipeToAct) {
-                                    detectVerticalDragGestures(
+                                    detectDragGestures(
                                         onDragStart = {
                                             isDeclineDragging = true
                                             declineHapticSent = false
@@ -464,14 +476,18 @@ internal fun MinimalIncomingCallContent(
                                             declineHapticSent = false
                                             scope.launch {
                                                 declineOffset.animateTo(
-                                                    0f,
+                                                    Offset.Zero,
                                                     spring(dampingRatio = Spring.DampingRatioMediumBouncy)
                                                 )
                                             }
                                         },
                                         onDragEnd = {
                                             isDeclineDragging = false
-                                            val shouldAct = -declineOffset.value >= swipeThresholdPx
+                                            val currentDist = hypot(
+                                                declineOffset.value.x.coerceAtLeast(0f),
+                                                (-declineOffset.value.y).coerceAtLeast(0f)
+                                            )
+                                            val shouldAct = currentDist >= swipeThresholdPx
                                             if (shouldAct && !declineTriggered) {
                                                 declineTriggered = true
                                                 onDecline()
@@ -479,16 +495,19 @@ internal fun MinimalIncomingCallContent(
                                                 declineHapticSent = false
                                                 scope.launch {
                                                     declineOffset.animateTo(
-                                                        0f,
+                                                        Offset.Zero,
                                                         spring(dampingRatio = Spring.DampingRatioMediumBouncy)
                                                     )
                                                 }
                                             }
                                         },
-                                        onVerticalDrag = { change, dragAmount ->
+                                        onDrag = { change, dragAmount ->
                                             change.consume()
-                                            val target = (declineOffset.value + dragAmount).coerceIn(-maxDragUpPx, maxDragDownPx)
-                                            if (-target >= swipeThresholdPx && !declineHapticSent) {
+                                            val nextX = (declineOffset.value.x + dragAmount.x).coerceIn(-maxBackPx, maxDragPx)
+                                            val nextY = (declineOffset.value.y + dragAmount.y).coerceIn(-maxDragPx, maxBackPx)
+                                            val target = Offset(nextX, nextY)
+                                            val dist = hypot(nextX.coerceAtLeast(0f), (-nextY).coerceAtLeast(0f))
+                                            if (dist >= swipeThresholdPx && !declineHapticSent) {
                                                 declineHapticSent = true
                                                 haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                                             }
@@ -497,7 +516,7 @@ internal fun MinimalIncomingCallContent(
                                     )
                                 }
                                 .semantics {
-                                    onClick(label = "Swipe up to decline call") {
+                                    onClick(label = "Swipe up and right to decline call") {
                                         onDecline()
                                         true
                                     }
@@ -528,7 +547,12 @@ internal fun MinimalIncomingCallContent(
                             modifier = Modifier
                                 .size(20.dp)
                                 .graphicsLayer {
-                                    translationY = if (isDeclineDragging) 0f else with(density) { chevronRiseDp.dp.toPx() }
+                                    rotationZ = 45f
+                                    if (!isDeclineDragging) {
+                                        val step = with(density) { (chevronRiseDp * 0.7f).dp.toPx() }
+                                        translationX = -step
+                                        translationY = step
+                                    }
                                 }
                         )
                     }
@@ -541,7 +565,7 @@ internal fun MinimalIncomingCallContent(
                     if (swipeToAct) {
                         Spacer(Modifier.height(2.dp))
                         Text(
-                            text = if (declineReady) "Release" else "Swipe up",
+                            text = if (declineReady) "Release" else "Up / Right",
                             style = MaterialTheme.typography.labelSmall.copy(
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Medium
@@ -571,10 +595,14 @@ internal fun MinimalIncomingCallContent(
             )
         }
 
-        // Enlarged Green Answer Pebble (Tap or Upward Swipe)
+        // Enlarged Green Answer Pebble (Tap or Up & Left Swipe)
         val answerIdlePx = if (swipeToAct && !isAnswerDragging) with(density) { answerFloatDp.dp.toPx() } else 0f
-        val answerDragProgress = ((-answerOffset.value) / swipeThresholdPx).coerceIn(0f, 1.25f)
-        val answerReady = -answerOffset.value >= swipeThresholdPx
+        val answerDistancePx = hypot(
+            (-answerOffset.value.x).coerceAtLeast(0f),
+            (-answerOffset.value.y).coerceAtLeast(0f)
+        )
+        val answerDragProgress = (answerDistancePx / swipeThresholdPx).coerceIn(0f, 1.25f)
+        val answerReady = answerDistancePx >= swipeThresholdPx
         val answerTint = if (isGlass) glassColoredButtonContentColor(ForestGreen) else Color.White
 
         Box(
@@ -584,7 +612,9 @@ internal fun MinimalIncomingCallContent(
                 .size(answerSize)
                 .zIndex(2f)
                 .graphicsLayer {
-                    translationY = if (swipeToAct) answerOffset.value + answerIdlePx else 0f
+                    val diagonalIdle = answerIdlePx * 0.7f
+                    translationX = if (swipeToAct) answerOffset.value.x + diagonalIdle else 0f
+                    translationY = if (swipeToAct) answerOffset.value.y + diagonalIdle else 0f
                     val scale = 1f + answerDragProgress * 0.08f
                     scaleX = scale
                     scaleY = scale
@@ -595,6 +625,7 @@ internal fun MinimalIncomingCallContent(
                 GlassColoredButtonBackdrop(
                     color = ForestGreen,
                     shape = MinimalAnswerPebbleShape,
+                    edgeBlurRadius = 10.dp,
                     modifier = Modifier.matchParentSize().zIndex(0f)
                 )
             } else {
@@ -602,8 +633,10 @@ internal fun MinimalIncomingCallContent(
                     modifier = Modifier
                         .matchParentSize()
                         .zIndex(0f)
+                        .shadow(10.dp, MinimalAnswerPebbleShape)
                         .clip(MinimalAnswerPebbleShape)
                         .background(if (isDark) MinimalDarkAnswerGreen else MinimalAnswerGreen)
+                        .border(1.5.dp, Color.White.copy(alpha = if (isDark) 0.24f else 0.34f), MinimalAnswerPebbleShape)
                 )
             }
             Box(
@@ -615,7 +648,7 @@ internal fun MinimalIncomingCallContent(
                         if (swipeToAct) {
                             Modifier
                                 .pointerInput(swipeToAct) {
-                                    detectVerticalDragGestures(
+                                    detectDragGestures(
                                         onDragStart = {
                                             isAnswerDragging = true
                                             answerHapticSent = false
@@ -625,14 +658,18 @@ internal fun MinimalIncomingCallContent(
                                             answerHapticSent = false
                                             scope.launch {
                                                 answerOffset.animateTo(
-                                                    0f,
+                                                    Offset.Zero,
                                                     spring(dampingRatio = Spring.DampingRatioMediumBouncy)
                                                 )
                                             }
                                         },
                                         onDragEnd = {
                                             isAnswerDragging = false
-                                            val shouldAct = -answerOffset.value >= swipeThresholdPx
+                                            val currentDist = hypot(
+                                                (-answerOffset.value.x).coerceAtLeast(0f),
+                                                (-answerOffset.value.y).coerceAtLeast(0f)
+                                            )
+                                            val shouldAct = currentDist >= swipeThresholdPx
                                             if (shouldAct && !answerTriggered) {
                                                 answerTriggered = true
                                                 onAnswer()
@@ -640,16 +677,19 @@ internal fun MinimalIncomingCallContent(
                                                 answerHapticSent = false
                                                 scope.launch {
                                                     answerOffset.animateTo(
-                                                        0f,
+                                                        Offset.Zero,
                                                         spring(dampingRatio = Spring.DampingRatioMediumBouncy)
                                                     )
                                                 }
                                             }
                                         },
-                                        onVerticalDrag = { change, dragAmount ->
+                                        onDrag = { change, dragAmount ->
                                             change.consume()
-                                            val target = (answerOffset.value + dragAmount).coerceIn(-maxDragUpPx, maxDragDownPx)
-                                            if (-target >= swipeThresholdPx && !answerHapticSent) {
+                                            val nextX = (answerOffset.value.x + dragAmount.x).coerceIn(-maxDragPx, maxBackPx)
+                                            val nextY = (answerOffset.value.y + dragAmount.y).coerceIn(-maxDragPx, maxBackPx)
+                                            val target = Offset(nextX, nextY)
+                                            val dist = hypot((-nextX).coerceAtLeast(0f), (-nextY).coerceAtLeast(0f))
+                                            if (dist >= swipeThresholdPx && !answerHapticSent) {
                                                 answerHapticSent = true
                                                 haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                                             }
@@ -658,7 +698,7 @@ internal fun MinimalIncomingCallContent(
                                     )
                                 }
                                 .semantics {
-                                    onClick(label = "Swipe up to answer call") {
+                                    onClick(label = "Swipe up and left to answer call") {
                                         onAnswer()
                                         true
                                     }
@@ -688,7 +728,12 @@ internal fun MinimalIncomingCallContent(
                             modifier = Modifier
                                 .size(20.dp)
                                 .graphicsLayer {
-                                    translationY = if (isAnswerDragging) 0f else with(density) { chevronRiseDp.dp.toPx() }
+                                    rotationZ = -45f
+                                    if (!isAnswerDragging) {
+                                        val step = with(density) { (chevronRiseDp * 0.7f).dp.toPx() }
+                                        translationX = step
+                                        translationY = step
+                                    }
                                 }
                         )
                     }
@@ -701,7 +746,7 @@ internal fun MinimalIncomingCallContent(
                     if (swipeToAct) {
                         Spacer(Modifier.height(2.dp))
                         Text(
-                            text = if (answerReady) "Release" else "Swipe up",
+                            text = if (answerReady) "Release" else "Up / Left",
                             style = MaterialTheme.typography.labelSmall.copy(
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Medium

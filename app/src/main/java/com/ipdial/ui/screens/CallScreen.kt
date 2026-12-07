@@ -71,6 +71,7 @@ import com.ipdial.data.model.AudioDeviceMode
 import com.ipdial.data.model.CallSession
 import com.ipdial.data.model.CallState
 import com.ipdial.data.model.CallTransport
+import com.ipdial.data.model.InCallStyle
 import com.ipdial.service.CallConferencePolicy
 import com.ipdial.ui.SipViewModel
 import com.ipdial.ui.components.ContactAvatar
@@ -82,6 +83,8 @@ import com.ipdial.ui.screens.call.ConferenceParticipantsSheet
 import com.ipdial.ui.screens.call.HdAudioBadge
 import com.ipdial.ui.screens.call.InCallDialpad
 import com.ipdial.ui.screens.call.PulsingStateLabel
+import com.ipdial.ui.screens.call.RedPillEightControls
+import com.ipdial.ui.screens.call.RedPillHangupBar
 import com.ipdial.ui.screens.call.SecondaryHeldCallPill
 import com.ipdial.ui.screens.call.formatDuration
 import com.ipdial.ui.theme.GlassCallBackdrop
@@ -131,6 +134,8 @@ fun CallScreen(
     val accounts by vm.accounts.collectAsState()
     val contacts by vm.contacts.collectAsState()
     val audioDeviceMode by vm.audioDeviceMode.collectAsState()
+    val hasBluetoothDevice by vm.hasBluetoothDevice.collectAsState()
+    val inCallStyle by vm.inCallStyle.collectAsState()
     val fullScreenPhotoEnabled by vm.fullScreenContactPhoto.collectAsState()
     val conferenceState by vm.conferenceState.collectAsState()
 
@@ -204,6 +209,7 @@ fun CallScreen(
     val view = LocalView.current
 
     var showDialpad by remember(activeSession.callId) { mutableStateOf(initialShowDialpad) }
+    var showMoreControls by remember(activeSession.callId) { mutableStateOf(false) }
     var showAddCallerSheet by remember(activeSession.callId) { mutableStateOf(false) }
     var showParticipantsSheet by remember(activeSession.callId) { mutableStateOf(false) }
     LaunchedEffect(conferenceState.conferenceParticipants.size) {
@@ -404,13 +410,37 @@ fun CallScreen(
                             InCallDialpad(vm = vm) {
                                 showDialpad = false
                             }
+                        } else if (inCallStyle == InCallStyle.RedPillEight) {
+                            RedPillEightControls(
+                                session = activeSession,
+                                isActive = isActive,
+                                showDialpad = showDialpad,
+                                showMore = showMoreControls,
+                                onToggleMore = { showMoreControls = !showMoreControls },
+                                audioDeviceMode = audioDeviceMode,
+                                hasBluetoothDevice = hasBluetoothDevice,
+                                photoMode = showFullScreenPhoto,
+                                conferenceState = conferenceState,
+                                onSpeaker = { vm.cycleAudioDevice() },
+                                onHold = { vm.toggleHold() },
+                                onToggleDialpad = { showDialpad = !showDialpad },
+                                onMute = { vm.toggleMute() },
+                                onAddCall = { showAddCallerSheet = true },
+                                onMerge = { vm.mergeCalls() },
+                                onSwap = { vm.swapCalls() },
+                                onManageParticipants = { showParticipantsSheet = true },
+                                compact = true
+                            )
                         } else {
                             CallControls(
                                 session = activeSession,
                                 isActive = isActive,
+                                showMore = showMoreControls,
+                                onToggleMore = { showMoreControls = !showMoreControls },
                                 onSpeaker = { vm.cycleAudioDevice() },
                                 onHold = { vm.toggleHold() },
                                 audioDeviceMode = audioDeviceMode,
+                                hasBluetoothDevice = hasBluetoothDevice,
                                 photoMode = showFullScreenPhoto,
                                 conferenceState = conferenceState,
                                 onAddCall = { showAddCallerSheet = true },
@@ -422,28 +452,38 @@ fun CallScreen(
                         }
                     }
                     Spacer(Modifier.height(14.dp))
-                    CallBottomActionRow(
-                        isMuted = activeSession.isMuted,
-                        showDialpad = showDialpad,
-                        isEndingCall = isEndingCall,
-                        isForegroundConference = isForegroundConference,
-                        photoMode = showFullScreenPhoto,
-                        compact = true,
-                        onToggleDialpad = { showDialpad = !showDialpad },
-                        onEndCall = { if (isEndingCall) vm.forceEndCall() else vm.hangup() },
-                        onMute = { vm.toggleMute() }
-                    )
+                    if (inCallStyle == InCallStyle.RedPillEight) {
+                        RedPillHangupBar(
+                            isEndingCall = isEndingCall,
+                            isForegroundConference = isForegroundConference,
+                            compact = true,
+                            onEndCall = { if (isEndingCall) vm.forceEndCall() else vm.hangup() }
+                        )
+                    } else {
+                        CallBottomActionRow(
+                            isMuted = activeSession.isMuted,
+                            showDialpad = showDialpad,
+                            isEndingCall = isEndingCall,
+                            isForegroundConference = isForegroundConference,
+                            photoMode = showFullScreenPhoto,
+                            compact = true,
+                            onToggleDialpad = { showDialpad = !showDialpad },
+                            onEndCall = { if (isEndingCall) vm.forceEndCall() else vm.hangup() },
+                            onMute = { vm.toggleMute() }
+                        )
+                    }
                     Spacer(Modifier.weight(1f))
                 }
             }
         } else {
+            val useCompactPortrait = configuration.screenHeightDp < 680
             Column(
                 modifier = Modifier
                     .fillMaxSize()
                     .statusBarsPadding(),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                Spacer(Modifier.height(12.dp))
+                Spacer(Modifier.height(if (useCompactPortrait) 6.dp else 12.dp))
                 if (conferenceState.secondaryHeldLeg != null) {
                     SecondaryHeldCallPill(
                         conferenceState = conferenceState,
@@ -476,7 +516,8 @@ fun CallScreen(
                     avatarName = displayName,
                     textColor = textColor,
                     subtitleColor = subtitleColor,
-                    photoMode = showFullScreenPhoto
+                    photoMode = showFullScreenPhoto,
+                    compact = useCompactPortrait
                 )
 
                 conferenceState.callWaitingLeg?.let { waitingLeg ->
@@ -500,40 +541,77 @@ fun CallScreen(
                         InCallDialpad(vm = vm) {
                             showDialpad = false
                         }
+                    } else if (inCallStyle == InCallStyle.RedPillEight) {
+                        RedPillEightControls(
+                            session = activeSession,
+                            isActive = isActive,
+                            showDialpad = showDialpad,
+                            showMore = showMoreControls,
+                            onToggleMore = { showMoreControls = !showMoreControls },
+                            audioDeviceMode = audioDeviceMode,
+                            hasBluetoothDevice = hasBluetoothDevice,
+                            photoMode = showFullScreenPhoto,
+                            conferenceState = conferenceState,
+                            onSpeaker = { vm.cycleAudioDevice() },
+                            onHold = { vm.toggleHold() },
+                            onToggleDialpad = { showDialpad = !showDialpad },
+                            onMute = { vm.toggleMute() },
+                            onAddCall = { showAddCallerSheet = true },
+                            onMerge = { vm.mergeCalls() },
+                            onSwap = { vm.swapCalls() },
+                            onManageParticipants = { showParticipantsSheet = true },
+                            compact = useCompactPortrait
+                        )
                     } else {
                         CallControls(
                             session = activeSession,
                             isActive = isActive,
+                            showMore = showMoreControls,
+                            onToggleMore = { showMoreControls = !showMoreControls },
                             onSpeaker = { vm.cycleAudioDevice() },
                             onHold = { vm.toggleHold() },
                             audioDeviceMode = audioDeviceMode,
+                            hasBluetoothDevice = hasBluetoothDevice,
                             photoMode = showFullScreenPhoto,
                             conferenceState = conferenceState,
                             onAddCall = { showAddCallerSheet = true },
                             onMerge = { vm.mergeCalls() },
                             onSwap = { vm.swapCalls() },
-                            onManageParticipants = { showParticipantsSheet = true }
+                            onManageParticipants = { showParticipantsSheet = true },
+                            compact = useCompactPortrait
                         )
                     }
                 }
 
-                Spacer(Modifier.height(16.dp))
+                Spacer(Modifier.height(if (useCompactPortrait) 12.dp else 16.dp))
 
-                // Bottom action row: [Keypad] [Taller Red Hangup Pill] [Mute]
-                CallBottomActionRow(
-                    isMuted = activeSession.isMuted,
-                    showDialpad = showDialpad,
-                    isEndingCall = isEndingCall,
-                    isForegroundConference = isForegroundConference,
-                    photoMode = showFullScreenPhoto,
-                    compact = false,
-                    onToggleDialpad = { showDialpad = !showDialpad },
-                    onEndCall = { if (isEndingCall) vm.forceEndCall() else vm.hangup() },
-                    onMute = { vm.toggleMute() },
-                    modifier = Modifier
-                        .navigationBarsPadding()
-                        .padding(bottom = 20.dp)
-                )
+                if (inCallStyle == InCallStyle.RedPillEight) {
+                    RedPillHangupBar(
+                        isEndingCall = isEndingCall,
+                        isForegroundConference = isForegroundConference,
+                        compact = useCompactPortrait,
+                        onEndCall = { if (isEndingCall) vm.forceEndCall() else vm.hangup() },
+                        modifier = Modifier
+                            .navigationBarsPadding()
+                            .padding(bottom = if (useCompactPortrait) 14.dp else 24.dp)
+                    )
+                } else {
+                    // Bottom action row: [Keypad] [Hangup] [Mute]
+                    CallBottomActionRow(
+                        isMuted = activeSession.isMuted,
+                        showDialpad = showDialpad,
+                        isEndingCall = isEndingCall,
+                        isForegroundConference = isForegroundConference,
+                        photoMode = showFullScreenPhoto,
+                        compact = useCompactPortrait,
+                        onToggleDialpad = { showDialpad = !showDialpad },
+                        onEndCall = { if (isEndingCall) vm.forceEndCall() else vm.hangup() },
+                        onMute = { vm.toggleMute() },
+                        modifier = Modifier
+                            .navigationBarsPadding()
+                            .padding(bottom = if (useCompactPortrait) 12.dp else 20.dp)
+                    )
+                }
             }
         }
 

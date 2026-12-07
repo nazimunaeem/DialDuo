@@ -369,15 +369,15 @@ fun IncomingCallScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        val endCueColor = if (glassMode == GlassMode.Obsidian) Color(0xFFFDA4AF) else Color(0xFFBE123C)
+                        val endCueColor = if (glassMode == GlassMode.Obsidian) Color(0xFFFDA4AF) else Color(0xFFB91C1C)
                         val answerCueColor = if (glassMode == GlassMode.Obsidian) Color(0xFF6EE7B7) else Color(0xFF047857)
                         Icon(
                             Icons.Default.CallEnd,
                             contentDescription = null,
                             tint = if (isGlass) {
-                                endCueColor.copy(alpha = if (offsetX < -40) 1f else 0.78f)
+                                endCueColor.copy(alpha = if (offsetX < -40) 1f else 0.88f)
                             } else {
-                                if (offsetX < -40) EndRed else EndRed.copy(alpha = 0.4f)
+                                if (offsetX < -40) EndRed else EndRed.copy(alpha = 0.65f)
                             },
                             modifier = Modifier.size(32.dp).let { if (offsetX <= 0) it.graphicsLayer(scaleX = scale, scaleY = scale) else it }
                         )
@@ -385,9 +385,9 @@ fun IncomingCallScreen(
                             Icons.Default.Call,
                             contentDescription = null,
                             tint = if (isGlass) {
-                                answerCueColor.copy(alpha = if (offsetX > 40) 1f else 0.78f)
+                                answerCueColor.copy(alpha = if (offsetX > 40) 1f else 0.88f)
                             } else {
-                                if (offsetX > 40) ForestGreen else ForestGreen.copy(alpha = 0.4f)
+                                if (offsetX > 40) ForestGreen else ForestGreen.copy(alpha = 0.65f)
                             },
                             modifier = Modifier.size(32.dp).let { if (offsetX >= 0) it.graphicsLayer(scaleX = scale, scaleY = scale) else it }
                         )
@@ -534,6 +534,7 @@ fun IncomingCallScreen(
                                 GlassColoredButtonBackdrop(
                                     color = EndRed,
                                     shape = CircleShape,
+                                    edgeBlurRadius = 10.dp,
                                     modifier = Modifier.matchParentSize().zIndex(0f)
                                 )
                             }
@@ -544,7 +545,11 @@ fun IncomingCallScreen(
                                     .zIndex(1f)
                                     .then(
                                         if (isGlass) Modifier.clip(CircleShape)
-                                        else Modifier.shadow(8.dp, CircleShape).clip(CircleShape).background(EndRed)
+                                        else Modifier
+                                            .shadow(8.dp, CircleShape)
+                                            .clip(CircleShape)
+                                            .background(EndRed)
+                                            .border(1.5.dp, Color.White.copy(alpha = 0.40f), CircleShape)
                                     )
                                     .testTag("incoming_decline_button")
                             ) {
@@ -575,6 +580,7 @@ fun IncomingCallScreen(
                                 GlassColoredButtonBackdrop(
                                     color = ForestGreen,
                                     shape = CircleShape,
+                                    edgeBlurRadius = 10.dp,
                                     modifier = Modifier.matchParentSize().zIndex(0f)
                                 )
                             }
@@ -585,7 +591,11 @@ fun IncomingCallScreen(
                                     .zIndex(1f)
                                     .then(
                                         if (isGlass) Modifier.clip(CircleShape)
-                                        else Modifier.shadow(8.dp, CircleShape).clip(CircleShape).background(ForestGreen)
+                                        else Modifier
+                                            .shadow(8.dp, CircleShape)
+                                            .clip(CircleShape)
+                                            .background(ForestGreen)
+                                            .border(1.5.dp, Color.White.copy(alpha = 0.40f), CircleShape)
                                     )
                                     .testTag("incoming_answer_button")
                             ) {

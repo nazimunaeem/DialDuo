@@ -603,61 +603,61 @@ private fun resolvePastelGlassSpec(baseColor: Color, isQuartz: Boolean): PastelG
     val b = baseColor.blue
 
     return when {
-        // Green family (Call, Answer, Online) -> rich frosted emerald glass + crisp Fresnel rim + white ink
+        // Green family (Call, Answer, Online) -> rich emerald glass + crisp Fresnel rim + white ink
         g > r * 1.15f && g >= b -> PastelGlassButtonSpec(
             gradientColors = if (isQuartz) {
                 listOf(
-                    Color(0xFF22C55E).copy(alpha = 0.88f),
-                    Color(0xFF16A34A).copy(alpha = 0.84f),
-                    Color(0xFF0F766E).copy(alpha = 0.88f)
+                    Color(0xFF16A34A).copy(alpha = 0.97f),
+                    Color(0xFF15803D).copy(alpha = 0.95f),
+                    Color(0xFF047857).copy(alpha = 0.97f)
                 )
             } else {
                 listOf(
-                    Color(0xFF22C55E).copy(alpha = 0.82f),
-                    Color(0xFF15803D).copy(alpha = 0.78f),
-                    Color(0xFF065F46).copy(alpha = 0.84f)
+                    Color(0xFF22C55E).copy(alpha = 0.95f),
+                    Color(0xFF16A34A).copy(alpha = 0.93f),
+                    Color(0xFF065F46).copy(alpha = 0.95f)
                 )
             },
-            shadowColor = Color(0xFF059669).copy(alpha = if (isQuartz) 0.20f else 0.26f),
+            shadowColor = Color(0xFF047857).copy(alpha = if (isQuartz) 0.28f else 0.34f),
             rimColors = listOf(
-                Color.White.copy(alpha = 0.94f),
-                Color(0xFFA7F3D0).copy(alpha = 0.30f),
-                Color(0xFF6EE7B7).copy(alpha = 0.26f),
-                Color.White.copy(alpha = 0.76f)
+                Color.White.copy(alpha = 0.98f),
+                Color(0xFF86EFAC).copy(alpha = 0.54f),
+                Color(0xFF34D399).copy(alpha = 0.42f),
+                Color.White.copy(alpha = 0.88f)
             ),
             innerRimColors = listOf(
-                Color.White.copy(alpha = 0.48f),
+                Color.White.copy(alpha = 0.56f),
                 Color.Transparent,
-                Color(0xFFA7F3D0).copy(alpha = 0.32f)
+                Color(0xFFA7F3D0).copy(alpha = 0.40f)
             ),
             contentColor = Color.White
         )
-        // Red / Crimson family (End Call, Decline) -> rich frosted ruby-crimson glass + crisp Fresnel rim + white ink
+        // Red / Crimson family (End Call, Decline) -> rich crimson glass + crisp Fresnel rim + white ink
         r > g * 1.3f && r > b * 1.15f && g < 0.45f -> PastelGlassButtonSpec(
             gradientColors = if (isQuartz) {
                 listOf(
-                    Color(0xFFEF4444).copy(alpha = 0.88f),
-                    Color(0xFFDC2626).copy(alpha = 0.84f),
-                    Color(0xFFBE123C).copy(alpha = 0.88f)
+                    Color(0xFFEF4444).copy(alpha = 0.97f),
+                    Color(0xFFDC2626).copy(alpha = 0.95f),
+                    Color(0xFFB91C1C).copy(alpha = 0.97f)
                 )
             } else {
                 listOf(
-                    Color(0xFFE11D48).copy(alpha = 0.84f),
-                    Color(0xFFBE123C).copy(alpha = 0.78f),
-                    Color(0xFF9F1239).copy(alpha = 0.84f)
+                    Color(0xFFEF4444).copy(alpha = 0.95f),
+                    Color(0xFFDC2626).copy(alpha = 0.93f),
+                    Color(0xFF991B1B).copy(alpha = 0.95f)
                 )
             },
-            shadowColor = Color(0xFFBE123C).copy(alpha = if (isQuartz) 0.20f else 0.26f),
+            shadowColor = Color(0xFFB91C1C).copy(alpha = if (isQuartz) 0.28f else 0.36f),
             rimColors = listOf(
-                Color.White.copy(alpha = 0.94f),
-                Color(0xFFFDA4AF).copy(alpha = 0.30f),
-                Color(0xFFFECDD3).copy(alpha = 0.24f),
-                Color.White.copy(alpha = 0.76f)
+                Color.White.copy(alpha = 0.98f),
+                Color(0xFFFCA5A5).copy(alpha = 0.52f),
+                Color(0xFFFDA4AF).copy(alpha = 0.40f),
+                Color.White.copy(alpha = 0.88f)
             ),
             innerRimColors = listOf(
-                Color.White.copy(alpha = 0.46f),
+                Color.White.copy(alpha = 0.54f),
                 Color.Transparent,
-                Color(0xFFFFE4E6).copy(alpha = 0.32f)
+                Color(0xFFFFE4E6).copy(alpha = 0.40f)
             ),
             contentColor = Color.White
         )
@@ -756,11 +756,11 @@ fun GlassBlurredButtonBackdrop(
         val c2 = Color(0xFFEAF2FF).copy(alpha = midAlpha)
         val c3 = Color(0xFFF6EEF6).copy(alpha = bottomAlpha)
         if (activeTint != null) {
-            val blend = (activeTintAlpha * 1.15f).coerceIn(0.28f, 0.58f)
+            val blend = (activeTintAlpha * 1.35f).coerceIn(0.45f, 0.82f)
             listOf(
-                lerp(c1, activeTint.copy(alpha = 0.88f), blend * 0.85f),
-                lerp(c2, activeTint.copy(alpha = 0.82f), blend),
-                lerp(c3, activeTint.copy(alpha = 0.86f), blend * 0.75f)
+                lerp(c1, activeTint.copy(alpha = 0.96f), blend * 0.92f),
+                lerp(c2, activeTint.copy(alpha = 0.92f), blend),
+                lerp(c3, activeTint.copy(alpha = 0.95f), blend * 0.88f)
             )
         } else {
             listOf(c1, c2, c3)
@@ -770,11 +770,11 @@ fun GlassBlurredButtonBackdrop(
         val c2 = Color(0xFF182438).copy(alpha = midAlpha)
         val c3 = Color(0xFF24233C).copy(alpha = bottomAlpha)
         if (activeTint != null) {
-            val blend = (activeTintAlpha * 1.25f).coerceIn(0.32f, 0.64f)
+            val blend = (activeTintAlpha * 1.35f).coerceIn(0.48f, 0.84f)
             listOf(
-                lerp(c1, activeTint.copy(alpha = 0.76f), blend),
-                lerp(c2, activeTint.copy(alpha = 0.68f), blend * 0.9f),
-                lerp(c3, activeTint.copy(alpha = 0.74f), blend * 0.8f)
+                lerp(c1, activeTint.copy(alpha = 0.90f), blend),
+                lerp(c2, activeTint.copy(alpha = 0.84f), blend * 0.94f),
+                lerp(c3, activeTint.copy(alpha = 0.88f), blend * 0.90f)
             )
         } else {
             listOf(
@@ -824,8 +824,8 @@ fun GlassBlurredButtonBackdrop(
         Color.White.copy(alpha = if (isQuartz) 0.30f else 0.14f)
     )
 
-    val shadowBlur = edgeBlurRadius.coerceIn(11.dp, 18.dp)
-    val rimStroke = (rimBlurRadius.value * 0.36f).coerceIn(0.95f, 1.25f).dp
+    val shadowBlur = edgeBlurRadius.coerceIn(7.dp, 13.dp)
+    val rimStroke = (rimBlurRadius.value * 0.44f).coerceIn(1.1f, 1.55f).dp
 
     Box(modifier = modifier) {
         // CSS button-shadow layer
@@ -953,8 +953,8 @@ fun GlassColoredButtonBackdrop(
 
     val isQuartz = mode == GlassMode.Quartz
     val spec = resolvePastelGlassSpec(color, isQuartz = isQuartz)
-    val outerRimWidth = if (isQuartz) 1.3.dp else 1.2.dp
-    val shadowBlur = edgeBlurRadius.coerceIn(11.dp, 18.dp)
+    val outerRimWidth = if (isQuartz) 1.65.dp else 1.55.dp
+    val shadowBlur = edgeBlurRadius.coerceIn(7.dp, 12.dp)
 
     Box(modifier = modifier) {
         Box(
@@ -1024,9 +1024,11 @@ fun GlassColoredButtonBackdrop(
                         end = a1End
                     )
                     val rimPx = outerRimWidth.toPx()
-                    val innerPx = 0.7.dp.toPx()
+                    val innerPx = 0.85.dp.toPx()
+                    val hairlinePx = 0.55.dp.toPx()
                     val outerOutline = insetOutline(outline, rimPx * 0.5f)
                     val innerOutline = insetOutline(outline, rimPx + innerPx * 0.5f)
+                    val hairlineColor = Color.Black.copy(alpha = if (isQuartz) 0.16f else 0.32f)
 
                     onDrawBehind {
                         drawOutline(outline = outline, brush = bodyBrush)
@@ -1040,6 +1042,11 @@ fun GlassColoredButtonBackdrop(
                             outline = outerOutline,
                             brush = sharpOuterRimBrush,
                             style = Stroke(width = rimPx)
+                        )
+                        drawOutline(
+                            outline = outline,
+                            color = hairlineColor,
+                            style = Stroke(width = hairlinePx)
                         )
                     }
                 }

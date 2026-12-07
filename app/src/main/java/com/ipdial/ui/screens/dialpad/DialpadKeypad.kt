@@ -194,6 +194,7 @@ fun DialpadKeypad(
                     GlassColoredButtonBackdrop(
                         color = ForestGreen,
                         shape = CircleShape,
+                        edgeBlurRadius = 10.dp,
                         modifier = Modifier.matchParentSize().zIndex(0f)
                     )
                 }
@@ -201,10 +202,14 @@ fun DialpadKeypad(
                     onClick = { onCallClick?.invoke() },
                     shape = CircleShape,
                     color = if (isGlass) Color.Transparent else ForestGreen,
+                    border = if (isGlass) null else androidx.compose.foundation.BorderStroke(
+                        1.5.dp,
+                        Color(0xFFA7F3D0).copy(alpha = 0.55f)
+                    ),
                     modifier = Modifier
                         .matchParentSize()
                         .zIndex(1f)
-                        .then(if (isGlass) Modifier else Modifier.shadow(elevation = 12.dp, shape = CircleShape))
+                        .then(if (isGlass) Modifier else Modifier.shadow(elevation = 10.dp, shape = CircleShape))
                 ) {
                     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         Icon(

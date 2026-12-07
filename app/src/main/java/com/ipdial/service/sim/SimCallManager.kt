@@ -13,8 +13,11 @@ import android.os.VibrationAttributes
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
+import android.os.OutcomeReceiver
 import android.telecom.Call
 import android.telecom.CallAudioState
+import android.telecom.CallEndpoint
+import android.telecom.CallEndpointException
 import android.telecom.InCallService
 import android.telecom.PhoneAccount
 import android.telecom.PhoneAccountHandle
@@ -94,6 +97,8 @@ object SimCallManager {
     @Volatile private var appContext: Context? = null
     @Volatile private var lastAudioMuted: Boolean = false
     @Volatile private var supportedRouteMask: Int = CallAudioState.ROUTE_EARPIECE or CallAudioState.ROUTE_SPEAKER
+    @Volatile private var availableEndpoints: List<CallEndpoint> = emptyList()
+    @Volatile private var currentCallEndpoint: CallEndpoint? = null
 
     @Volatile private var pendingOutgoingNumber: String = ""
     @Volatile private var pendingOutgoingHandle: PhoneAccountHandle? = null
@@ -540,7 +545,7 @@ object SimCallManager {
         _pendingAccountSelection.value = null
         _callSession.value = null
         _simConferenceState.value = ConferenceUiState()
-        _audioDeviceMode.value = AudioDeviceMode.EARPIECE
+        resetAudioState()
         CallPresentationTracker.onCallEndedCleanup()
     }
 
@@ -758,10 +763,49 @@ object SimCallManager {
         }
     }
 
+    fun onAvailableCallEndpointsChanged(endpoints: List<CallEndpoint>) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return
+        availableEndpoints = endpoints.toList()
+        val hasBt = availableEndpoints.any { it.endpointType == CallEndpoint.TYPE_BLUETOOTH } ||
+            ((supportedRouteMask and CallAudioState.ROUTE_BLUETOOTH) != 0)
+        _hasBluetoothDevice.value = hasBt
+        if (!hasBt && _audioDeviceMode.value == AudioDeviceMode.BLUETOOTH) {
+            val wiredOrEarpiece = if (availableEndpoints.any { it.endpointType == CallEndpoint.TYPE_SPEAKER } &&
+                currentCallEndpoint?.endpointType == CallEndpoint.TYPE_SPEAKER
+            ) {
+                AudioDeviceMode.SPEAKER
+            } else {
+                AudioDeviceMode.EARPIECE
+            }
+            applyResolvedAudioMode(wiredOrEarpiece)
+        }
+    }
+
+    fun onCallEndpointChanged(endpoint: CallEndpoint) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return
+        currentCallEndpoint = endpoint
+        val mode = when (endpoint.endpointType) {
+            CallEndpoint.TYPE_BLUETOOTH -> AudioDeviceMode.BLUETOOTH
+            CallEndpoint.TYPE_SPEAKER -> AudioDeviceMode.SPEAKER
+            CallEndpoint.TYPE_EARPIECE,
+            CallEndpoint.TYPE_WIRED_HEADSET -> AudioDeviceMode.EARPIECE
+            else -> _audioDeviceMode.value
+        }
+        applyResolvedAudioMode(mode)
+    }
+
+    fun onMuteStateChanged(isMuted: Boolean) {
+        lastAudioMuted = isMuted
+        _callSession.value = _callSession.value?.copy(isMuted = isMuted)
+    }
+
     fun onCallAudioStateChanged(audioState: CallAudioState?) {
         if (audioState == null) return
         supportedRouteMask = audioState.supportedRouteMask
-        _hasBluetoothDevice.value = (supportedRouteMask and CallAudioState.ROUTE_BLUETOOTH) != 0
+        val btFromEndpoints = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            availableEndpoints.any { it.endpointType == CallEndpoint.TYPE_BLUETOOTH }
+        } else false
+        _hasBluetoothDevice.value = btFromEndpoints || ((supportedRouteMask and CallAudioState.ROUTE_BLUETOOTH) != 0)
         lastAudioMuted = audioState.isMuted
 
         val mode = when {
@@ -769,16 +813,28 @@ object SimCallManager {
             (audioState.route and CallAudioState.ROUTE_SPEAKER) != 0 -> AudioDeviceMode.SPEAKER
             else -> AudioDeviceMode.EARPIECE
         }
-        _audioDeviceMode.value = mode
+        applyResolvedAudioMode(mode)
+    }
 
+    private fun applyResolvedAudioMode(mode: AudioDeviceMode) {
+        _audioDeviceMode.value = mode
         _callSession.value?.let { cur ->
             val updated = cur.copy(
-                isMuted = audioState.isMuted,
+                isMuted = lastAudioMuted,
                 isSpeaker = mode == AudioDeviceMode.SPEAKER
             )
             _callSession.value = updated
             appContext?.let { ctx -> updateWakeLocks(ctx, updated, mode) }
         }
+    }
+
+    private fun resetAudioState() {
+        lastAudioMuted = false
+        supportedRouteMask = CallAudioState.ROUTE_EARPIECE or CallAudioState.ROUTE_SPEAKER
+        availableEndpoints = emptyList()
+        currentCallEndpoint = null
+        _hasBluetoothDevice.value = false
+        _audioDeviceMode.value = AudioDeviceMode.EARPIECE
     }
 
     private fun presentOutgoingOrActiveCall(ctx: Context, session: CallSession) {
@@ -1173,6 +1229,7 @@ object SimCallManager {
         trackedCalls.clear()
         _callSession.value = null
         _simConferenceState.value = ConferenceUiState()
+        resetAudioState()
     }
 
     fun toggleMute() {
@@ -1210,12 +1267,20 @@ object SimCallManager {
 
     fun toggleSpeaker() {
         val currentlySpeaker = _audioDeviceMode.value == AudioDeviceMode.SPEAKER
-        val targetRoute = if (currentlySpeaker) CallAudioState.ROUTE_EARPIECE else CallAudioState.ROUTE_SPEAKER
-        setTelecomAudioRoute(targetRoute, if (currentlySpeaker) AudioDeviceMode.EARPIECE else AudioDeviceMode.SPEAKER)
+        val targetMode = if (currentlySpeaker) AudioDeviceMode.EARPIECE else AudioDeviceMode.SPEAKER
+        val targetRoute = if (currentlySpeaker) {
+            CallAudioState.ROUTE_WIRED_OR_EARPIECE
+        } else {
+            CallAudioState.ROUTE_SPEAKER
+        }
+        setTelecomAudioRoute(targetRoute, targetMode)
     }
 
     fun cycleAudioDevice() {
-        val btSupported = (supportedRouteMask and CallAudioState.ROUTE_BLUETOOTH) != 0
+        val btSupported = _hasBluetoothDevice.value ||
+            ((supportedRouteMask and CallAudioState.ROUTE_BLUETOOTH) != 0) ||
+            (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE &&
+                availableEndpoints.any { it.endpointType == CallEndpoint.TYPE_BLUETOOTH })
         val current = _audioDeviceMode.value
         val next = when (current) {
             AudioDeviceMode.EARPIECE -> AudioDeviceMode.SPEAKER
@@ -1225,19 +1290,57 @@ object SimCallManager {
         val targetRoute = when (next) {
             AudioDeviceMode.SPEAKER -> CallAudioState.ROUTE_SPEAKER
             AudioDeviceMode.BLUETOOTH -> CallAudioState.ROUTE_BLUETOOTH
-            AudioDeviceMode.EARPIECE -> CallAudioState.ROUTE_EARPIECE
+            AudioDeviceMode.EARPIECE -> CallAudioState.ROUTE_WIRED_OR_EARPIECE
         }
         setTelecomAudioRoute(targetRoute, next)
     }
 
     private fun setTelecomAudioRoute(route: Int, mode: AudioDeviceMode) {
+        val service = inCallService
+        val ctx = appContext ?: service?.applicationContext
         try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE &&
+                service != null &&
+                ctx != null &&
+                availableEndpoints.isNotEmpty()
+            ) {
+                val targetEndpoint = when (mode) {
+                    AudioDeviceMode.SPEAKER ->
+                        availableEndpoints.firstOrNull { it.endpointType == CallEndpoint.TYPE_SPEAKER }
+                    AudioDeviceMode.BLUETOOTH ->
+                        availableEndpoints.firstOrNull { it.endpointType == CallEndpoint.TYPE_BLUETOOTH }
+                    AudioDeviceMode.EARPIECE ->
+                        availableEndpoints.firstOrNull { it.endpointType == CallEndpoint.TYPE_WIRED_HEADSET }
+                            ?: availableEndpoints.firstOrNull { it.endpointType == CallEndpoint.TYPE_EARPIECE }
+                }
+                if (targetEndpoint != null) {
+                    val prevMode = _audioDeviceMode.value
+                    applyResolvedAudioMode(mode)
+                    service.requestCallEndpointChange(
+                        targetEndpoint,
+                        ctx.mainExecutor,
+                        object : OutcomeReceiver<Void, CallEndpointException> {
+                            override fun onResult(result: Void?) {
+                                Log.d(TAG, "requestCallEndpointChange(${targetEndpoint.endpointName}) succeeded")
+                            }
+
+                            override fun onError(error: CallEndpointException) {
+                                Log.w(TAG, "requestCallEndpointChange failed: ${error.message}")
+                                applyResolvedAudioMode(prevMode)
+                                @Suppress("DEPRECATION")
+                                try {
+                                    service.setAudioRoute(route)
+                                    applyResolvedAudioMode(mode)
+                                } catch (_: Throwable) {}
+                            }
+                        }
+                    )
+                    return
+                }
+            }
             @Suppress("DEPRECATION")
-            inCallService?.setAudioRoute(route)
-            _audioDeviceMode.value = mode
-            val updated = _callSession.value?.copy(isSpeaker = mode == AudioDeviceMode.SPEAKER)
-            _callSession.value = updated
-            appContext?.let { ctx -> updateWakeLocks(ctx, updated, mode) }
+            service?.setAudioRoute(route)
+            applyResolvedAudioMode(mode)
         } catch (e: Exception) {
             Log.e(TAG, "setTelecomAudioRoute($route) failed: ${e.message}")
         }

@@ -496,4 +496,75 @@ class CallPresentationPolicyTest {
 
         CallPresentationTracker.onCallEndedCleanup()
     }
+
+    @Test
+    fun tracker_preservesEndedCallOriginUntilCallActivityConsumesIt() {
+        val outgoingFromApp = CallSession(
+            callId = 501,
+            direction = CallDirection.OUTGOING,
+            state = CallState.CALLING,
+            transport = CallTransport.SIM
+        )
+        CallPresentationTracker.onCallEndedCleanup()
+        CallPresentationTracker.prepareOutgoingCallFromMainApp()
+        CallPresentationTracker.onCallStarted(outgoingFromApp, isMainActivityForeground = true)
+        assertTrue(CallPresentationTracker.startedFromAppUi)
+
+        // SimCallManager / SipService often cleans up before CallActivity finishes its delay
+        CallPresentationTracker.onCallEndedCleanup(CallPresentationTracker.callKeyFor(outgoingFromApp))
+        assertFalse(CallPresentationTracker.startedFromAppUi)
+
+        val (startedFromApp, _) = CallPresentationTracker.consumeEndedCallReturnOrigin(
+            CallPresentationTracker.callKeyFor(outgoingFromApp)
+        )
+        assertTrue(startedFromApp)
+
+        // Consuming clears it so a subsequent external call does not inherit app return
+        val externalIncoming = CallSession(
+            callId = 502,
+            direction = CallDirection.INCOMING,
+            state = CallState.INCOMING,
+            transport = CallTransport.SIM
+        )
+        CallPresentationTracker.onCallStarted(externalIncoming, isMainActivityForeground = false)
+        assertFalse(CallPresentationTracker.startedFromAppUi)
+        CallPresentationTracker.onCallEndedCleanup()
+        val (secondReturn, _) = CallPresentationTracker.consumeEndedCallReturnOrigin(
+            CallPresentationTracker.callKeyFor(externalIncoming)
+        )
+        assertFalse(secondReturn)
+    }
+
+    @Test
+    fun tracker_promotesNewOutgoingFromAppEvenIfPreviousNonHostedKeyStillTracked() {
+        val priorExternal = CallSession(
+            callId = 601,
+            direction = CallDirection.INCOMING,
+            state = CallState.INCOMING,
+            transport = CallTransport.SIP
+        )
+        CallPresentationTracker.onCallEndedCleanup()
+        CallPresentationTracker.onCallStarted(priorExternal, isMainActivityForeground = false)
+        assertFalse(CallPresentationTracker.isCallHostedInMainActivity(priorExternal))
+
+        // Immediately place a new outgoing call from MainActivity before prior cleanup finishes
+        val newOutgoing = CallSession(
+            callId = 602,
+            direction = CallDirection.OUTGOING,
+            state = CallState.CALLING,
+            transport = CallTransport.SIP
+        )
+        CallPresentationTracker.prepareOutgoingCallFromMainApp()
+        CallPresentationTracker.onCallStarted(newOutgoing, isMainActivityForeground = true)
+        assertTrue(CallPresentationTracker.startedFromAppUi)
+        assertTrue(CallPresentationTracker.isCallHostedInMainActivity(newOutgoing))
+
+        // Disconnected states never overwrite or re-register
+        CallPresentationTracker.onCallEndedCleanup()
+        CallPresentationTracker.onCallStarted(
+            newOutgoing.copy(state = CallState.DISCONNECTED),
+            isMainActivityForeground = true
+        )
+        assertFalse(CallPresentationTracker.startedFromAppUi)
+    }
 }
