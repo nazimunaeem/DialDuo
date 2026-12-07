@@ -77,7 +77,6 @@ import com.ipdial.ui.theme.LocalGlassMode
 import com.ipdial.ui.theme.glass
 import com.ipdial.ui.theme.glassColoredButtonContentColor
 import com.ipdial.ui.theme.glassMenuContainerColor
-import com.ipdial.ui.theme.glassMenuScrimColor
 import com.ipdial.util.AppShareHelper
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -89,6 +88,26 @@ fun AppMenuBottomSheet(
     sheetState: SheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 ) {
     val context = LocalContext.current
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    var isDefaultDialer by remember {
+        mutableStateOf(com.ipdial.service.sim.DefaultDialerHelper.isDefaultDialer(context))
+    }
+    var showExitDialog by remember { mutableStateOf(false) }
+
+    androidx.compose.runtime.DisposableEffect(lifecycleOwner, context) {
+        isDefaultDialer = com.ipdial.service.sim.DefaultDialerHelper.isDefaultDialer(context)
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+                isDefaultDialer = com.ipdial.service.sim.DefaultDialerHelper.isDefaultDialer(context)
+                if (isDefaultDialer) {
+                    showExitDialog = false
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
     val accounts by vm.accounts.collectAsState()
     val activeAccount by vm.activeAccount.collectAsState()
     val scheduledCalls by vm.scheduledCalls.collectAsState()
@@ -97,10 +116,12 @@ fun AppMenuBottomSheet(
     val isQuartz = glassMode == GlassMode.Quartz
 
     val sheetBgColor = glassMenuContainerColor(glassMode, MaterialTheme.colorScheme.surface)
-    val sheetScrimColor = glassMenuScrimColor(glassMode, BottomSheetDefaults.ScrimColor)
+    val sheetScrimColor = when (glassMode) {
+        GlassMode.Quartz -> Color(0x1E0F172A)
+        GlassMode.Obsidian -> Color(0x33020617)
+        GlassMode.None -> BottomSheetDefaults.ScrimColor.copy(alpha = 0.20f)
+    }
     val cardShape = RoundedCornerShape(if (isGlass) 28.dp else 14.dp)
-
-    var showExitDialog by remember { mutableStateOf(false) }
 
     val upcomingCount = remember(scheduledCalls) {
         scheduledCalls.count {
@@ -134,7 +155,7 @@ fun AppMenuBottomSheet(
     ) {
         ConfigureGlassSheetWindow(
             isLightBackground = sheetBgColor.luminance() > 0.5f,
-            enableGlassBlur = isGlass
+            enableGlassBlur = false
         )
 
         Column(
@@ -366,29 +387,71 @@ fun AppMenuBottomSheet(
                 }
             }
 
-            Spacer(Modifier.height(10.dp))
+            // 4. Exit App Button (hidden when DialDuo is the default call app)
+            if (!isDefaultDialer) {
+                Spacer(Modifier.height(10.dp))
 
-            // 4. Exit App Button
-            if (isGlass) {
-                val exitInk = glassColoredButtonContentColor(EndRed)
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 52.dp)
-                        .zIndex(1f)
-                ) {
-                    GlassColoredButtonBackdrop(
-                        color = EndRed,
-                        shape = cardShape,
-                        modifier = Modifier.matchParentSize().zIndex(0f)
-                    )
-                    Surface(
-                        onClick = { showExitDialog = true },
-                        color = Color.Transparent,
-                        shape = cardShape,
+                if (isGlass) {
+                    val exitInk = glassColoredButtonContentColor(EndRed)
+                    Box(
                         modifier = Modifier
                             .fillMaxWidth()
                             .heightIn(min = 52.dp)
+                            .zIndex(1f)
+                    ) {
+                        GlassColoredButtonBackdrop(
+                            color = EndRed,
+                            shape = cardShape,
+                            modifier = Modifier.matchParentSize().zIndex(0f)
+                        )
+                        Surface(
+                            onClick = { showExitDialog = true },
+                            color = Color.Transparent,
+                            shape = cardShape,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 52.dp)
+                                .zIndex(1f)
+                                .testTag("menu_exit_app")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(36.dp)
+                                        .clip(CircleShape)
+                                        .background(exitInk.copy(alpha = 0.12f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Filled.ExitToApp,
+                                        contentDescription = "Exit",
+                                        tint = exitInk,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                                Spacer(Modifier.width(14.dp))
+                                Text(
+                                    text = "Exit & Stop Background Service",
+                                    style = MaterialTheme.typography.bodyMedium.copy(
+                                        fontWeight = FontWeight.Medium,
+                                        letterSpacing = 0.2.sp
+                                    ),
+                                    color = exitInk
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    Surface(
+                        onClick = { showExitDialog = true },
+                        color = MaterialTheme.colorScheme.error.copy(alpha = 0.1f),
+                        shape = cardShape,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
                             .zIndex(1f)
                             .testTag("menu_exit_app")
                     ) {
@@ -400,63 +463,23 @@ fun AppMenuBottomSheet(
                                 modifier = Modifier
                                     .size(36.dp)
                                     .clip(CircleShape)
-                                    .background(exitInk.copy(alpha = 0.12f)),
+                                    .background(MaterialTheme.colorScheme.error.copy(alpha = 0.15f)),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
                                     imageVector = Icons.AutoMirrored.Filled.ExitToApp,
                                     contentDescription = "Exit",
-                                    tint = exitInk,
+                                    tint = MaterialTheme.colorScheme.error,
                                     modifier = Modifier.size(20.dp)
                                 )
                             }
                             Spacer(Modifier.width(14.dp))
                             Text(
                                 text = "Exit & Stop Background Service",
-                                style = MaterialTheme.typography.bodyMedium.copy(
-                                    fontWeight = FontWeight.Medium,
-                                    letterSpacing = 0.2.sp
-                                ),
-                                color = exitInk
+                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = MaterialTheme.colorScheme.error
                             )
                         }
-                    }
-                }
-            } else {
-                Surface(
-                    onClick = { showExitDialog = true },
-                    color = MaterialTheme.colorScheme.error.copy(alpha = 0.1f),
-                    shape = cardShape,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 48.dp)
-                        .zIndex(1f)
-                        .testTag("menu_exit_app")
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(36.dp)
-                                .clip(CircleShape)
-                                .background(MaterialTheme.colorScheme.error.copy(alpha = 0.15f)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.ExitToApp,
-                                contentDescription = "Exit",
-                                tint = MaterialTheme.colorScheme.error,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                        Spacer(Modifier.width(14.dp))
-                        Text(
-                            text = "Exit & Stop Background Service",
-                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-                            color = MaterialTheme.colorScheme.error
-                        )
                     }
                 }
             }
@@ -465,7 +488,7 @@ fun AppMenuBottomSheet(
         }
     }
 
-    if (showExitDialog) {
+    if (showExitDialog && !isDefaultDialer) {
         AlertDialog(
             onDismissRequest = { showExitDialog = false },
             title = { Text("Exit DialDuo?") },

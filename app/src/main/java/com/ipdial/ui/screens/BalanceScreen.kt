@@ -834,6 +834,7 @@ private fun SipAccountBalanceCard(
     modifier: Modifier = Modifier,
     onRefresh: () -> Unit
 ) {
+    val isLoading = state?.isLoading == true
     val dotColor = when {
         !account.isEnabled -> DotGrey
         account.regStatus == RegStatus.REGISTERED -> DotGreen
@@ -876,33 +877,21 @@ private fun SipAccountBalanceCard(
     }
     val displayBalance = parsedBalance.first
     val balanceTone = parsedBalance.second
-    val pillColors = when (balanceTone) {
-        MizuBalanceTone.CRITICAL -> Color(0xFFDC2626).copy(alpha = 0.14f) to Color(0xFFDC2626)
-        MizuBalanceTone.LOW -> Color(0xFFD97706).copy(alpha = 0.14f) to Color(0xFFD97706)
-        MizuBalanceTone.NORMAL -> Color(0xFF059669).copy(alpha = 0.14f) to Color(0xFF059669)
-        MizuBalanceTone.NEUTRAL -> {
-            if (displayBalance != null) {
-                MaterialTheme.colorScheme.primary.copy(alpha = 0.12f) to MaterialTheme.colorScheme.primary
-            } else {
-                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f) to MaterialTheme.colorScheme.onSurfaceVariant
-            }
-        }
-    }
-    val subStatusText = when {
-        displayBalance == null && !state?.errorMessage.isNullOrBlank() -> state?.errorMessage
-        displayBalance != null && !state?.sourceLabel.isNullOrBlank() -> state?.sourceLabel
-        else -> null
+    val heroBalanceColor = when (balanceTone) {
+        MizuBalanceTone.CRITICAL -> Color(0xFFDC2626)
+        MizuBalanceTone.LOW -> Color(0xFFD97706)
+        else -> MaterialTheme.colorScheme.onSurface
     }
 
     val cardShape = RoundedCornerShape(16.dp)
     val accent = MaterialTheme.colorScheme.primary
-    val borderColor = if (isDragging) accent else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
+    val borderColor = if (isDragging) accent else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
     val borderWidth = if (isDragging) 2.dp else 0.75.dp
 
     Surface(
         shape = cardShape,
         color = if (isGlass) Color.Transparent else MaterialTheme.colorScheme.surface,
-        tonalElevation = if (isGlass) 0.dp else if (isDragging) 6.dp else 1.dp,
+        tonalElevation = if (isGlass) 0.dp else if (isDragging) 6.dp else 1.5.dp,
         shadowElevation = if (isDragging) 8.dp else 0.dp,
         modifier = modifier
             .fillMaxWidth()
@@ -910,15 +899,25 @@ private fun SipAccountBalanceCard(
                 if (isGlass) Modifier.glass(cardShape).border(if (isDragging) 2.dp else 0.dp, if (isDragging) accent else Color.Transparent, cardShape)
                 else Modifier.border(borderWidth, borderColor, cardShape)
             )
+            .clip(cardShape)
+            .clickable(enabled = !isLoading, onClick = onRefresh)
             .testTag("sip_balance_card_${account.id}")
     ) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                .background(
+                    Brush.linearGradient(
+                        listOf(
+                            accent.copy(alpha = if (isDragging) 0.18f else 0.12f),
+                            Color.Transparent
+                        )
+                    )
+                )
                 .padding(horizontal = 11.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.SpaceBetween
         ) {
-            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -926,41 +925,38 @@ private fun SipAccountBalanceCard(
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
                         modifier = Modifier.weight(1f)
                     ) {
-                        Box(
-                            modifier = Modifier.size(12.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(10.dp)
-                                    .clip(CircleShape)
-                                    .background(dotColor.copy(alpha = 0.25f))
+                        StatusBadge(
+                            text = if (account.isDefault) "SIP • Default" else "SIP",
+                            containerColor = accent.copy(alpha = 0.16f),
+                            contentColor = accent
+                        )
+                        if (account.isEnabled && account.regStatus == RegStatus.REGISTERED) {
+                            Icon(
+                                imageVector = Icons.Default.Verified,
+                                contentDescription = "Registered SIP line",
+                                tint = DotGreen,
+                                modifier = Modifier.size(12.dp)
                             )
+                        } else {
                             Box(
                                 modifier = Modifier
-                                    .size(6.dp)
+                                    .size(8.dp)
                                     .clip(CircleShape)
                                     .background(dotColor)
                             )
                         }
-                        Text(
-                            text = account.displayName,
-                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
                     }
 
-                    if (state?.isLoading == true) {
+                    if (isLoading) {
                         Box(
                             modifier = Modifier.minimumInteractiveComponentSize(),
                             contentAlignment = Alignment.Center
                         ) {
                             CircularProgressIndicator(
+                                color = accent,
                                 strokeWidth = 2.dp,
                                 modifier = Modifier.size(15.dp)
                             )
@@ -975,73 +971,126 @@ private fun SipAccountBalanceCard(
                             Icon(
                                 imageVector = Icons.Default.Refresh,
                                 contentDescription = "Reload balance for ${account.displayName}",
-                                tint = MaterialTheme.colorScheme.primary,
+                                tint = accent,
                                 modifier = Modifier.size(16.dp)
                             )
                         }
                     }
                 }
 
+                if (isLoading) {
+                    LinearProgressIndicator(
+                        color = accent,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(2.dp)
+                            .clip(RoundedCornerShape(4.dp))
+                    )
+                }
+
                 Text(
-                    text = "${account.username}@${account.domain}",
-                    style = MaterialTheme.typography.labelSmall,
+                    text = account.displayName.ifBlank { "${account.username}@${account.domain}" },
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
 
-                if (!subStatusText.isNullOrBlank()) {
+                Text(
+                    text = displayBalance ?: if (isLoading) "Loading..." else "—",
+                    style = MaterialTheme.typography.titleLarge.copy(
+                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = 21.sp
+                    ),
+                    color = heroBalanceColor,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Spacer(Modifier.height(2.dp))
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Status",
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1
+                        )
+                        Text(
+                            text = statusText,
+                            style = MaterialTheme.typography.labelLarge.copy(
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 12.sp
+                            ),
+                            color = dotColor,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Account",
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1
+                        )
+                        Text(
+                            text = account.username.ifBlank { account.transport.name },
+                            style = MaterialTheme.typography.labelLarge.copy(
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 12.sp
+                            ),
+                            color = accent,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                if (displayBalance == null && !state?.errorMessage.isNullOrBlank()) {
                     Text(
-                        text = subStatusText,
+                        text = state?.errorMessage.orEmpty(),
                         style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                        color = if (displayBalance == null && !state?.errorMessage.isNullOrBlank()) {
-                            MaterialTheme.colorScheme.error
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f)
-                        },
+                        color = MaterialTheme.colorScheme.error,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                } else {
+                    val fetchedAt = state?.updatedAtMs ?: 0L
+                    val footer = buildString {
+                        val src = state?.sourceLabel?.takeIf { it.isNotBlank() }
+                        val host = account.domain.takeIf { it.isNotBlank() }
+                        when {
+                            fetchedAt > 0L -> {
+                                append("Updated ")
+                                append(
+                                    DateUtils.getRelativeTimeSpanString(
+                                        fetchedAt,
+                                        System.currentTimeMillis(),
+                                        DateUtils.MINUTE_IN_MILLIS
+                                    )
+                                )
+                            }
+                            src != null -> append(src)
+                            host != null -> append(host)
+                            else -> append("Tap to refresh")
+                        }
+                    }
+                    Text(
+                        text = footer,
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-            }
-
-            Spacer(Modifier.height(6.dp))
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = pillColors.first
-                ) {
-                    Text(
-                        text = displayBalance ?: "—",
-                        style = MaterialTheme.typography.titleSmall.copy(
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 14.sp
-                        ),
-                        color = pillColors.second,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                    )
-                }
-
-                StatusBadge(
-                    text = if (account.isDefault) "Default" else statusText,
-                    containerColor = if (account.isDefault) {
-                        MaterialTheme.colorScheme.primaryContainer
-                    } else {
-                        MaterialTheme.colorScheme.surfaceVariant
-                    },
-                    contentColor = if (account.isDefault) {
-                        MaterialTheme.colorScheme.onPrimaryContainer
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    }
-                )
             }
         }
     }

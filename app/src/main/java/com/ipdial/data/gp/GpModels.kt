@@ -25,7 +25,12 @@ data class GpLineAccount(
     val msisdn: String = "",
     val label: String = "",
     val accessToken: String = "",
+    val refreshToken: String = "",
     val sessionCookie: String = "",
+    val cachedAccountTitle: String = "",
+    val cachedConnectionType: String = "",
+    val sessionExpiresAtMs: Long = 0L,
+    val requiresReauth: Boolean = false,
     val lastSummaryJson: String = "",
     val lastFetchedAtMs: Long = 0L
 ) {
@@ -48,7 +53,9 @@ data class GpLineUiState(
 data class GpAuthResult(
     val normalizedMsisdn: String,
     val accessToken: String,
+    val refreshToken: String = "",
     val sessionCookie: String = "",
+    val sessionExpiresAtMs: Long = 0L,
     val summary: GpBalanceSummary,
     val message: String = ""
 )
@@ -62,6 +69,8 @@ sealed interface GpApiResult<out T> {
     data class Failure(
         val message: String,
         val isUnauthorized: Boolean = false,
-        val httpCode: Int = 0
+        val httpCode: Int = 0,
+        val updatedSessionCookie: String = "",
+        val sessionExpiresAtMs: Long = 0L
     ) : GpApiResult<Nothing>
 }

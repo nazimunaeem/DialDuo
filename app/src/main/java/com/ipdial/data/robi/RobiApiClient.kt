@@ -5,7 +5,9 @@ import com.google.gson.JsonNull
 import com.google.gson.JsonObject
 import com.ipdial.data.cirkle.CirkleActionParseResult
 import com.ipdial.data.cirkle.CirkleBalanceParser
+import com.ipdial.data.session.OperatorCookieHelper
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import java.net.HttpURLConnection
 import java.net.SocketTimeoutException
@@ -15,7 +17,7 @@ import java.util.concurrent.ConcurrentHashMap
 
 object RobiApiClient {
 
-    const val TIMEOUT_MS = 20_000
+    const val TIMEOUT_MS = 25_000
 
     private const val SEND_OTP_ACTION = "7f363f342ca6f7d606aae3f94c1c2b6de01e49cf22"
     private const val VERIFY_OTP_ACTION = "7f4ff382c15c0353202d1aec5bccbba7d851de2595"
@@ -35,11 +37,8 @@ object RobiApiClient {
     )
 
     private val pendingOtpSessions = ConcurrentHashMap<String, PendingOtpSession>()
+    private val discoveredBalanceActionByRoot = ConcurrentHashMap<String, String>()
 
-    /**
-     * Normalizes either `https://www.robi.com.bd/en` or `https://www.robi.com.bd`
-     * into the origin root `https://www.robi.com.bd` so `/en` and `/en/dashboard` resolve cleanly.
-     */
     fun normalizeRobiRootUrl(rawUrl: String): String {
         val trimmed = rawUrl.trim().trimEnd('/')
         if (trimmed.isBlank()) return "https://www.robi.com.bd"
@@ -71,9 +70,8 @@ object RobiApiClient {
         val cleanRoot = normalizeRobiRootUrl(baseUrl)
         val sessionCookies = LinkedHashMap<String, String>()
 
-        // Step 0: GET /en to initialize cookies/session just like Cirkle
         when (val initRes = getPage("$cleanRoot$PATH_EN", sessionCookies)) {
-            is RawHttpResult.Success -> mergeCookies(sessionCookies, initRes.cookies)
+            is RawHttpResult.Success -> OperatorCookieHelper.applySetCookieHeaders(initRes.rawCookies, sessionCookies)
             is RawHttpResult.HttpError -> {
                 return@withContext RobiApiResult.Failure(
                     message = "Failed to open Robi login page (HTTP ${initRes.code}).",
@@ -85,14 +83,13 @@ object RobiApiClient {
             }
         }
 
-        // Step 1: POST /en with SEND_OTP_ACTION and body [{"msisdn": phone}]
         val payload = JsonArray().apply {
             add(JsonObject().apply { addProperty("msisdn", local) })
         }.toString()
 
-        when (val res = postAction("$cleanRoot$PATH_EN", SEND_OTP_ACTION, ROUTER_STATE_EN, payload, sessionCookies)) {
+        when (val res = postAction("$cleanRoot$PATH_EN", SEND_OTP_ACTION, ROUTER_STATE_EN, payload, sessionCookies, cleanRoot)) {
             is RawHttpResult.Success -> {
-                mergeCookies(sessionCookies, res.cookies)
+                OperatorCookieHelper.applySetCookieHeaders(res.rawCookies, sessionCookies)
                 when (val parsed = CirkleBalanceParser.parseActionResponse(res.body, res.code)) {
                     is CirkleActionParseResult.Success -> {
                         val ref = parsed.payload.get("ref")
@@ -141,7 +138,6 @@ object RobiApiClient {
         val cleanRoot = normalizeRobiRootUrl(baseUrl)
         val sessionCookies = LinkedHashMap(pending.cookies)
 
-        // Step 2: POST /en with VERIFY_OTP_ACTION and body [{"ref": reference, "otp": otp}, null]
         val verifyPayload = JsonArray().apply {
             add(
                 JsonObject().apply {
@@ -153,9 +149,13 @@ object RobiApiClient {
         }.toString()
 
         val verifyMsg: String
-        when (val verifyRes = postAction("$cleanRoot$PATH_EN", VERIFY_OTP_ACTION, ROUTER_STATE_EN, verifyPayload, sessionCookies)) {
+        var cookieExpiryMs = 0L
+        when (val verifyRes = postAction("$cleanRoot$PATH_EN", VERIFY_OTP_ACTION, ROUTER_STATE_EN, verifyPayload, sessionCookies, cleanRoot)) {
             is RawHttpResult.Success -> {
-                mergeCookies(sessionCookies, verifyRes.cookies)
+                cookieExpiryMs = OperatorCookieHelper.combineEarliestExpiry(
+                    cookieExpiryMs,
+                    OperatorCookieHelper.applySetCookieHeaders(verifyRes.rawCookies, sessionCookies).earliestExpiryMs
+                )
                 when (val parsed = CirkleBalanceParser.parseActionResponse(verifyRes.body, verifyRes.code)) {
                     is CirkleActionParseResult.Success -> {
                         pendingOtpSessions.remove(local)
@@ -183,11 +183,23 @@ object RobiApiClient {
             }
         }
 
-        // Step 3: POST /en/dashboard with GET_BALANCE_ACTION and body []
         var summary: RobiBalanceSummary? = null
-        when (val dash = fetchDashboardWithCookies(cleanRoot, "", sessionCookies)) {
-            is RobiApiResult.Success -> summary = dash.data
-            is RobiApiResult.Failure -> Unit
+        when (
+            val dash = fetchDashboardWithCookies(
+                rootUrl = cleanRoot,
+                accessToken = "",
+                sessionCookies = sessionCookies,
+                allowTimeoutRetry = true,
+                existingExpiryMs = cookieExpiryMs
+            )
+        ) {
+            is RobiApiResult.Success -> {
+                summary = dash.data
+                cookieExpiryMs = OperatorCookieHelper.combineEarliestExpiry(cookieExpiryMs, dash.sessionExpiresAtMs)
+            }
+            is RobiApiResult.Failure -> {
+                cookieExpiryMs = OperatorCookieHelper.combineEarliestExpiry(cookieExpiryMs, dash.sessionExpiresAtMs)
+            }
         }
 
         val cookieHeader = formatCookieHeader(sessionCookies)
@@ -196,15 +208,20 @@ object RobiApiClient {
                 normalizedMsisdn = local,
                 accessToken = "",
                 sessionCookie = cookieHeader,
+                sessionExpiresAtMs = cookieExpiryMs,
                 summary = summary,
                 message = verifyMsg
             ),
             message = verifyMsg,
-            updatedSessionCookie = cookieHeader
+            updatedSessionCookie = cookieHeader,
+            sessionExpiresAtMs = cookieExpiryMs
         )
     }
 
-    suspend fun fetchDashboard(line: RobiLineAccount): RobiApiResult<RobiBalanceSummary> =
+    suspend fun fetchDashboard(
+        line: RobiLineAccount,
+        allowTimeoutRetry: Boolean = true
+    ): RobiApiResult<RobiBalanceSummary> =
         withContext(Dispatchers.IO) {
             val cleanRoot = normalizeRobiRootUrl(line.baseUrl)
             val cleanToken = line.accessToken.trim()
@@ -221,26 +238,60 @@ object RobiApiClient {
             }
 
             val cookies = parseCookieHeader(cleanCookie)
-            fetchDashboardWithCookies(cleanRoot, cleanToken, cookies)
+            fetchDashboardWithCookies(
+                rootUrl = cleanRoot,
+                accessToken = cleanToken,
+                sessionCookies = cookies,
+                allowTimeoutRetry = allowTimeoutRetry,
+                existingExpiryMs = line.sessionExpiresAtMs
+            )
         }
 
-    private fun fetchDashboardWithCookies(
+    private suspend fun fetchDashboardWithCookies(
         rootUrl: String,
         accessToken: String,
-        sessionCookies: MutableMap<String, String>
+        sessionCookies: MutableMap<String, String>,
+        allowTimeoutRetry: Boolean,
+        existingExpiryMs: Long = 0L
     ): RobiApiResult<RobiBalanceSummary> {
-        return when (
-            val res = postAction(
-                urlString = "$rootUrl$PATH_DASHBOARD",
-                actionId = GET_BALANCE_ACTION,
-                routerState = ROUTER_STATE_DASHBOARD,
-                body = "[]",
-                cookiesToSend = sessionCookies,
-                accessToken = accessToken
-            )
-        ) {
+        val actionId = discoveredBalanceActionByRoot[rootUrl] ?: GET_BALANCE_ACTION
+        val firstRes = postDashboardActionWithRetry(
+            rootUrl = rootUrl,
+            actionId = actionId,
+            sessionCookies = sessionCookies,
+            accessToken = accessToken,
+            allowTimeoutRetry = allowTimeoutRetry
+        )
+
+        var res = firstRes
+        var retriedActionDiscovery = false
+
+        // If Next.js redeploy invalidated the hardcoded action ID, refresh /en/dashboard HTML once to discover the new hash.
+        if (shouldDiscoverNewActionId(res)) {
+            val pageRes = getPage("$rootUrl$PATH_DASHBOARD", sessionCookies)
+            if (pageRes is RawHttpResult.Success) {
+                OperatorCookieHelper.applySetCookieHeaders(pageRes.rawCookies, sessionCookies)
+                val discovered = OperatorCookieHelper.discoverActionIdFromHtml(pageRes.body, actionId)
+                if (discovered != actionId) {
+                    discoveredBalanceActionByRoot[rootUrl] = discovered
+                    retriedActionDiscovery = true
+                    res = postAction(
+                        urlString = "$rootUrl$PATH_DASHBOARD",
+                        actionId = discovered,
+                        routerState = ROUTER_STATE_DASHBOARD,
+                        body = "[]",
+                        cookiesToSend = sessionCookies,
+                        originUrl = rootUrl,
+                        accessToken = accessToken
+                    )
+                }
+            }
+        }
+
+        return when (res) {
             is RawHttpResult.Success -> {
-                mergeCookies(sessionCookies, res.cookies)
+                val appliedExp = OperatorCookieHelper.applySetCookieHeaders(res.rawCookies, sessionCookies).earliestExpiryMs
+                val finalExpiry = if (appliedExp > 0L) appliedExp else existingExpiryMs
                 val updatedCookieHeader = formatCookieHeader(sessionCookies)
                 when (val parsed = CirkleBalanceParser.parseActionResponse(res.body, res.code)) {
                     is CirkleActionParseResult.Success -> {
@@ -249,37 +300,50 @@ object RobiApiClient {
                             ?: return RobiApiResult.Failure(
                                 message = "Robi returned no balance data.",
                                 isUnauthorized = true,
-                                httpCode = res.code
+                                httpCode = res.code,
+                                updatedSessionCookie = updatedCookieHeader,
+                                sessionExpiresAtMs = finalExpiry
                             )
                         val summary = CirkleBalanceParser.parseDashboardDataObject(
                             data = dataObj,
                             rawJson = obj.toString()
                         ) ?: return RobiApiResult.Failure(
                             message = "Robi returned no balance data.",
-                            httpCode = res.code
+                            httpCode = res.code,
+                            updatedSessionCookie = updatedCookieHeader,
+                            sessionExpiresAtMs = finalExpiry
                         )
                         RobiApiResult.Success(
                             data = summary,
-                            updatedSessionCookie = updatedCookieHeader
+                            updatedSessionCookie = updatedCookieHeader,
+                            sessionExpiresAtMs = finalExpiry
                         )
                     }
                     is CirkleActionParseResult.ActionError -> {
                         RobiApiResult.Failure(
                             message = parsed.message,
                             isUnauthorized = looksLikeAuthError(parsed.message),
-                            httpCode = res.code
+                            httpCode = res.code,
+                            updatedSessionCookie = updatedCookieHeader,
+                            sessionExpiresAtMs = finalExpiry
                         )
                     }
                     is CirkleActionParseResult.Unreadable -> {
+                        if (retriedActionDiscovery) discoveredBalanceActionByRoot.remove(rootUrl)
                         RobiApiResult.Failure(
                             message = parsed.message,
                             isUnauthorized = false,
-                            httpCode = res.code
+                            httpCode = res.code,
+                            updatedSessionCookie = updatedCookieHeader,
+                            sessionExpiresAtMs = finalExpiry
                         )
                     }
                 }
             }
             is RawHttpResult.HttpError -> {
+                val appliedExp = OperatorCookieHelper.applySetCookieHeaders(res.rawCookies, sessionCookies).earliestExpiryMs
+                val finalExpiry = if (appliedExp > 0L) appliedExp else existingExpiryMs
+                val updatedCookieHeader = formatCookieHeader(sessionCookies)
                 val unauth = res.code == 401 || res.code == 403
                 val defaultMsg = if (unauth) {
                     "Session expired. Re-verify with OTP."
@@ -290,11 +354,50 @@ object RobiApiClient {
                 RobiApiResult.Failure(
                     message = msg,
                     isUnauthorized = unauth || looksLikeAuthError(msg),
-                    httpCode = res.code
+                    httpCode = res.code,
+                    updatedSessionCookie = updatedCookieHeader,
+                    sessionExpiresAtMs = finalExpiry
                 )
             }
             is RawHttpResult.NetworkError -> RobiApiResult.Failure(res.message)
         }
+    }
+
+    private suspend fun postDashboardActionWithRetry(
+        rootUrl: String,
+        actionId: String,
+        sessionCookies: MutableMap<String, String>,
+        accessToken: String,
+        allowTimeoutRetry: Boolean
+    ): RawHttpResult {
+        val first = postAction(
+            urlString = "$rootUrl$PATH_DASHBOARD",
+            actionId = actionId,
+            routerState = ROUTER_STATE_DASHBOARD,
+            body = "[]",
+            cookiesToSend = sessionCookies,
+            originUrl = rootUrl,
+            accessToken = accessToken
+        )
+        if (allowTimeoutRetry && first is RawHttpResult.NetworkError && first.isTimeout) {
+            delay(500L)
+            return postAction(
+                urlString = "$rootUrl$PATH_DASHBOARD",
+                actionId = actionId,
+                routerState = ROUTER_STATE_DASHBOARD,
+                body = "[]",
+                cookiesToSend = sessionCookies,
+                originUrl = rootUrl,
+                accessToken = accessToken
+            )
+        }
+        return first
+    }
+
+    private fun shouldDiscoverNewActionId(res: RawHttpResult): Boolean = when (res) {
+        is RawHttpResult.Success -> CirkleBalanceParser.parseActionResponse(res.body, res.code) is CirkleActionParseResult.Unreadable
+        is RawHttpResult.HttpError -> res.code == 400 || res.code == 404
+        is RawHttpResult.NetworkError -> false
     }
 
     private fun extractErrorFromActionOrBody(body: String, code: Int, fallback: String): String {
@@ -318,9 +421,9 @@ object RobiApiClient {
     }
 
     private sealed interface RawHttpResult {
-        data class Success(val code: Int, val body: String, val cookies: List<Pair<String, String?>>) : RawHttpResult
-        data class HttpError(val code: Int, val body: String, val cookies: List<Pair<String, String?>>) : RawHttpResult
-        data class NetworkError(val message: String) : RawHttpResult
+        data class Success(val code: Int, val body: String, val rawCookies: List<String>) : RawHttpResult
+        data class HttpError(val code: Int, val body: String, val rawCookies: List<String>) : RawHttpResult
+        data class NetworkError(val message: String, val isTimeout: Boolean = false) : RawHttpResult
     }
 
     private fun getPage(
@@ -331,6 +434,7 @@ object RobiApiClient {
         return try {
             conn = (URL(urlString).openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
+                setRequestProperty("User-Agent", OperatorCookieHelper.BROWSER_USER_AGENT)
                 setRequestProperty("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
                 setRequestProperty("Accept-Language", "en-US,en;q=0.6")
                 if (cookiesToSend.isNotEmpty()) {
@@ -340,19 +444,22 @@ object RobiApiClient {
                 readTimeout = TIMEOUT_MS
             }
             val code = conn.responseCode
-            val cookies = extractCookies(conn)
-            val body = readBody(conn, code)
+            val cookies = OperatorCookieHelper.extractSetCookieHeaders(conn)
+            val body = OperatorCookieHelper.readResponseBody(conn, code)
             if (code in 200..299) {
                 RawHttpResult.Success(code, body, cookies)
             } else {
                 RawHttpResult.HttpError(code, body, cookies)
             }
         } catch (_: SocketTimeoutException) {
-            RawHttpResult.NetworkError("Robi request timed out after 20 seconds.")
-        } catch (e: Exception) {
-            RawHttpResult.NetworkError(e.message ?: "Network error connecting to Robi.")
-        } finally {
             try { conn?.disconnect() } catch (_: Exception) {}
+            RawHttpResult.NetworkError(
+                message = "Robi request timed out after ${TIMEOUT_MS / 1000} seconds.",
+                isTimeout = true
+            )
+        } catch (e: Exception) {
+            try { conn?.disconnect() } catch (_: Exception) {}
+            RawHttpResult.NetworkError(e.message ?: "Network error connecting to Robi.")
         }
     }
 
@@ -362,12 +469,15 @@ object RobiApiClient {
         routerState: String,
         body: String,
         cookiesToSend: Map<String, String>,
+        originUrl: String,
         accessToken: String = ""
     ): RawHttpResult {
         var conn: HttpURLConnection? = null
         return try {
             conn = (URL(urlString).openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
+                setRequestProperty("User-Agent", OperatorCookieHelper.BROWSER_USER_AGENT)
+                setRequestProperty("Origin", originUrl)
                 setRequestProperty("Accept", "text/x-component")
                 setRequestProperty("Accept-Language", "en-US,en;q=0.6")
                 setRequestProperty("Content-Type", "text/plain;charset=UTF-8")
@@ -388,19 +498,22 @@ object RobiApiClient {
                 os.write(body.toByteArray(Charsets.UTF_8))
             }
             val code = conn.responseCode
-            val responseCookies = extractCookies(conn)
-            val responseBody = readBody(conn, code)
+            val responseCookies = OperatorCookieHelper.extractSetCookieHeaders(conn)
+            val responseBody = OperatorCookieHelper.readResponseBody(conn, code)
             if (code in 200..299) {
                 RawHttpResult.Success(code, responseBody, responseCookies)
             } else {
                 RawHttpResult.HttpError(code, responseBody, responseCookies)
             }
         } catch (_: SocketTimeoutException) {
-            RawHttpResult.NetworkError("Robi request timed out after 20 seconds.")
-        } catch (e: Exception) {
-            RawHttpResult.NetworkError(e.message ?: "Network error connecting to Robi.")
-        } finally {
             try { conn?.disconnect() } catch (_: Exception) {}
+            RawHttpResult.NetworkError(
+                message = "Robi request timed out after ${TIMEOUT_MS / 1000} seconds.",
+                isTimeout = true
+            )
+        } catch (e: Exception) {
+            try { conn?.disconnect() } catch (_: Exception) {}
+            RawHttpResult.NetworkError(e.message ?: "Network error connecting to Robi.")
         }
     }
 
@@ -408,46 +521,6 @@ object RobiApiClient {
         URLEncoder.encode(value, "UTF-8")
             .replace("+", "%20")
             .replace("%7E", "~")
-
-    private fun extractCookies(conn: HttpURLConnection): List<Pair<String, String?>> {
-        val list = ArrayList<Pair<String, String?>>()
-        val headerFields = conn.headerFields ?: return list
-        for ((name, values) in headerFields) {
-            if (name != null && name.equals("Set-Cookie", ignoreCase = true)) {
-                for (rawCookie in values) {
-                    val parts = rawCookie.split(";")
-                    val pair = parts.firstOrNull()?.trim().orEmpty()
-                    val eqIdx = pair.indexOf('=')
-                    if (eqIdx > 0) {
-                        val k = pair.substring(0, eqIdx).trim()
-                        val v = pair.substring(eqIdx + 1).trim()
-                        val isExpired = parts.drop(1).any { attr ->
-                            val lower = attr.trim().lowercase()
-                            lower == "max-age=0" || lower.startsWith("max-age=-")
-                        }
-                        if (k.isNotEmpty()) {
-                            if (isExpired || v.isEmpty()) {
-                                list.add(k to null)
-                            } else {
-                                list.add(k to v)
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        return list
-    }
-
-    private fun mergeCookies(target: MutableMap<String, String>, updates: List<Pair<String, String?>>) {
-        for ((k, v) in updates) {
-            if (v == null) {
-                target.remove(k)
-            } else {
-                target[k] = v
-            }
-        }
-    }
 
     private fun parseCookieHeader(cookieHeader: String): LinkedHashMap<String, String> {
         val map = LinkedHashMap<String, String>()
@@ -468,9 +541,4 @@ object RobiApiClient {
 
     private fun formatCookieHeader(cookies: Map<String, String>): String =
         cookies.entries.joinToString("; ") { "${it.key}=${it.value}" }
-
-    private fun readBody(conn: HttpURLConnection, code: Int): String {
-        val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-        return stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
-    }
 }

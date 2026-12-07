@@ -55,6 +55,13 @@ class IPDialApplication : Application() {
                 val backupSettings = repo.backupSettings.first()
                 com.ipdial.data.backup.BackupScheduler.syncSchedule(this@IPDialApplication, backupSettings)
                 com.ipdial.data.scheduler.CallSchedulerManager.rescheduleAllPending(this@IPDialApplication)
+                val gp = repo.gpLines.first()
+                val robi = repo.robiLines.first()
+                val cirkle = repo.cirkleLines.first()
+                com.ipdial.data.session.SessionKeepAliveScheduler.syncSchedule(
+                    this@IPDialApplication,
+                    com.ipdial.data.session.SessionKeepAliveScheduler.hasEligibleLines(gp, robi, cirkle)
+                )
             } catch (e: Throwable) {
                 android.util.Log.w("IPDialApp", "Failed to sync startup state: ${e.message}")
             }

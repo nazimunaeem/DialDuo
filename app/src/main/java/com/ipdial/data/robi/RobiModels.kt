@@ -15,6 +15,8 @@ data class RobiLineAccount(
     val baseUrl: String = DEFAULT_ROBI_BASE_URL,
     val accessToken: String = "",
     val sessionCookie: String = "",
+    val sessionExpiresAtMs: Long = 0L,
+    val requiresReauth: Boolean = false,
     val lastDashboardJson: String = "",
     val lastFetchedAtMs: Long = 0L
 ) {
@@ -38,6 +40,7 @@ data class RobiAuthResult(
     val normalizedMsisdn: String,
     val accessToken: String = "",
     val sessionCookie: String = "",
+    val sessionExpiresAtMs: Long = 0L,
     val summary: RobiBalanceSummary? = null,
     val message: String = ""
 )
@@ -46,12 +49,15 @@ sealed interface RobiApiResult<out T> {
     data class Success<T>(
         val data: T,
         val message: String = "",
-        val updatedSessionCookie: String = ""
+        val updatedSessionCookie: String = "",
+        val sessionExpiresAtMs: Long = 0L
     ) : RobiApiResult<T>
 
     data class Failure(
         val message: String,
         val isUnauthorized: Boolean = false,
-        val httpCode: Int = 0
+        val httpCode: Int = 0,
+        val updatedSessionCookie: String = "",
+        val sessionExpiresAtMs: Long = 0L
     ) : RobiApiResult<Nothing>
 }

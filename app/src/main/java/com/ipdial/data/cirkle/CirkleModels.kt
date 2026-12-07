@@ -58,6 +58,8 @@ data class CirkleLineAccount(
     val baseUrl: String = DEFAULT_CIRKLE_BASE_URL,
     val accessToken: String = "",
     val sessionCookie: String = "",
+    val sessionExpiresAtMs: Long = 0L,
+    val requiresReauth: Boolean = false,
     val lastDashboardJson: String = "",
     val lastFetchedAtMs: Long = 0L
 ) {
@@ -81,6 +83,7 @@ data class CirkleAuthResult(
     val normalizedMsisdn: String,
     val accessToken: String = "",
     val sessionCookie: String = "",
+    val sessionExpiresAtMs: Long = 0L,
     val summary: CirkleBalanceSummary? = null,
     val message: String = ""
 )
@@ -89,12 +92,15 @@ sealed interface CirkleApiResult<out T> {
     data class Success<T>(
         val data: T,
         val message: String = "",
-        val updatedSessionCookie: String = ""
+        val updatedSessionCookie: String = "",
+        val sessionExpiresAtMs: Long = 0L
     ) : CirkleApiResult<T>
 
     data class Failure(
         val message: String,
         val isUnauthorized: Boolean = false,
-        val httpCode: Int = 0
+        val httpCode: Int = 0,
+        val updatedSessionCookie: String = "",
+        val sessionExpiresAtMs: Long = 0L
     ) : CirkleApiResult<Nothing>
 }

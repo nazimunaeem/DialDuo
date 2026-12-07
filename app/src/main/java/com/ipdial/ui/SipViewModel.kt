@@ -79,6 +79,7 @@ import com.ipdial.data.repository.AccountRepository
 import com.ipdial.data.repository.CallLogRepository
 import com.ipdial.data.repository.ContactsRepository
 import com.ipdial.data.repository.SystemCallLogRepository
+import com.ipdial.data.session.SessionKeepAlivePolicy
 import com.ipdial.data.scheduler.CallSchedulerManager
 import com.ipdial.data.scheduler.ScheduledCall
 import com.ipdial.data.scheduler.ScheduledCallAlertService
@@ -234,6 +235,10 @@ class SipViewModel @JvmOverloads constructor(
 
     private val _robiError = MutableStateFlow<String?>(null)
     val robiError: StateFlow<String?> = _robiError.asStateFlow()
+
+    private val cirkleRefreshJobs = mutableMapOf<String, Job>()
+    private val gpRefreshJobs = mutableMapOf<String, Job>()
+    private val robiRefreshJobs = mutableMapOf<String, Job>()
 
     private val _robiStatusMessage = MutableStateFlow<String?>(null)
     val robiStatusMessage: StateFlow<String?> = _robiStatusMessage.asStateFlow()
@@ -1015,8 +1020,8 @@ class SipViewModel @JvmOverloads constructor(
                                         lineId = line.id,
                                         isLoading = existing?.isLoading ?: false,
                                         summary = cachedSummary,
-                                        errorMessage = existing?.errorMessage,
-                                        requiresReauth = existing?.requiresReauth ?: false
+                                        errorMessage = existing?.errorMessage ?: if (line.requiresReauth) "Session expired" else null,
+                                        requiresReauth = existing?.requiresReauth ?: line.requiresReauth
                                     )
                                 }
                             }
@@ -1025,7 +1030,7 @@ class SipViewModel @JvmOverloads constructor(
                     }
                     lines.forEach { line ->
                         val hasCredentials = line.accessToken.isNotBlank() || line.sessionCookie.isNotBlank()
-                        if (hasCredentials && autoRefreshedIds.add(line.id)) {
+                        if (hasCredentials && !line.requiresReauth && autoRefreshedIds.add(line.id)) {
                             refreshCirkleLine(line.id)
                         }
                     }
@@ -1083,8 +1088,8 @@ class SipViewModel @JvmOverloads constructor(
                                         lineId = line.id,
                                         isLoading = existing?.isLoading ?: false,
                                         summary = cachedSummary,
-                                        errorMessage = existing?.errorMessage,
-                                        requiresReauth = existing?.requiresReauth ?: false
+                                        errorMessage = existing?.errorMessage ?: if (line.requiresReauth) "Session expired" else null,
+                                        requiresReauth = existing?.requiresReauth ?: line.requiresReauth
                                     )
                                 }
                             }
@@ -1093,7 +1098,7 @@ class SipViewModel @JvmOverloads constructor(
                     }
                     lines.forEach { line ->
                         val hasCredentials = line.accessToken.isNotBlank()
-                        if (hasCredentials && autoRefreshedGpIds.add(line.id)) {
+                        if (hasCredentials && !line.requiresReauth && autoRefreshedGpIds.add(line.id)) {
                             refreshGpLine(line.id)
                         }
                     }
@@ -1117,8 +1122,8 @@ class SipViewModel @JvmOverloads constructor(
                                         lineId = line.id,
                                         isLoading = existing?.isLoading ?: false,
                                         summary = cachedSummary,
-                                        errorMessage = existing?.errorMessage,
-                                        requiresReauth = existing?.requiresReauth ?: false
+                                        errorMessage = existing?.errorMessage ?: if (line.requiresReauth) "Session expired" else null,
+                                        requiresReauth = existing?.requiresReauth ?: line.requiresReauth
                                     )
                                 }
                             }
@@ -1127,7 +1132,7 @@ class SipViewModel @JvmOverloads constructor(
                     }
                     lines.forEach { line ->
                         val hasCredentials = line.accessToken.isNotBlank() || line.sessionCookie.isNotBlank()
-                        if (hasCredentials && autoRefreshedRobiIds.add(line.id)) {
+                        if (hasCredentials && !line.requiresReauth && autoRefreshedRobiIds.add(line.id)) {
                             refreshRobiLine(line.id)
                         }
                     }
@@ -2077,6 +2082,51 @@ class SipViewModel @JvmOverloads constructor(
         refreshAllRobiLines()
     }
 
+    /**
+     * Foreground lifecycle piggyback: refreshes only GP/Robi/Cirkle lines whose
+     * session is stale (>= 2h old) or past its cookie/JWT expiry, skipping
+     * lines already marked requiresReauth or currently refreshing.
+     */
+    fun refreshStaleOperatorSessionsOnResume() {
+        val nowMs = System.currentTimeMillis()
+        gpLines.value.forEach { line ->
+            if (SessionKeepAlivePolicy.shouldRefreshOnResume(
+                    hasCredentials = line.accessToken.isNotBlank(),
+                    requiresReauth = line.requiresReauth,
+                    lastFetchedAtMs = line.lastFetchedAtMs,
+                    sessionExpiresAtMs = line.sessionExpiresAtMs,
+                    nowMs = nowMs
+                )
+            ) {
+                refreshGpLine(line.id, skipAccountLookupIfCached = true)
+            }
+        }
+        robiLines.value.forEach { line ->
+            if (SessionKeepAlivePolicy.shouldRefreshOnResume(
+                    hasCredentials = line.accessToken.isNotBlank() || line.sessionCookie.isNotBlank(),
+                    requiresReauth = line.requiresReauth,
+                    lastFetchedAtMs = line.lastFetchedAtMs,
+                    sessionExpiresAtMs = line.sessionExpiresAtMs,
+                    nowMs = nowMs
+                )
+            ) {
+                refreshRobiLine(line.id)
+            }
+        }
+        cirkleLines.value.forEach { line ->
+            if (SessionKeepAlivePolicy.shouldRefreshOnResume(
+                    hasCredentials = line.accessToken.isNotBlank() || line.sessionCookie.isNotBlank(),
+                    requiresReauth = line.requiresReauth,
+                    lastFetchedAtMs = line.lastFetchedAtMs,
+                    sessionExpiresAtMs = line.sessionExpiresAtMs,
+                    nowMs = nowMs
+                )
+            ) {
+                refreshCirkleLine(line.id)
+            }
+        }
+    }
+
     fun saveBalanceCardOrder(order: List<String>) {
         viewModelScope.launch {
             repo.saveBalanceCardOrder(order)
@@ -2190,7 +2240,9 @@ class SipViewModel @JvmOverloads constructor(
                             accessToken = auth.accessToken.ifBlank { existing?.accessToken.orEmpty() },
                             sessionCookie = auth.sessionCookie.ifBlank { existing?.sessionCookie.orEmpty() },
                             lastDashboardJson = summary?.rawJson ?: existing?.lastDashboardJson.orEmpty(),
-                            lastFetchedAtMs = summary?.fetchedAtMs ?: existing?.lastFetchedAtMs ?: 0L
+                            lastFetchedAtMs = summary?.fetchedAtMs ?: existing?.lastFetchedAtMs ?: 0L,
+                            sessionExpiresAtMs = auth.sessionExpiresAtMs,
+                            requiresReauth = false
                         )
                         repo.upsertCirkleLine(savedLine)
                         _cirkleOtpPendingMsisdn.value = null
@@ -2267,7 +2319,8 @@ class SipViewModel @JvmOverloads constructor(
                     accessToken = cleanToken.ifBlank { existing?.accessToken.orEmpty() },
                     sessionCookie = cleanCookie.ifBlank { existing?.sessionCookie.orEmpty() },
                     lastDashboardJson = parsedSummary?.rawJson ?: existing?.lastDashboardJson.orEmpty(),
-                    lastFetchedAtMs = parsedSummary?.fetchedAtMs ?: existing?.lastFetchedAtMs ?: 0L
+                    lastFetchedAtMs = parsedSummary?.fetchedAtMs ?: existing?.lastFetchedAtMs ?: 0L,
+                    requiresReauth = false
                 )
                 repo.upsertCirkleLine(savedLine)
                 _cirkleOtpPendingMsisdn.value = null
@@ -2291,10 +2344,16 @@ class SipViewModel @JvmOverloads constructor(
     }
 
     fun refreshCirkleLine(lineId: String) {
+        if (cirkleRefreshJobs[lineId]?.isActive == true) return
         val line = cirkleLines.value.firstOrNull { it.id == lineId } ?: return
-        viewModelScope.launch {
-            refreshCirkleLineInternal(line)
+        val job = viewModelScope.launch {
+            try {
+                refreshCirkleLineInternal(line)
+            } finally {
+                cirkleRefreshJobs.remove(lineId)
+            }
         }
+        cirkleRefreshJobs[lineId] = job
     }
 
     private suspend fun refreshCirkleLineInternal(line: CirkleLineAccount) {
@@ -2311,13 +2370,14 @@ class SipViewModel @JvmOverloads constructor(
             ))
         }
 
-        when (val result = CirkleApiClient.fetchDashboard(line)) {
+        when (val result = CirkleApiClient.fetchDashboard(line, allowTimeoutRetry = true)) {
             is CirkleApiResult.Success -> {
                 repo.updateCirkleBalanceSnapshot(
                     lineId = line.id,
                     rawJson = result.data.rawJson,
                     fetchedAtMs = result.data.fetchedAtMs,
-                    updatedSessionCookie = result.updatedSessionCookie
+                    updatedSessionCookie = result.updatedSessionCookie,
+                    sessionExpiresAtMs = result.sessionExpiresAtMs
                 )
                 _cirkleStates.update { curr ->
                     curr + (line.id to CirkleLineUiState(
@@ -2330,6 +2390,12 @@ class SipViewModel @JvmOverloads constructor(
                 }
             }
             is CirkleApiResult.Failure -> {
+                repo.updateCirkleSessionStatus(
+                    lineId = line.id,
+                    updatedSessionCookie = result.updatedSessionCookie,
+                    sessionExpiresAtMs = result.sessionExpiresAtMs,
+                    requiresReauth = if (result.isUnauthorized) true else null
+                )
                 _cirkleStates.update { curr ->
                     val prev = curr[line.id]
                     curr + (line.id to CirkleLineUiState(
@@ -2525,9 +2591,14 @@ class SipViewModel @JvmOverloads constructor(
                             msisdn = auth.normalizedMsisdn,
                             label = label.trim().ifBlank { existing?.label.orEmpty() },
                             accessToken = auth.accessToken,
+                            refreshToken = auth.refreshToken.ifBlank { existing?.refreshToken.orEmpty() },
                             sessionCookie = auth.sessionCookie,
+                            cachedAccountTitle = auth.summary.accountTitle.ifBlank { existing?.cachedAccountTitle.orEmpty() },
+                            cachedConnectionType = auth.summary.connectionType.ifBlank { existing?.cachedConnectionType.orEmpty() },
                             lastSummaryJson = summaryJson,
-                            lastFetchedAtMs = auth.summary.fetchedAtMs
+                            lastFetchedAtMs = auth.summary.fetchedAtMs,
+                            sessionExpiresAtMs = auth.sessionExpiresAtMs,
+                            requiresReauth = false
                         )
                         repo.upsertGpLine(savedLine)
                         _gpOtpPendingMsisdn.value = null
@@ -2553,14 +2624,23 @@ class SipViewModel @JvmOverloads constructor(
         }
     }
 
-    fun refreshGpLine(lineId: String) {
+    fun refreshGpLine(lineId: String, skipAccountLookupIfCached: Boolean = true) {
+        if (gpRefreshJobs[lineId]?.isActive == true) return
         val line = gpLines.value.firstOrNull { it.id == lineId } ?: return
-        viewModelScope.launch {
-            refreshGpLineInternal(line)
+        val job = viewModelScope.launch {
+            try {
+                refreshGpLineInternal(line, skipAccountLookupIfCached = skipAccountLookupIfCached)
+            } finally {
+                gpRefreshJobs.remove(lineId)
+            }
         }
+        gpRefreshJobs[lineId] = job
     }
 
-    private suspend fun refreshGpLineInternal(line: GpLineAccount) {
+    private suspend fun refreshGpLineInternal(
+        line: GpLineAccount,
+        skipAccountLookupIfCached: Boolean = true
+    ) {
         _gpStates.update { curr ->
             val prev = curr[line.id]
             curr + (line.id to GpLineUiState(
@@ -2575,7 +2655,13 @@ class SipViewModel @JvmOverloads constructor(
             ))
         }
 
-        when (val result = GpApiClient.refreshLine(line)) {
+        when (
+            val result = GpApiClient.refreshLine(
+                line = line,
+                allowTimeoutRetry = true,
+                skipAccountLookupIfCached = skipAccountLookupIfCached
+            )
+        ) {
             is GpApiResult.Success -> {
                 val auth = result.data
                 val summaryJson = GpDashboardParser.summaryToJson(auth.summary)
@@ -2583,7 +2669,10 @@ class SipViewModel @JvmOverloads constructor(
                     lineId = line.id,
                     summaryJson = summaryJson,
                     sessionCookie = auth.sessionCookie,
-                    fetchedAtMs = auth.summary.fetchedAtMs
+                    fetchedAtMs = auth.summary.fetchedAtMs,
+                    sessionExpiresAtMs = auth.sessionExpiresAtMs,
+                    cachedAccountTitle = auth.summary.accountTitle,
+                    cachedConnectionType = auth.summary.connectionType
                 )
                 _gpStates.update { curr ->
                     curr + (line.id to GpLineUiState(
@@ -2596,6 +2685,12 @@ class SipViewModel @JvmOverloads constructor(
                 }
             }
             is GpApiResult.Failure -> {
+                repo.updateGpSessionStatus(
+                    lineId = line.id,
+                    updatedSessionCookie = result.updatedSessionCookie,
+                    sessionExpiresAtMs = result.sessionExpiresAtMs,
+                    requiresReauth = if (result.isUnauthorized) true else null
+                )
                 _gpStates.update { curr ->
                     val prev = curr[line.id]
                     curr + (line.id to GpLineUiState(
@@ -2677,7 +2772,9 @@ class SipViewModel @JvmOverloads constructor(
                             accessToken = auth.accessToken.ifBlank { existing?.accessToken.orEmpty() },
                             sessionCookie = auth.sessionCookie.ifBlank { existing?.sessionCookie.orEmpty() },
                             lastDashboardJson = summary?.rawJson ?: existing?.lastDashboardJson.orEmpty(),
-                            lastFetchedAtMs = summary?.fetchedAtMs ?: existing?.lastFetchedAtMs ?: 0L
+                            lastFetchedAtMs = summary?.fetchedAtMs ?: existing?.lastFetchedAtMs ?: 0L,
+                            sessionExpiresAtMs = auth.sessionExpiresAtMs,
+                            requiresReauth = false
                         )
                         repo.upsertRobiLine(savedLine)
                         _robiOtpPendingMsisdn.value = null
@@ -2754,7 +2851,8 @@ class SipViewModel @JvmOverloads constructor(
                     accessToken = cleanToken.ifBlank { existing?.accessToken.orEmpty() },
                     sessionCookie = cleanCookie.ifBlank { existing?.sessionCookie.orEmpty() },
                     lastDashboardJson = parsedSummary?.rawJson ?: existing?.lastDashboardJson.orEmpty(),
-                    lastFetchedAtMs = parsedSummary?.fetchedAtMs ?: existing?.lastFetchedAtMs ?: 0L
+                    lastFetchedAtMs = parsedSummary?.fetchedAtMs ?: existing?.lastFetchedAtMs ?: 0L,
+                    requiresReauth = false
                 )
                 repo.upsertRobiLine(savedLine)
                 _robiOtpPendingMsisdn.value = null
@@ -2778,10 +2876,16 @@ class SipViewModel @JvmOverloads constructor(
     }
 
     fun refreshRobiLine(lineId: String) {
+        if (robiRefreshJobs[lineId]?.isActive == true) return
         val line = robiLines.value.firstOrNull { it.id == lineId } ?: return
-        viewModelScope.launch {
-            refreshRobiLineInternal(line)
+        val job = viewModelScope.launch {
+            try {
+                refreshRobiLineInternal(line)
+            } finally {
+                robiRefreshJobs.remove(lineId)
+            }
         }
+        robiRefreshJobs[lineId] = job
     }
 
     private suspend fun refreshRobiLineInternal(line: RobiLineAccount) {
@@ -2798,13 +2902,14 @@ class SipViewModel @JvmOverloads constructor(
             ))
         }
 
-        when (val result = RobiApiClient.fetchDashboard(line)) {
+        when (val result = RobiApiClient.fetchDashboard(line, allowTimeoutRetry = true)) {
             is RobiApiResult.Success -> {
                 repo.updateRobiBalanceSnapshot(
                     lineId = line.id,
                     rawJson = result.data.rawJson,
                     fetchedAtMs = result.data.fetchedAtMs,
-                    updatedSessionCookie = result.updatedSessionCookie
+                    updatedSessionCookie = result.updatedSessionCookie,
+                    sessionExpiresAtMs = result.sessionExpiresAtMs
                 )
                 _robiStates.update { curr ->
                     curr + (line.id to RobiLineUiState(
@@ -2817,6 +2922,12 @@ class SipViewModel @JvmOverloads constructor(
                 }
             }
             is RobiApiResult.Failure -> {
+                repo.updateRobiSessionStatus(
+                    lineId = line.id,
+                    updatedSessionCookie = result.updatedSessionCookie,
+                    sessionExpiresAtMs = result.sessionExpiresAtMs,
+                    requiresReauth = if (result.isUnauthorized) true else null
+                )
                 _robiStates.update { curr ->
                     val prev = curr[line.id]
                     curr + (line.id to RobiLineUiState(

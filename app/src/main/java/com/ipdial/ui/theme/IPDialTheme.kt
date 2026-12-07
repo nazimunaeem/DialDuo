@@ -1250,13 +1250,21 @@ fun ConfigureGlassSheetWindow(
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             window.isNavigationBarContrastEnforced = false
         }
-        if (enableGlassBlur && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             runCatching {
-                window.addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
-                window.attributes = window.attributes.apply {
-                    blurBehindRadius = 48
+                if (enableGlassBlur) {
+                    window.addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
+                    window.attributes = window.attributes.apply {
+                        blurBehindRadius = 48
+                    }
+                    window.setBackgroundBlurRadius(56)
+                } else {
+                    window.clearFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
+                    window.attributes = window.attributes.apply {
+                        blurBehindRadius = 0
+                    }
+                    window.setBackgroundBlurRadius(0)
                 }
-                window.setBackgroundBlurRadius(56)
             }
         }
         val insetsController = WindowInsetsControllerCompat(window, window.decorView)

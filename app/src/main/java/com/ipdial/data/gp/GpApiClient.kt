@@ -1,7 +1,9 @@
 package com.ipdial.data.gp
 
 import com.google.gson.JsonObject
+import com.ipdial.data.session.OperatorCookieHelper
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import java.net.HttpURLConnection
 import java.net.SocketTimeoutException
@@ -27,7 +29,10 @@ internal sealed interface GpHttpResponse {
         val setCookies: List<String> = emptyList()
     ) : GpHttpResponse
 
-    data class NetworkError(val message: String) : GpHttpResponse
+    data class NetworkError(
+        val message: String,
+        val isTimeout: Boolean = false
+    ) : GpHttpResponse
 }
 
 internal interface GpHttpTransport {
@@ -39,7 +44,7 @@ internal interface GpHttpTransport {
 
 object GpApiClient {
 
-    const val TIMEOUT_MS = 20_000
+    const val TIMEOUT_MS = 25_000
     private const val MAX_REDIRECTS = 8
     private const val BROWSER_USER_AGENT =
         "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) " +
@@ -216,19 +221,24 @@ object GpApiClient {
             is GpHttpResponse.Response -> res
         }
 
+        val verifyCookieExpiryMs = OperatorCookieHelper
+            .applySetCookieHeaders(verifyResponse.setCookies, sessionCookies)
+            .earliestExpiryMs
+
         val verifyJson = when (val parsed = GpDashboardParser.parseJsonResponse(verifyResponse.body, verifyResponse.code)) {
             is GpJsonParseResult.Failure -> {
                 return@withContext GpApiResult.Failure(
                     message = parsed.message,
                     isUnauthorized = verifyResponse.code == 401 || verifyResponse.code == 403,
-                    httpCode = parsed.httpCode
+                    httpCode = parsed.httpCode,
+                    updatedSessionCookie = formatCookieHeader(sessionCookies),
+                    sessionExpiresAtMs = verifyCookieExpiryMs
                 )
             }
             is GpJsonParseResult.Success -> parsed.payload
         }
 
         if (!GpDashboardParser.isTruthyStatus(verifyJson)) {
-            // Keep pending session with any updated cookies so user can retry OTP
             val updatedXsrf = sessionCookies["XSRF-TOKEN"]
                 ?.let { raw -> runCatching { URLDecoder.decode(raw, "UTF-8") }.getOrDefault(raw) }
                 ?.let(GpDashboardParser::sanitizeHeaderValue)
@@ -256,17 +266,37 @@ object GpApiClient {
                 httpCode = verifyResponse.code
             )
         }
+        val refreshToken = GpDashboardParser.extractRefreshToken(verifyJson).orEmpty()
+        val expiresInSec = GpDashboardParser.extractExpiresInSeconds(verifyJson)
+        val expiresInMs = if (expiresInSec > 0L) System.currentTimeMillis() + expiresInSec * 1_000L else 0L
+        val jwtExpMs = OperatorCookieHelper.decodeJwtExpiryMs(token)
 
         pendingOtpSessions.remove(local)
 
-        when (val dashResult = fetchAccountAndDashboard(token, sessionCookies)) {
+        val dashExpiryHolder = LongArray(1)
+        when (
+            val dashResult = fetchAccountAndDashboard(
+                token = token,
+                sessionCookies = sessionCookies,
+                allowTimeoutRetry = true,
+                outCookieExpiryMs = dashExpiryHolder
+            )
+        ) {
             is GpApiResult.Failure -> dashResult
             is GpApiResult.Success -> {
+                val combinedExpiry = OperatorCookieHelper.combineEarliestExpiry(
+                    verifyCookieExpiryMs,
+                    expiresInMs,
+                    jwtExpMs,
+                    dashExpiryHolder[0]
+                )
                 GpApiResult.Success(
                     data = GpAuthResult(
                         normalizedMsisdn = local,
                         accessToken = token,
+                        refreshToken = refreshToken,
                         sessionCookie = formatCookieHeader(sessionCookies),
+                        sessionExpiresAtMs = combinedExpiry,
                         summary = dashResult.data,
                         message = "Grameenphone verified and balance synced"
                     ),
@@ -276,7 +306,11 @@ object GpApiClient {
         }
     }
 
-    suspend fun refreshLine(line: GpLineAccount): GpApiResult<GpAuthResult> = withContext(Dispatchers.IO) {
+    suspend fun refreshLine(
+        line: GpLineAccount,
+        allowTimeoutRetry: Boolean = true,
+        skipAccountLookupIfCached: Boolean = false
+    ): GpApiResult<GpAuthResult> = withContext(Dispatchers.IO) {
         val local = GpDashboardParser.normalizeMsisdn(line.msisdn) ?: line.msisdn.trim()
         val token = GpDashboardParser.sanitizeToken(line.accessToken)
         if (token.isBlank()) {
@@ -287,14 +321,35 @@ object GpApiClient {
         }
 
         val sessionCookies = parseCookieHeader(line.sessionCookie)
-        when (val dashResult = fetchAccountAndDashboard(token, sessionCookies)) {
+        val canSkipAccount = skipAccountLookupIfCached &&
+            (line.cachedAccountTitle.isNotBlank() || line.cachedConnectionType.isNotBlank())
+        val dashExpiryHolder = LongArray(1)
+        when (
+            val dashResult = fetchAccountAndDashboard(
+                token = token,
+                sessionCookies = sessionCookies,
+                cachedAccountTitle = if (canSkipAccount) line.cachedAccountTitle else "",
+                cachedConnectionType = if (canSkipAccount) line.cachedConnectionType else "",
+                skipAccountLookup = canSkipAccount,
+                allowTimeoutRetry = allowTimeoutRetry,
+                outCookieExpiryMs = dashExpiryHolder
+            )
+        ) {
             is GpApiResult.Failure -> dashResult
             is GpApiResult.Success -> {
+                val jwtExpMs = OperatorCookieHelper.decodeJwtExpiryMs(token)
+                val combinedExpiry = OperatorCookieHelper.combineEarliestExpiry(
+                    jwtExpMs,
+                    dashExpiryHolder[0],
+                    line.sessionExpiresAtMs
+                )
                 GpApiResult.Success(
                     data = GpAuthResult(
                         normalizedMsisdn = local,
                         accessToken = token,
+                        refreshToken = line.refreshToken,
                         sessionCookie = formatCookieHeader(sessionCookies),
+                        sessionExpiresAtMs = combinedExpiry,
                         summary = dashResult.data
                     )
                 )
@@ -302,53 +357,78 @@ object GpApiClient {
         }
     }
 
-    private fun fetchAccountAndDashboard(
+    private suspend fun fetchAccountAndDashboard(
         token: String,
-        sessionCookies: MutableMap<String, String>
+        sessionCookies: MutableMap<String, String>,
+        cachedAccountTitle: String = "",
+        cachedConnectionType: String = "",
+        skipAccountLookup: Boolean = false,
+        allowTimeoutRetry: Boolean = true,
+        outCookieExpiryMs: LongArray = LongArray(1)
     ): GpApiResult<GpBalanceSummary> {
-        // Step 3a: GET account API
-        val accountRes = when (
-            val res = executeChecked(
-                method = "GET",
-                url = DEFAULT_GP_ACCOUNT_API,
-                sessionCookies = sessionCookies,
-                headers = mapOf(
-                    "Authorization" to "Bearer $token",
-                    "channelId" to "weblogin"
-                )
-            )
-        ) {
-            is GpHttpResponse.NetworkError -> return GpApiResult.Failure(res.message)
-            is GpHttpResponse.Response -> res
-        }
+        var accountTitle = cachedAccountTitle
+        var connectionType = cachedConnectionType
+        var earliestCookieExp = 0L
 
-        val accountJson = when (val parsed = GpDashboardParser.parseJsonResponse(accountRes.body, accountRes.code)) {
-            is GpJsonParseResult.Failure -> {
+        if (!skipAccountLookup) {
+            // Step 3a: GET account API
+            val accountRes = when (
+                val res = executeWithOptionalTimeoutRetry(
+                    allowTimeoutRetry = allowTimeoutRetry,
+                    method = "GET",
+                    url = DEFAULT_GP_ACCOUNT_API,
+                    sessionCookies = sessionCookies,
+                    headers = mapOf(
+                        "Authorization" to "Bearer $token",
+                        "channelId" to "weblogin"
+                    )
+                )
+            ) {
+                is GpHttpResponse.NetworkError -> return GpApiResult.Failure(res.message)
+                is GpHttpResponse.Response -> res
+            }
+
+            earliestCookieExp = OperatorCookieHelper.combineEarliestExpiry(
+                earliestCookieExp,
+                OperatorCookieHelper.applySetCookieHeaders(accountRes.setCookies, sessionCookies).earliestExpiryMs
+            )
+            outCookieExpiryMs[0] = earliestCookieExp
+
+            val accountJson = when (val parsed = GpDashboardParser.parseJsonResponse(accountRes.body, accountRes.code)) {
+                is GpJsonParseResult.Failure -> {
+                    return GpApiResult.Failure(
+                        message = parsed.message,
+                        isUnauthorized = accountRes.code == 401 || accountRes.code == 403,
+                        httpCode = parsed.httpCode,
+                        updatedSessionCookie = formatCookieHeader(sessionCookies),
+                        sessionExpiresAtMs = earliestCookieExp
+                    )
+                }
+                is GpJsonParseResult.Success -> parsed.payload
+            }
+
+            if (GpDashboardParser.isExplicitFalseStatus(accountJson)) {
+                val msg = GpDashboardParser.apiErrorDetail(accountJson)
+                    .ifBlank { "The account request was rejected." }
                 return GpApiResult.Failure(
-                    message = parsed.message,
-                    isUnauthorized = accountRes.code == 401 || accountRes.code == 403,
-                    httpCode = parsed.httpCode
+                    message = msg,
+                    isUnauthorized = looksLikeAuthError(msg),
+                    httpCode = accountRes.code,
+                    updatedSessionCookie = formatCookieHeader(sessionCookies),
+                    sessionExpiresAtMs = earliestCookieExp
                 )
             }
-            is GpJsonParseResult.Success -> parsed.payload
-        }
 
-        if (GpDashboardParser.isExplicitFalseStatus(accountJson)) {
-            val msg = GpDashboardParser.apiErrorDetail(accountJson)
-                .ifBlank { "The account request was rejected." }
-            return GpApiResult.Failure(
-                message = msg,
-                isUnauthorized = looksLikeAuthError(msg),
-                httpCode = accountRes.code
-            )
+            val parsedMeta = GpDashboardParser.parseAccountMetadata(accountJson)
+            accountTitle = parsedMeta.first
+            connectionType = parsedMeta.second
         }
-
-        val (accountTitle, connectionType) = GpDashboardParser.parseAccountMetadata(accountJson)
 
         // Step 3b: Set gp_web_token cookie and GET https://www.grameenphone.com/dashboard
         sessionCookies["gp_web_token"] = token
         val dashRes = when (
-            val res = executeChecked(
+            val res = executeWithOptionalTimeoutRetry(
+                allowTimeoutRetry = allowTimeoutRetry,
                 method = "GET",
                 url = DEFAULT_GP_DASHBOARD_URL,
                 sessionCookies = sessionCookies,
@@ -359,9 +439,19 @@ object GpApiClient {
                 )
             )
         ) {
-            is GpHttpResponse.NetworkError -> return GpApiResult.Failure(res.message)
+            is GpHttpResponse.NetworkError -> return GpApiResult.Failure(
+                message = res.message,
+                updatedSessionCookie = formatCookieHeader(sessionCookies),
+                sessionExpiresAtMs = earliestCookieExp
+            )
             is GpHttpResponse.Response -> res
         }
+
+        earliestCookieExp = OperatorCookieHelper.combineEarliestExpiry(
+            earliestCookieExp,
+            OperatorCookieHelper.applySetCookieHeaders(dashRes.setCookies, sessionCookies).earliestExpiryMs
+        )
+        outCookieExpiryMs[0] = earliestCookieExp
 
         if (dashRes.code >= 400) {
             val unauth = dashRes.code == 401 || dashRes.code == 403
@@ -372,7 +462,9 @@ object GpApiClient {
                     "Grameenphone dashboard returned HTTP ${dashRes.code}."
                 },
                 isUnauthorized = unauth,
-                httpCode = dashRes.code
+                httpCode = dashRes.code,
+                updatedSessionCookie = formatCookieHeader(sessionCookies),
+                sessionExpiresAtMs = earliestCookieExp
             )
         }
 
@@ -380,7 +472,9 @@ object GpApiClient {
             return GpApiResult.Failure(
                 message = "Session expired. Please verify OTP with Grameenphone again.",
                 isUnauthorized = true,
-                httpCode = dashRes.code
+                httpCode = dashRes.code,
+                updatedSessionCookie = formatCookieHeader(sessionCookies),
+                sessionExpiresAtMs = earliestCookieExp
             )
         }
 
@@ -395,9 +489,27 @@ object GpApiClient {
             is GpDashboardParseResult.Failure -> GpApiResult.Failure(
                 message = parsed.message,
                 isUnauthorized = false,
-                httpCode = dashRes.code
+                httpCode = dashRes.code,
+                updatedSessionCookie = formatCookieHeader(sessionCookies),
+                sessionExpiresAtMs = earliestCookieExp
             )
         }
+    }
+
+    private suspend fun executeWithOptionalTimeoutRetry(
+        allowTimeoutRetry: Boolean,
+        method: String,
+        url: String,
+        sessionCookies: MutableMap<String, String>,
+        headers: Map<String, String> = emptyMap(),
+        body: String? = null
+    ): GpHttpResponse {
+        val first = executeChecked(method, url, sessionCookies, headers, body)
+        if (allowTimeoutRetry && first is GpHttpResponse.NetworkError && first.isTimeout) {
+            delay(500L)
+            return executeChecked(method, url, sessionCookies, headers, body)
+        }
+        return first
     }
 
     private fun executeChecked(
@@ -480,14 +592,12 @@ object GpApiClient {
                     }
 
                     val code = conn.responseCode
-                    val setCookies = extractSetCookieHeaders(conn)
-                    for (rawCookie in setCookies) {
-                        applySetCookieHeader(rawCookie, sessionCookies)
-                    }
+                    val setCookies = OperatorCookieHelper.extractSetCookieHeaders(conn)
+                    OperatorCookieHelper.applySetCookieHeaders(setCookies, sessionCookies)
 
                     if (request.followRedirects && code in setOf(301, 302, 303, 307, 308)) {
                         val location = conn.getHeaderField("Location")
-                        conn.disconnect()
+                        OperatorCookieHelper.readResponseBody(conn, code)
                         if (location.isNullOrBlank()) {
                             return GpHttpResponse.Response(code, currentUrl, "", setCookies)
                         }
@@ -513,62 +623,25 @@ object GpApiClient {
                         continue
                     }
 
-                    val responseBody = readBody(conn, code)
+                    val responseBody = OperatorCookieHelper.readResponseBody(conn, code)
                     return GpHttpResponse.Response(code, currentUrl, responseBody, setCookies)
                 } catch (_: SocketTimeoutException) {
-                    return GpHttpResponse.NetworkError("Grameenphone request timed out after 20 seconds.")
-                } catch (e: Exception) {
-                    return GpHttpResponse.NetworkError(e.message ?: "Network error connecting to Grameenphone.")
-                } finally {
                     try { conn?.disconnect() } catch (_: Exception) {}
+                    return GpHttpResponse.NetworkError(
+                        message = "Grameenphone request timed out after ${TIMEOUT_MS / 1000} seconds.",
+                        isTimeout = true
+                    )
+                } catch (e: Exception) {
+                    try { conn?.disconnect() } catch (_: Exception) {}
+                    return GpHttpResponse.NetworkError(e.message ?: "Network error connecting to Grameenphone.")
                 }
             }
             return GpHttpResponse.NetworkError("Too many redirects from Grameenphone.")
         }
-
-        private fun extractSetCookieHeaders(conn: HttpURLConnection): List<String> {
-            val result = mutableListOf<String>()
-            val headerFields = conn.headerFields ?: return result
-            for ((name, values) in headerFields) {
-                if (name != null && name.equals("Set-Cookie", ignoreCase = true)) {
-                    result.addAll(values)
-                }
-            }
-            return result
-        }
-
-        private fun readBody(conn: HttpURLConnection, code: Int): String {
-            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-            return stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
-        }
     }
 
     internal fun applySetCookieHeader(rawCookie: String, target: MutableMap<String, String>) {
-        val segments = rawCookie.split(";")
-        val pair = segments.firstOrNull()?.trim().orEmpty()
-        val eqIdx = pair.indexOf('=')
-        if (eqIdx <= 0) return
-
-        val k = GpDashboardParser.sanitizeHeaderValue(pair.substring(0, eqIdx).trim())
-        val v = GpDashboardParser.sanitizeHeaderValue(pair.substring(eqIdx + 1).trim())
-        if (k.isEmpty()) return
-
-        val isDeletedOrExpired = v.equals("deleted", ignoreCase = true) ||
-            segments.drop(1).any { attr ->
-                val trimmed = attr.trim()
-                if (trimmed.startsWith("Max-Age=", ignoreCase = true)) {
-                    val maxAge = trimmed.substringAfter("=", "").trim().toLongOrNull()
-                    maxAge == null || maxAge <= 0L
-                } else {
-                    trimmed.startsWith("Expires=", ignoreCase = true) && trimmed.contains("1970")
-                }
-            }
-
-        if (isDeletedOrExpired || v.isEmpty()) {
-            target.remove(k)
-        } else {
-            target[k] = v
-        }
+        OperatorCookieHelper.applySetCookieHeaders(listOf(rawCookie), target)
     }
 
     internal fun parseCookieHeader(cookieHeader: String): LinkedHashMap<String, String> {

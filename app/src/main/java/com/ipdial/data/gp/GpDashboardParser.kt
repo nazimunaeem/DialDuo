@@ -195,6 +195,33 @@ object GpDashboardParser {
         return null
     }
 
+    fun extractRefreshToken(verifyObj: JsonObject): String? {
+        val direct = primitiveString(verifyObj.get("refresh_token"))
+            ?.let(::sanitizeToken)
+            ?.takeIf { it.isNotBlank() }
+        if (direct != null) return direct
+
+        val tokenEl = verifyObj.get("token")
+        if (tokenEl != null && tokenEl.isJsonObject) {
+            val nested = primitiveString(tokenEl.asJsonObject.get("refresh_token"))
+                ?.let(::sanitizeToken)
+                ?.takeIf { it.isNotBlank() }
+            if (nested != null) return nested
+        }
+        return null
+    }
+
+    fun extractExpiresInSeconds(verifyObj: JsonObject): Long {
+        val direct = parseDoubleElement(verifyObj.get("expires_in"))?.toLong() ?: 0L
+        if (direct > 0L) return direct
+        val tokenEl = verifyObj.get("token")
+        if (tokenEl != null && tokenEl.isJsonObject) {
+            val nested = parseDoubleElement(tokenEl.asJsonObject.get("expires_in"))?.toLong() ?: 0L
+            if (nested > 0L) return nested
+        }
+        return 0L
+    }
+
     fun parseAccountMetadata(accountObj: JsonObject): Pair<String, String> {
         val rootData = accountObj.get("data")?.takeIf { it.isJsonObject }?.asJsonObject ?: accountObj
         val title = listOf("name", "customerName", "customer_name", "fullName", "full_name")

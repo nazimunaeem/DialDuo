@@ -316,13 +316,15 @@ class AccountRepository(private val context: Context) {
             current.add(updated)
         }
         saveCirkleLines(current)
+        syncKeepAliveScheduleIfNeeded()
     }
 
     suspend fun updateCirkleBalanceSnapshot(
         lineId: String,
         rawJson: String,
         fetchedAtMs: Long,
-        updatedSessionCookie: String = ""
+        updatedSessionCookie: String = "",
+        sessionExpiresAtMs: Long = 0L
     ) {
         val current = cirkleLines.first().toMutableList()
         val idx = current.indexOfFirst { it.id == lineId }
@@ -330,15 +332,43 @@ class AccountRepository(private val context: Context) {
             current[idx] = current[idx].copy(
                 lastDashboardJson = rawJson,
                 lastFetchedAtMs = fetchedAtMs,
-                sessionCookie = updatedSessionCookie.ifBlank { current[idx].sessionCookie }
+                sessionCookie = updatedSessionCookie.ifBlank { current[idx].sessionCookie },
+                sessionExpiresAtMs = if (sessionExpiresAtMs > 0L) sessionExpiresAtMs else current[idx].sessionExpiresAtMs,
+                requiresReauth = false
             )
             saveCirkleLines(current)
+        }
+    }
+
+    suspend fun updateCirkleSessionStatus(
+        lineId: String,
+        updatedSessionCookie: String = "",
+        sessionExpiresAtMs: Long = 0L,
+        requiresReauth: Boolean? = null
+    ) {
+        val current = cirkleLines.first().toMutableList()
+        val idx = current.indexOfFirst { it.id == lineId }
+        if (idx >= 0) {
+            val prev = current[idx]
+            val next = prev.copy(
+                sessionCookie = updatedSessionCookie.ifBlank { prev.sessionCookie },
+                sessionExpiresAtMs = if (sessionExpiresAtMs > 0L) sessionExpiresAtMs else prev.sessionExpiresAtMs,
+                requiresReauth = requiresReauth ?: prev.requiresReauth
+            )
+            if (next != prev) {
+                current[idx] = next
+                saveCirkleLines(current)
+                if (requiresReauth != null && requiresReauth != prev.requiresReauth) {
+                    syncKeepAliveScheduleIfNeeded()
+                }
+            }
         }
     }
 
     suspend fun removeCirkleLine(lineId: String) {
         val current = cirkleLines.first().filterNot { it.id == lineId }
         saveCirkleLines(current)
+        syncKeepAliveScheduleIfNeeded()
     }
 
     private suspend fun saveCirkleLines(list: List<CirkleLineAccount>) {
@@ -438,29 +468,64 @@ class AccountRepository(private val context: Context) {
             current.add(updated)
         }
         saveGpLines(current)
+        syncKeepAliveScheduleIfNeeded()
     }
 
     suspend fun updateGpBalanceSnapshot(
         lineId: String,
         summaryJson: String,
         sessionCookie: String,
-        fetchedAtMs: Long
+        fetchedAtMs: Long,
+        sessionExpiresAtMs: Long = 0L,
+        cachedAccountTitle: String = "",
+        cachedConnectionType: String = ""
     ) {
         val current = gpLines.first().toMutableList()
         val idx = current.indexOfFirst { it.id == lineId }
         if (idx >= 0) {
-            current[idx] = current[idx].copy(
+            val prev = current[idx]
+            current[idx] = prev.copy(
                 lastSummaryJson = summaryJson,
-                sessionCookie = sessionCookie.ifBlank { current[idx].sessionCookie },
+                sessionCookie = sessionCookie.ifBlank { prev.sessionCookie },
+                sessionExpiresAtMs = if (sessionExpiresAtMs > 0L) sessionExpiresAtMs else prev.sessionExpiresAtMs,
+                cachedAccountTitle = cachedAccountTitle.ifBlank { prev.cachedAccountTitle },
+                cachedConnectionType = cachedConnectionType.ifBlank { prev.cachedConnectionType },
+                requiresReauth = false,
                 lastFetchedAtMs = fetchedAtMs
             )
             saveGpLines(current)
         }
     }
 
+    suspend fun updateGpSessionStatus(
+        lineId: String,
+        updatedSessionCookie: String = "",
+        sessionExpiresAtMs: Long = 0L,
+        requiresReauth: Boolean? = null
+    ) {
+        val current = gpLines.first().toMutableList()
+        val idx = current.indexOfFirst { it.id == lineId }
+        if (idx >= 0) {
+            val prev = current[idx]
+            val next = prev.copy(
+                sessionCookie = updatedSessionCookie.ifBlank { prev.sessionCookie },
+                sessionExpiresAtMs = if (sessionExpiresAtMs > 0L) sessionExpiresAtMs else prev.sessionExpiresAtMs,
+                requiresReauth = requiresReauth ?: prev.requiresReauth
+            )
+            if (next != prev) {
+                current[idx] = next
+                saveGpLines(current)
+                if (requiresReauth != null && requiresReauth != prev.requiresReauth) {
+                    syncKeepAliveScheduleIfNeeded()
+                }
+            }
+        }
+    }
+
     suspend fun removeGpLine(lineId: String) {
         val current = gpLines.first().filterNot { it.id == lineId }
         saveGpLines(current)
+        syncKeepAliveScheduleIfNeeded()
     }
 
     private suspend fun saveGpLines(list: List<GpLineAccount>) {
@@ -473,11 +538,13 @@ class AccountRepository(private val context: Context) {
 
     private fun secureGpLine(line: GpLineAccount): GpLineAccount = line.copy(
         accessToken = if (line.accessToken.isBlank()) "" else encryptPassword(line.accessToken),
+        refreshToken = if (line.refreshToken.isBlank()) "" else encryptPassword(line.refreshToken),
         sessionCookie = if (line.sessionCookie.isBlank()) "" else encryptPassword(line.sessionCookie)
     )
 
     private fun unsecureGpLine(line: GpLineAccount): GpLineAccount = line.copy(
         accessToken = if (line.accessToken.isBlank()) "" else decryptPassword(line.accessToken),
+        refreshToken = if (line.refreshToken.isBlank()) "" else decryptPassword(line.refreshToken),
         sessionCookie = if (line.sessionCookie.isBlank()) "" else decryptPassword(line.sessionCookie)
     )
 
@@ -499,29 +566,70 @@ class AccountRepository(private val context: Context) {
             current.add(updated)
         }
         saveRobiLines(current)
+        syncKeepAliveScheduleIfNeeded()
     }
 
     suspend fun updateRobiBalanceSnapshot(
         lineId: String,
         rawJson: String,
         fetchedAtMs: Long,
-        updatedSessionCookie: String = ""
+        updatedSessionCookie: String = "",
+        sessionExpiresAtMs: Long = 0L
     ) {
         val current = robiLines.first().toMutableList()
         val idx = current.indexOfFirst { it.id == lineId }
         if (idx >= 0) {
-            current[idx] = current[idx].copy(
+            val prev = current[idx]
+            current[idx] = prev.copy(
                 lastDashboardJson = rawJson,
                 lastFetchedAtMs = fetchedAtMs,
-                sessionCookie = updatedSessionCookie.ifBlank { current[idx].sessionCookie }
+                sessionCookie = updatedSessionCookie.ifBlank { prev.sessionCookie },
+                sessionExpiresAtMs = if (sessionExpiresAtMs > 0L) sessionExpiresAtMs else prev.sessionExpiresAtMs,
+                requiresReauth = false
             )
             saveRobiLines(current)
+        }
+    }
+
+    suspend fun updateRobiSessionStatus(
+        lineId: String,
+        updatedSessionCookie: String = "",
+        sessionExpiresAtMs: Long = 0L,
+        requiresReauth: Boolean? = null
+    ) {
+        val current = robiLines.first().toMutableList()
+        val idx = current.indexOfFirst { it.id == lineId }
+        if (idx >= 0) {
+            val prev = current[idx]
+            val next = prev.copy(
+                sessionCookie = updatedSessionCookie.ifBlank { prev.sessionCookie },
+                sessionExpiresAtMs = if (sessionExpiresAtMs > 0L) sessionExpiresAtMs else prev.sessionExpiresAtMs,
+                requiresReauth = requiresReauth ?: prev.requiresReauth
+            )
+            if (next != prev) {
+                current[idx] = next
+                saveRobiLines(current)
+                if (requiresReauth != null && requiresReauth != prev.requiresReauth) {
+                    syncKeepAliveScheduleIfNeeded()
+                }
+            }
         }
     }
 
     suspend fun removeRobiLine(lineId: String) {
         val current = robiLines.first().filterNot { it.id == lineId }
         saveRobiLines(current)
+        syncKeepAliveScheduleIfNeeded()
+    }
+
+    private suspend fun syncKeepAliveScheduleIfNeeded() {
+        val gp = gpLines.first()
+        val robi = robiLines.first()
+        val cirkle = cirkleLines.first()
+        com.ipdial.data.session.SessionKeepAliveScheduler.syncSchedule(
+            context = context,
+            hasEligibleSessions = com.ipdial.data.session.SessionKeepAliveScheduler.hasEligibleLines(gp, robi, cirkle)
+        )
     }
 
     private suspend fun saveRobiLines(list: List<RobiLineAccount>) {

@@ -294,6 +294,7 @@ class MainActivity : ComponentActivity() {
         AppState.currentActivityRef = java.lang.ref.WeakReference(this)
         vm.refreshSimAccounts()
         vm.refreshCallHistory()
+        vm.refreshStaleOperatorSessionsOnResume()
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED) {
             vm.syncContacts()
         }
@@ -1001,7 +1002,6 @@ fun IPDialApp(
     val backgroundOverlayBlur by animateDpAsState(
         targetValue = when {
             showingInAppOverlay -> if (isGlass) 36.dp else 20.dp
-            showMenuBottomSheet && isGlass -> 18.dp
             else -> 0.dp
         },
         animationSpec = tween(durationMillis = 220),
