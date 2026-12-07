@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -125,26 +126,38 @@ fun IPDialTopBar(
                 }
             }
         } else {
-            // Balanced 3-slot Row guarantees the tiny center balance pill never overlaps DialDuo or Account indicator
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .statusBarsPadding()
-                    .height(56.dp)
-                    .padding(horizontal = 12.dp),
+                    .heightIn(min = 56.dp)
+                    .padding(horizontal = 12.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                DialDuoWordmark(
-                    style = MaterialTheme.typography.titleLarge.copy(
-                        fontWeight = FontWeight.ExtraBold,
-                        fontSize = 19.sp
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    DialDuoWordmark(
+                        style = MaterialTheme.typography.titleLarge.copy(
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 19.sp
+                        )
                     )
-                )
+                    if (accounts.isNotEmpty()) {
+                        TopBarAccountIndicator(
+                            accounts = accounts,
+                            vm = vm,
+                            onClick = onAddAccount,
+                            showName = false
+                        )
+                    }
+                }
 
                 Box(
                     modifier = Modifier.weight(1f),
-                    contentAlignment = Alignment.Center
+                    contentAlignment = Alignment.CenterEnd
                 ) {
                     if (hasAnyBalanceSource && vm != null) {
                         TopBarBalanceChip(
@@ -153,14 +166,6 @@ fun IPDialTopBar(
                             onClick = onBalanceClick
                         )
                     }
-                }
-
-                if (accounts.isNotEmpty()) {
-                    TopBarAccountIndicator(
-                        accounts = accounts,
-                        vm = vm,
-                        onClick = onAddAccount
-                    )
                 }
             }
         }

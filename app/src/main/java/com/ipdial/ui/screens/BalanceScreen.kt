@@ -23,6 +23,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.Login
 import androidx.compose.material.icons.filled.DragIndicator
 import androidx.compose.material.icons.filled.Refresh
@@ -214,70 +215,130 @@ fun BalanceScreen(
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
             item(key = "header") {
-                Row(
+                val activeHeaderCount = if (headerCustomized) headerSelections.size else 1
+                Column(
                     modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Balances",
-                            style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
-                            color = MaterialTheme.colorScheme.onBackground
-                        )
-                        Text(
-                            text = if (orderedBalanceEntries.isNotEmpty()) {
-                                "${orderedBalanceEntries.size} connected • SIMs & SIP accounts"
-                            } else {
-                                "SIM & SIP balances"
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Balances",
+                                style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.onBackground
+                            )
+                            Text(
+                                text = if (orderedBalanceEntries.isNotEmpty()) {
+                                    "${orderedBalanceEntries.size} connected • SIMs & SIP accounts"
+                                } else {
+                                    "SIM & SIP balances"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            IconButton(
+                                onClick = { vm.refreshAllBalances() },
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("balance_refresh_all_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Refresh,
+                                    contentDescription = "Reload all lines",
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                            }
+
+                            GlassAdaptiveButton(
+                                onClick = { onOpenOperatorLogin("", "") },
+                                tonal = true,
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("balance_open_operator_login_button"),
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.Login,
+                                    contentDescription = "Add SIM",
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text("Add SIM", style = MaterialTheme.typography.labelLarge)
+                            }
+                        }
                     }
 
-                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        IconButton(
-                            onClick = { showHeaderPicker = true },
+                    val pickerShape = RoundedCornerShape(14.dp)
+                    Surface(
+                        onClick = { showHeaderPicker = true },
+                        shape = pickerShape,
+                        color = if (isGlass) Color.Transparent else MaterialTheme.colorScheme.primary.copy(alpha = 0.08f),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .minimumInteractiveComponentSize()
+                            .then(
+                                if (isGlass) Modifier.glass(pickerShape, borderWidth = 0.75.dp, alpha = 0.55f)
+                                else Modifier.border(
+                                    width = 0.75.dp,
+                                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.22f),
+                                    shape = pickerShape
+                                )
+                            )
+                            .testTag("balance_header_picker_button")
+                    ) {
+                        Row(
                             modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .testTag("balance_header_picker_button")
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(32.dp)
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Tune,
+                                    contentDescription = "Customize Balance Header",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Customize Balance Header",
+                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = if (activeHeaderCount > 0) {
+                                        "Pick balances shown in top header ($activeHeaderCount active)"
+                                    } else {
+                                        "Pick balances shown in top header"
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                             Icon(
-                                imageVector = Icons.Default.Tune,
-                                contentDescription = "Configure header balances",
+                                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                contentDescription = null,
                                 tint = MaterialTheme.colorScheme.primary
                             )
-                        }
-
-                        IconButton(
-                            onClick = { vm.refreshAllBalances() },
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .testTag("balance_refresh_all_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Refresh,
-                                contentDescription = "Reload all lines",
-                                tint = MaterialTheme.colorScheme.primary
-                            )
-                        }
-
-                        GlassAdaptiveButton(
-                            onClick = { onOpenOperatorLogin("", "") },
-                            tonal = true,
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .testTag("balance_open_operator_login_button"),
-                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.Login,
-                                contentDescription = "Add SIM",
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(Modifier.width(6.dp))
-                            Text("Add SIM", style = MaterialTheme.typography.labelLarge)
                         }
                     }
                 }

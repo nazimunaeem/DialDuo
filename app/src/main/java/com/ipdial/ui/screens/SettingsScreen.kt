@@ -645,7 +645,8 @@ fun SettingsScreen(
                     subtitle = when (mode) {
                         IncomingCallMode.Slider -> "Slider"
                         IncomingCallMode.Buttons -> "Buttons"
-                        IncomingCallMode.MinimalWhite -> "Pebble"
+                        IncomingCallMode.MinimalWhite -> "Pebble Tap"
+                        IncomingCallMode.PebbleSwipe -> "Pebble Swipe"
                     },
                     onClick = {
                         onNavigateToIncomingCallStyle()

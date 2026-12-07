@@ -4,9 +4,20 @@ import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
 import android.net.Uri
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -31,6 +42,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.CallEnd
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -38,17 +50,27 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -66,6 +88,7 @@ import com.ipdial.ui.theme.GlassMode
 import com.ipdial.ui.theme.LocalGlassMode
 import com.ipdial.ui.theme.LocalIsDarkTheme
 import com.ipdial.ui.theme.glassColoredButtonContentColor
+import kotlinx.coroutines.launch
 
 internal val MinimalDeclineRed = Color(0xFFEE5B5B)
 internal val MinimalAnswerGreen = Color(0xFF42844B)
@@ -114,6 +137,7 @@ internal fun MinimalIncomingCallContent(
     primaryLabel: String,
     lineDetails: String,
     photoUri: Uri?,
+    swipeToAct: Boolean = false,
     onAnswer: () -> Unit,
     onDecline: () -> Unit,
     onDismiss: (() -> Unit)? = null
@@ -160,6 +184,78 @@ internal fun MinimalIncomingCallContent(
             if (prevLightNav != null) controller.isAppearanceLightNavigationBars = prevLightNav
         }
     }
+
+    val density = LocalDensity.current
+    val scope = rememberCoroutineScope()
+    val haptics = LocalHapticFeedback.current
+    val swipeThresholdPx = with(density) { 68.dp.toPx() }
+    val maxDragUpPx = with(density) { 148.dp.toPx() }
+    val maxDragDownPx = with(density) { 14.dp.toPx() }
+
+    val declineOffset = remember(swipeToAct) { Animatable(0f) }
+    val answerOffset = remember(swipeToAct) { Animatable(0f) }
+    var isDeclineDragging by remember(swipeToAct) { mutableStateOf(false) }
+    var isAnswerDragging by remember(swipeToAct) { mutableStateOf(false) }
+    var declineTriggered by remember(swipeToAct) { mutableStateOf(false) }
+    var answerTriggered by remember(swipeToAct) { mutableStateOf(false) }
+    var declineHapticSent by remember { mutableStateOf(false) }
+    var answerHapticSent by remember { mutableStateOf(false) }
+
+    val ringTransition = rememberInfiniteTransition(label = "pebble_ring_anim")
+    val answerFloatDp by ringTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = if (swipeToAct) -10f else 0f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1200, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "answer_float"
+    )
+    val declineFloatDp by ringTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = if (swipeToAct) -7f else 0f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1350, delayMillis = 220, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "decline_float"
+    )
+    val chevronRiseDp by ringTransition.animateFloat(
+        initialValue = 3f,
+        targetValue = -6f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1050, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "chevron_rise"
+    )
+    val chevronAlpha by ringTransition.animateFloat(
+        initialValue = 0.35f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1050, easing = LinearEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "chevron_alpha"
+    )
+    val haloScale by ringTransition.animateFloat(
+        initialValue = 0.96f,
+        targetValue = 1.24f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1600, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "halo_scale"
+    )
+    val haloAlpha by ringTransition.animateFloat(
+        initialValue = 0.38f,
+        targetValue = 0f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1600, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "halo_alpha"
+    )
 
     BoxWithConstraints(
         modifier = Modifier
@@ -242,11 +338,6 @@ internal fun MinimalIncomingCallContent(
                                 ambientColor = Color.Black.copy(alpha = if (isDark || (isGlass && !isQuartz)) 0.45f else 0.16f),
                                 spotColor = Color.Black.copy(alpha = if (isDark || (isGlass && !isQuartz)) 0.55f else 0.22f)
                             )
-                            isGlass -> Modifier.border(
-                                width = 1.5.dp,
-                                color = avatarOutlineColor,
-                                shape = CircleShape
-                            )
                             else -> Modifier.border(
                                 width = 1.5.dp,
                                 color = avatarOutlineColor,
@@ -304,13 +395,39 @@ internal fun MinimalIncomingCallContent(
             }
         }
 
-        // Flush bottom-left Hangup Pebble (expanded to screen left & bottom edge + extra right reach)
+        // Flush bottom-left anchor silhouette when Decline pebble is lifted/swiped upward
+        if (swipeToAct) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .width(declineWidth)
+                    .height(declineHeight)
+                    .zIndex(1f)
+                    .clip(MinimalDeclineBlobShape)
+                    .background(
+                        (if (isDark) MinimalDarkDeclineRed else MinimalDeclineRed).copy(alpha = 0.22f)
+                    )
+            )
+        }
+
+        // Flush bottom-left Hangup Pebble (Tap or Upward Swipe)
+        val declineIdlePx = if (swipeToAct && !isDeclineDragging) with(density) { declineFloatDp.dp.toPx() } else 0f
+        val declineDragProgress = ((-declineOffset.value) / swipeThresholdPx).coerceIn(0f, 1.25f)
+        val declineReady = -declineOffset.value >= swipeThresholdPx
+        val declineTint = if (isGlass) glassColoredButtonContentColor(EndRed) else Color.White
+
         Box(
             modifier = Modifier
                 .align(Alignment.BottomStart)
                 .width(declineWidth)
                 .height(declineHeight)
-                .zIndex(2f),
+                .zIndex(2f)
+                .graphicsLayer {
+                    translationY = if (swipeToAct) declineOffset.value + declineIdlePx else 0f
+                    val scale = 1f + declineDragProgress * 0.05f
+                    scaleX = scale
+                    scaleY = scale
+                },
             contentAlignment = Alignment.Center
         ) {
             if (isGlass) {
@@ -333,36 +450,145 @@ internal fun MinimalIncomingCallContent(
                     .matchParentSize()
                     .zIndex(1f)
                     .clip(MinimalDeclineBlobShape)
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = ripple(
-                            color = if (isGlass) glassColoredButtonContentColor(EndRed) else Color.White
-                        ),
-                        role = Role.Button,
-                        onClick = onDecline
+                    .then(
+                        if (swipeToAct) {
+                            Modifier
+                                .pointerInput(swipeToAct) {
+                                    detectVerticalDragGestures(
+                                        onDragStart = {
+                                            isDeclineDragging = true
+                                            declineHapticSent = false
+                                        },
+                                        onDragCancel = {
+                                            isDeclineDragging = false
+                                            declineHapticSent = false
+                                            scope.launch {
+                                                declineOffset.animateTo(
+                                                    0f,
+                                                    spring(dampingRatio = Spring.DampingRatioMediumBouncy)
+                                                )
+                                            }
+                                        },
+                                        onDragEnd = {
+                                            isDeclineDragging = false
+                                            val shouldAct = -declineOffset.value >= swipeThresholdPx
+                                            if (shouldAct && !declineTriggered) {
+                                                declineTriggered = true
+                                                onDecline()
+                                            } else {
+                                                declineHapticSent = false
+                                                scope.launch {
+                                                    declineOffset.animateTo(
+                                                        0f,
+                                                        spring(dampingRatio = Spring.DampingRatioMediumBouncy)
+                                                    )
+                                                }
+                                            }
+                                        },
+                                        onVerticalDrag = { change, dragAmount ->
+                                            change.consume()
+                                            val target = (declineOffset.value + dragAmount).coerceIn(-maxDragUpPx, maxDragDownPx)
+                                            if (-target >= swipeThresholdPx && !declineHapticSent) {
+                                                declineHapticSent = true
+                                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            }
+                                            scope.launch { declineOffset.snapTo(target) }
+                                        }
+                                    )
+                                }
+                                .semantics {
+                                    onClick(label = "Swipe up to decline call") {
+                                        onDecline()
+                                        true
+                                    }
+                                }
+                        } else {
+                            Modifier.clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = ripple(color = declineTint),
+                                role = Role.Button,
+                                onClick = onDecline
+                            )
+                        }
                     )
                     .navigationBarsPadding()
                     .testTag("incoming_decline_button"),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(
-                    imageVector = Icons.Default.CallEnd,
-                    contentDescription = "Decline",
-                    tint = if (isGlass) glassColoredButtonContentColor(EndRed) else Color.White,
-                    modifier = Modifier
-                        .padding(end = 10.dp, top = 12.dp)
-                        .size(if (isCompactHeight) 32.dp else 36.dp)
-                )
+                Column(
+                    modifier = Modifier.padding(end = 10.dp, top = if (swipeToAct) 4.dp else 12.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
+                ) {
+                    if (swipeToAct) {
+                        Icon(
+                            imageVector = Icons.Default.KeyboardArrowUp,
+                            contentDescription = null,
+                            tint = declineTint.copy(alpha = if (declineReady) 1f else chevronAlpha),
+                            modifier = Modifier
+                                .size(20.dp)
+                                .graphicsLayer {
+                                    translationY = if (isDeclineDragging) 0f else with(density) { chevronRiseDp.dp.toPx() }
+                                }
+                        )
+                    }
+                    Icon(
+                        imageVector = Icons.Default.CallEnd,
+                        contentDescription = "Decline",
+                        tint = declineTint,
+                        modifier = Modifier.size(if (isCompactHeight) 30.dp else 34.dp)
+                    )
+                    if (swipeToAct) {
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = if (declineReady) "Release" else "Swipe up",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Medium
+                            ),
+                            color = declineTint.copy(alpha = 0.90f)
+                        )
+                    }
+                }
             }
         }
 
-        // Enlarged Green Answer Pebble positioned for balanced right-hand thumb reach
+        // Expanding pulse halo behind Green Answer Pebble while ringing in Pebble Swipe mode
+        if (swipeToAct && !isAnswerDragging) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(end = 22.dp, bottom = answerBottomOffset)
+                    .size(answerSize)
+                    .zIndex(1f)
+                    .graphicsLayer {
+                        scaleX = haloScale
+                        scaleY = haloScale
+                        alpha = haloAlpha
+                    }
+                    .clip(MinimalAnswerPebbleShape)
+                    .background(if (isDark) MinimalDarkAnswerGreen else MinimalAnswerGreen)
+            )
+        }
+
+        // Enlarged Green Answer Pebble (Tap or Upward Swipe)
+        val answerIdlePx = if (swipeToAct && !isAnswerDragging) with(density) { answerFloatDp.dp.toPx() } else 0f
+        val answerDragProgress = ((-answerOffset.value) / swipeThresholdPx).coerceIn(0f, 1.25f)
+        val answerReady = -answerOffset.value >= swipeThresholdPx
+        val answerTint = if (isGlass) glassColoredButtonContentColor(ForestGreen) else Color.White
+
         Box(
             modifier = Modifier
                 .align(Alignment.BottomEnd)
                 .padding(end = 22.dp, bottom = answerBottomOffset)
                 .size(answerSize)
-                .zIndex(2f),
+                .zIndex(2f)
+                .graphicsLayer {
+                    translationY = if (swipeToAct) answerOffset.value + answerIdlePx else 0f
+                    val scale = 1f + answerDragProgress * 0.08f
+                    scaleX = scale
+                    scaleY = scale
+                },
             contentAlignment = Alignment.Center
         ) {
             if (isGlass) {
@@ -385,25 +611,105 @@ internal fun MinimalIncomingCallContent(
                     .matchParentSize()
                     .zIndex(1f)
                     .clip(MinimalAnswerPebbleShape)
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = ripple(
-                            color = if (isGlass) glassColoredButtonContentColor(ForestGreen) else Color.White
-                        ),
-                        role = Role.Button,
-                        onClick = onAnswer
+                    .then(
+                        if (swipeToAct) {
+                            Modifier
+                                .pointerInput(swipeToAct) {
+                                    detectVerticalDragGestures(
+                                        onDragStart = {
+                                            isAnswerDragging = true
+                                            answerHapticSent = false
+                                        },
+                                        onDragCancel = {
+                                            isAnswerDragging = false
+                                            answerHapticSent = false
+                                            scope.launch {
+                                                answerOffset.animateTo(
+                                                    0f,
+                                                    spring(dampingRatio = Spring.DampingRatioMediumBouncy)
+                                                )
+                                            }
+                                        },
+                                        onDragEnd = {
+                                            isAnswerDragging = false
+                                            val shouldAct = -answerOffset.value >= swipeThresholdPx
+                                            if (shouldAct && !answerTriggered) {
+                                                answerTriggered = true
+                                                onAnswer()
+                                            } else {
+                                                answerHapticSent = false
+                                                scope.launch {
+                                                    answerOffset.animateTo(
+                                                        0f,
+                                                        spring(dampingRatio = Spring.DampingRatioMediumBouncy)
+                                                    )
+                                                }
+                                            }
+                                        },
+                                        onVerticalDrag = { change, dragAmount ->
+                                            change.consume()
+                                            val target = (answerOffset.value + dragAmount).coerceIn(-maxDragUpPx, maxDragDownPx)
+                                            if (-target >= swipeThresholdPx && !answerHapticSent) {
+                                                answerHapticSent = true
+                                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            }
+                                            scope.launch { answerOffset.snapTo(target) }
+                                        }
+                                    )
+                                }
+                                .semantics {
+                                    onClick(label = "Swipe up to answer call") {
+                                        onAnswer()
+                                        true
+                                    }
+                                }
+                        } else {
+                            Modifier.clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = ripple(color = answerTint),
+                                role = Role.Button,
+                                onClick = onAnswer
+                            )
+                        }
                     )
                     .testTag("incoming_answer_button"),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(
-                    imageVector = Icons.Default.Call,
-                    contentDescription = "Answer",
-                    tint = if (isGlass) glassColoredButtonContentColor(ForestGreen) else Color.White,
-                    modifier = Modifier
-                        .padding(bottom = 3.dp)
-                        .size(if (isCompactHeight) 28.dp else 32.dp)
-                )
+                Column(
+                    modifier = Modifier.padding(bottom = if (swipeToAct) 0.dp else 3.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
+                ) {
+                    if (swipeToAct) {
+                        Icon(
+                            imageVector = Icons.Default.KeyboardArrowUp,
+                            contentDescription = null,
+                            tint = answerTint.copy(alpha = if (answerReady) 1f else chevronAlpha),
+                            modifier = Modifier
+                                .size(20.dp)
+                                .graphicsLayer {
+                                    translationY = if (isAnswerDragging) 0f else with(density) { chevronRiseDp.dp.toPx() }
+                                }
+                        )
+                    }
+                    Icon(
+                        imageVector = Icons.Default.Call,
+                        contentDescription = "Answer",
+                        tint = answerTint,
+                        modifier = Modifier.size(if (isCompactHeight) 28.dp else 32.dp)
+                    )
+                    if (swipeToAct) {
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = if (answerReady) "Release" else "Swipe up",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Medium
+                            ),
+                            color = answerTint.copy(alpha = 0.90f)
+                        )
+                    }
+                }
             }
         }
     }

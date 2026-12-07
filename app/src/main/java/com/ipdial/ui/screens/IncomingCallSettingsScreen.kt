@@ -1,5 +1,12 @@
 package com.ipdial.ui.screens
 
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -24,6 +31,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.CallEnd
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -42,7 +50,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -124,7 +134,8 @@ fun IncomingCallSettingsScreen(
 
                 val previewShape = RoundedCornerShape(20.dp)
                 val isDark = LocalIsDarkTheme.current
-                val isPebbleMode = incomingCallMode == IncomingCallMode.MinimalWhite
+                val isPebbleMode = incomingCallMode == IncomingCallMode.MinimalWhite ||
+                    incomingCallMode == IncomingCallMode.PebbleSwipe
                 Card(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -147,7 +158,7 @@ fun IncomingCallSettingsScreen(
                     } else null
                 ) {
                     if (isPebbleMode) {
-                        PebblePreviewCard()
+                        PebblePreviewCard(swipeMode = incomingCallMode == IncomingCallMode.PebbleSwipe)
                     } else {
                         Column(
                             modifier = Modifier
@@ -362,12 +373,21 @@ fun IncomingCallSettingsScreen(
                 )
 
                 IncomingStyleOptionCard(
-                    title = "Pebble",
-                    subtitle = "Organic pebble buttons with minimal line details",
+                    title = "Pebble Tap",
+                    subtitle = "Tap organic pebble buttons with minimal line details",
                     selected = incomingCallMode == IncomingCallMode.MinimalWhite,
                     isGlass = isGlass,
                     testTag = "incoming_style_minimal_white",
                     onClick = { vm.setIncomingCallMode(context, IncomingCallMode.MinimalWhite) }
+                )
+
+                IncomingStyleOptionCard(
+                    title = "Pebble Swipe",
+                    subtitle = "Swipe pebbles upward to answer or decline with ringing pulse",
+                    selected = incomingCallMode == IncomingCallMode.PebbleSwipe,
+                    isGlass = isGlass,
+                    testTag = "incoming_style_pebble_swipe",
+                    onClick = { vm.setIncomingCallMode(context, IncomingCallMode.PebbleSwipe) }
                 )
 
                 Spacer(Modifier.height(16.dp))
@@ -381,11 +401,12 @@ fun IncomingCallSettingsScreen(
 }
 
 @Composable
-private fun PebblePreviewCard() {
+private fun PebblePreviewCard(swipeMode: Boolean = false) {
     val glassMode = LocalGlassMode.current
     val isGlass = glassMode != GlassMode.None
     val isQuartz = glassMode == GlassMode.Quartz
     val isDark = LocalIsDarkTheme.current
+    val density = LocalDensity.current
 
     val primaryColor = when {
         isQuartz -> Color(0xFF0F172A)
@@ -408,6 +429,35 @@ private fun PebblePreviewCard() {
         isDark -> Color(0xFF151922)
         else -> Color.White
     }
+
+    val previewTransition = rememberInfiniteTransition(label = "pebble_preview")
+    val previewBobDp by previewTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = if (swipeMode) -6f else 0f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(1200, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "preview_bob"
+    )
+    val chevronRiseDp by previewTransition.animateFloat(
+        initialValue = 2f,
+        targetValue = -4f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(1000, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "preview_chevron"
+    )
+    val chevronAlpha by previewTransition.animateFloat(
+        initialValue = 0.4f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(1000, easing = LinearEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "preview_chevron_alpha"
+    )
 
     Box(
         modifier = Modifier
@@ -482,11 +532,15 @@ private fun PebblePreviewCard() {
         }
 
         // Flush bottom-left Hangup Pebble in preview
+        val declineTint = if (isGlass) glassColoredButtonContentColor(EndRed) else Color.White
         Box(
             modifier = Modifier
                 .align(Alignment.BottomStart)
                 .width(142.dp)
-                .height(122.dp),
+                .height(122.dp)
+                .graphicsLayer {
+                    if (swipeMode) translationY = with(density) { (previewBobDp * 0.7f).dp.toPx() }
+                },
             contentAlignment = Alignment.Center
         ) {
             if (isGlass) {
@@ -504,23 +558,41 @@ private fun PebblePreviewCard() {
                         .background(if (isDark) MinimalDarkDeclineRed else MinimalDeclineRed)
                 )
             }
-            Icon(
-                imageVector = Icons.Default.CallEnd,
-                contentDescription = null,
-                tint = if (isGlass) glassColoredButtonContentColor(EndRed) else Color.White,
+            Column(
                 modifier = Modifier
                     .zIndex(1f)
-                    .padding(end = 6.dp, top = 8.dp)
-                    .size(26.dp)
-            )
+                    .padding(end = 6.dp, top = if (swipeMode) 2.dp else 8.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                if (swipeMode) {
+                    Icon(
+                        imageVector = Icons.Default.KeyboardArrowUp,
+                        contentDescription = null,
+                        tint = declineTint.copy(alpha = chevronAlpha),
+                        modifier = Modifier
+                            .size(16.dp)
+                            .graphicsLayer { translationY = with(density) { chevronRiseDp.dp.toPx() } }
+                    )
+                }
+                Icon(
+                    imageVector = Icons.Default.CallEnd,
+                    contentDescription = null,
+                    tint = declineTint,
+                    modifier = Modifier.size(24.dp)
+                )
+            }
         }
 
         // Enlarged Green Answer Pebble in preview
+        val answerTint = if (isGlass) glassColoredButtonContentColor(ForestGreen) else Color.White
         Box(
             modifier = Modifier
                 .align(Alignment.BottomEnd)
                 .padding(end = 14.dp, bottom = 52.dp)
-                .size(96.dp),
+                .size(96.dp)
+                .graphicsLayer {
+                    if (swipeMode) translationY = with(density) { previewBobDp.dp.toPx() }
+                },
             contentAlignment = Alignment.Center
         ) {
             if (isGlass) {
@@ -538,15 +610,29 @@ private fun PebblePreviewCard() {
                         .background(if (isDark) MinimalDarkAnswerGreen else MinimalAnswerGreen)
                 )
             }
-            Icon(
-                imageVector = Icons.Default.Call,
-                contentDescription = null,
-                tint = if (isGlass) glassColoredButtonContentColor(ForestGreen) else Color.White,
+            Column(
                 modifier = Modifier
                     .zIndex(1f)
-                    .padding(bottom = 2.dp)
-                    .size(24.dp)
-            )
+                    .padding(bottom = 2.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                if (swipeMode) {
+                    Icon(
+                        imageVector = Icons.Default.KeyboardArrowUp,
+                        contentDescription = null,
+                        tint = answerTint.copy(alpha = chevronAlpha),
+                        modifier = Modifier
+                            .size(16.dp)
+                            .graphicsLayer { translationY = with(density) { chevronRiseDp.dp.toPx() } }
+                    )
+                }
+                Icon(
+                    imageVector = Icons.Default.Call,
+                    contentDescription = null,
+                    tint = answerTint,
+                    modifier = Modifier.size(22.dp)
+                )
+            }
         }
     }
 }

@@ -85,7 +85,8 @@ fun IncomingCallScreen(
             val isDark = com.ipdial.ui.theme.LocalIsDarkTheme.current
             when {
                 isGlass -> GlassCallBackdrop(mode = glassMode)
-                incomingCallMode == IncomingCallMode.MinimalWhite -> {
+                incomingCallMode == IncomingCallMode.MinimalWhite ||
+                    incomingCallMode == IncomingCallMode.PebbleSwipe -> {
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
@@ -150,11 +151,12 @@ fun IncomingCallScreen(
         hideSoftKeyboard(context, view, focusManager, keyboardController)
     }
 
-    if (incomingCallMode == IncomingCallMode.MinimalWhite) {
+    if (incomingCallMode == IncomingCallMode.MinimalWhite || incomingCallMode == IncomingCallMode.PebbleSwipe) {
         com.ipdial.ui.screens.call.MinimalIncomingCallContent(
             primaryLabel = displayName,
             lineDetails = viaLine,
             photoUri = resolvedContact?.photoUri,
+            swipeToAct = incomingCallMode == IncomingCallMode.PebbleSwipe,
             onAnswer = { vm.answerCall() },
             onDecline = { vm.hangup() },
             onDismiss = onDismiss

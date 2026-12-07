@@ -165,9 +165,8 @@ fun TopBarBalanceChip(
     val shape = RoundedCornerShape(16.dp)
 
     Box(modifier = modifier, contentAlignment = Alignment.Center) {
-        BoxWithConstraints(contentAlignment = Alignment.Center) {
-            val isWideHeaderSlot = maxWidth >= 184.dp
-            val itemsPerPage = if (isWideHeaderSlot && selectedItems.size >= 2) 2 else 1
+        BoxWithConstraints(contentAlignment = Alignment.CenterEnd) {
+            val itemsPerPage = if (selectedItems.size > 1) 4 else 1
             val pages = remember(selectedItems, itemsPerPage) {
                 if (selectedItems.isEmpty()) emptyList()
                 else selectedItems.chunked(itemsPerPage)
@@ -223,11 +222,12 @@ fun TopBarBalanceChip(
                 } else {
                     val safePage = pageIndex.coerceIn(0, (pages.size - 1).coerceAtLeast(0))
                     val currentPage = pages[safePage]
+                    val isMultiRow = currentPage.size > 2
 
                     Column(
                         modifier = Modifier.padding(
-                            horizontal = 10.dp,
-                            vertical = if (pages.size > 1) 4.dp else 6.dp
+                            horizontal = 9.dp,
+                            vertical = if (isMultiRow || pages.size > 1) 4.dp else 6.dp
                         ),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
@@ -239,22 +239,24 @@ fun TopBarBalanceChip(
                             },
                             label = "header_balance_ticker"
                         ) { visibleItems ->
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            val rows = visibleItems.chunked(2)
+                            Column(
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                                horizontalAlignment = Alignment.End
                             ) {
-                                visibleItems.forEachIndexed { idx, item ->
-                                    if (idx > 0) {
-                                        Text(
-                                            text = "·",
-                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f)
-                                        )
+                                rows.forEach { rowItems ->
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        rowItems.forEach { item ->
+                                            HeaderBalanceChipEntry(
+                                                item = item,
+                                                showSourceTag = item.isSim || distinctSourceCount > 1,
+                                                compact = visibleItems.size > 2
+                                            )
+                                        }
                                     }
-                                    HeaderBalanceChipEntry(
-                                        item = item,
-                                        showSourceTag = item.isSim || distinctSourceCount > 1
-                                    )
                                 }
                             }
                         }
@@ -434,16 +436,17 @@ fun TopBarBalanceChip(
 @Composable
 private fun HeaderBalanceChipEntry(
     item: HeaderBalanceOptionItem,
-    showSourceTag: Boolean
+    showSourceTag: Boolean,
+    compact: Boolean = false
 ) {
     val accent = Color(item.accentHex)
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp)
+        horizontalArrangement = Arrangement.spacedBy(if (compact) 3.dp else 4.dp)
     ) {
         Box(
             modifier = Modifier
-                .size(6.dp)
+                .size(if (compact) 5.dp else 6.dp)
                 .clip(CircleShape)
                 .background(accent)
         )
@@ -452,7 +455,7 @@ private fun HeaderBalanceChipEntry(
                 text = item.shortTag,
                 style = MaterialTheme.typography.labelSmall.copy(
                     fontWeight = FontWeight.Bold,
-                    fontSize = 10.sp
+                    fontSize = if (compact) 9.sp else 10.sp
                 ),
                 color = accent,
                 maxLines = 1
@@ -462,7 +465,7 @@ private fun HeaderBalanceChipEntry(
             text = item.compactValue,
             style = MaterialTheme.typography.labelMedium.copy(
                 fontWeight = FontWeight.Bold,
-                fontSize = 12.sp
+                fontSize = if (compact) 11.sp else 12.sp
             ),
             color = MaterialTheme.colorScheme.onSurface,
             maxLines = 1,
@@ -476,6 +479,7 @@ fun TopBarAccountIndicator(
     accounts: List<SipAccount>,
     vm: SipViewModel? = null,
     onClick: (() -> Unit)? = null,
+    showName: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val vmActiveAccount by (vm?.activeAccount?.collectAsState() ?: remember { mutableStateOf(null) })
@@ -502,27 +506,30 @@ fun TopBarAccountIndicator(
         shape = chipShape,
         color = Color.Transparent,
         modifier = modifier
-            .then(if (isGlass) Modifier.glass(chipShape, borderWidth = 0.5.dp, alpha = 0.40f) else Modifier)
+            .then(if (isGlass && showName) Modifier.glass(chipShape, borderWidth = 0.5.dp, alpha = 0.40f) else Modifier)
+            .clip(chipShape)
             .then(if (onClick != null) Modifier.clickable { onClick.invoke() } else Modifier)
+            .testTag("top_bar_account_indicator")
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
+            modifier = Modifier.padding(horizontal = if (showName) 6.dp else 4.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.End
+            horizontalArrangement = Arrangement.Center
         ) {
-            Text(
-                text = activeAccount.displayName.ifBlank { activeAccount.username },
-                style = MaterialTheme.typography.labelMedium.copy(
-                    fontWeight = FontWeight.SemiBold,
-                    fontSize = 13.sp
-                ),
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.widthIn(max = 96.dp)
-            )
-
-            Spacer(Modifier.width(6.dp))
+            if (showName) {
+                Text(
+                    text = activeAccount.displayName.ifBlank { activeAccount.username },
+                    style = MaterialTheme.typography.labelMedium.copy(
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 13.sp
+                    ),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.widthIn(max = 96.dp)
+                )
+                Spacer(Modifier.width(6.dp))
+            }
 
             Box(
                 contentAlignment = Alignment.Center,

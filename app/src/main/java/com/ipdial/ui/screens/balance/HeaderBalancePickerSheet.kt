@@ -102,12 +102,12 @@ fun HeaderBalancePickerSheet(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Header Balances",
+                        text = "Customize Balance Header",
                         style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
-                        text = "Tick balances to rotate cleanly in the top header",
+                        text = "Tick balances to display in the top-right 2×2 header",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
