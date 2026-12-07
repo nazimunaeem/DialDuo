@@ -101,7 +101,8 @@ object MizuBalanceEngine {
 
     private val INVALID_CURRENCY_WORDS = setOf(
         "LIMIT", "CREDIT", "TOTAL", "BALANCE", "BAL", "ACTIVE", "OK",
-        "REGISTERED", "INFO", "STATUS", "ACCOUNT", "USER", "PREPAID", "NULL", "NONE"
+        "REGISTERED", "INFO", "STATUS", "ACCOUNT", "USER", "PREPAID", "NULL", "NONE",
+        "SIP", "SIPS", "UDP", "TCP", "TLS", "MSG", "BYTES", "ACK", "BYE", "INVITE", "REGISTER"
     )
 
     private val AMOUNT_REGEX = Regex("""-?\d{1,12}(?:,\d{3})*(?:\.\d{1,6})?""")
@@ -578,15 +579,21 @@ object MizuBalanceEngine {
     ): MizuParsedBalance? {
         if (logMessage.isBlank()) return null
 
+        val isRxPacket = logMessage.contains("RX ", ignoreCase = false) &&
+            (logMessage.contains("Response msg", ignoreCase = true) ||
+                logMessage.contains("Request msg", ignoreCase = true))
+        val isTxPacket = !isRxPacket && (
+            logMessage.contains(".TX ", ignoreCase = false) ||
+                Regex("""(?:^|\s|\.)TX\s+\d+\s+bytes\b""").containsMatchIn(logMessage)
+            )
+        if (isTxPacket) return null
+
         val sipStartRegex = Regex(
             """(?:^|\n)(SIP/2\.0\s+\d{3}.*|NOTIFY\s+sip:.*|MESSAGE\s+sip:.*|INFO\s+sip:.*|INVITE\s+sip:.*)""",
             setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
         )
-        val isRxPacket = logMessage.contains("RX ", ignoreCase = false) &&
-            (logMessage.contains("Response msg", ignoreCase = true) ||
-                logMessage.contains("Request msg", ignoreCase = true))
         val sipStart = sipStartRegex.find(logMessage)
-        if (sipStart != null && (isRxPacket || !logMessage.contains("TX ", ignoreCase = false))) {
+        if (sipStart != null) {
             val packet = sipStart.groupValues[1].trim()
             val inferredSource = when {
                 packet.startsWith("NOTIFY ", ignoreCase = true) -> MizuBalanceSource.SIP_SUBSCRIBE_NOTIFY

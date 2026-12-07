@@ -61,7 +61,7 @@ class HeaderBalanceResolverTest {
             teletalkStates = mapOf("tt-1" to ttState)
         )
 
-        // Default uncustomized picks active SIP main
+        // Default uncustomized picks active SIP main (currency-neutral when no currency token present)
         val defaultItems = HeaderBalanceResolver.resolveSelectedItems(
             groups = groups,
             selectedKeys = emptySet(),
@@ -70,7 +70,7 @@ class HeaderBalanceResolverTest {
         )
         assertEquals(1, defaultItems.size)
         assertEquals("sip:sip-1:MAIN", defaultItems.first().key)
-        assertEquals("৳125.00", defaultItems.first().compactValue)
+        assertEquals("125.00", defaultItems.first().compactValue)
 
         // Customized multi-tick SIM + SIP selections
         val customItems = HeaderBalanceResolver.resolveSelectedItems(
@@ -80,7 +80,7 @@ class HeaderBalanceResolverTest {
             activeSipAccountId = "sip-1"
         )
         assertEquals(5, customItems.size)
-        assertEquals(listOf("৳0.23", "239G", "2834m", "1.5G", "৳125.00"), customItems.map { it.compactValue })
+        assertEquals(listOf("৳0.23", "239G", "2834m", "1.5G", "125.00"), customItems.map { it.compactValue })
 
         // Explicit empty custom selection stays empty (user cleared all ticks)
         val cleared = HeaderBalanceResolver.resolveSelectedItems(
