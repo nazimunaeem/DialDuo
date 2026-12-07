@@ -330,6 +330,7 @@ class SipService : Service() {
         }
 
         SipEngine.onOutgoingCallStarted = { session ->
+            CallPresentationTracker.onCallStarted(session, com.ipdial.AppState.isMainActivityActive)
             // Keep the final-state observer's fallback populated even if a very
             // fast failure conflates CALLING before its collector runs.
             lastSession = session
@@ -1261,7 +1262,7 @@ class SipService : Service() {
                     val speakerChanged = session.isSpeaker != lastSession?.isSpeaker
 
                     lastSession = session
-                    CallPresentationTracker.onCallStarted(session, com.ipdial.AppState.isMainActivityForeground)
+                    CallPresentationTracker.onCallStarted(session, com.ipdial.AppState.isMainActivityActive)
                     if (CallAudioQualityHelper.isSessionHdAudio(session)) {
                         lastWasHdAudio = true
                     }

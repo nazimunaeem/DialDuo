@@ -157,7 +157,7 @@ object SimCallManager {
         _callSession.value = previewSession
         CallPresentationTracker.onCallStarted(
             session = previewSession,
-            isMainActivityForeground = AppState.isMainActivityForeground
+            isMainActivityForeground = AppState.isMainActivityActive
         )
         showCallNotificationStatic(
             context = ctx,
@@ -634,7 +634,7 @@ object SimCallManager {
             _callSession.value = confSession
             CallPresentationTracker.onCallStarted(
                 session = confSession,
-                isMainActivityForeground = AppState.isMainActivityForeground
+                isMainActivityForeground = AppState.isMainActivityActive
             )
         } else {
             val primaryLeg = confState.primaryLeg ?: confState.callWaitingLeg
@@ -662,7 +662,7 @@ object SimCallManager {
                 _callSession.value = session
                 CallPresentationTracker.onCallStarted(
                     session = session,
-                    isMainActivityForeground = AppState.isMainActivityForeground
+                    isMainActivityForeground = AppState.isMainActivityActive
                 )
             }
         }

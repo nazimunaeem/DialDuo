@@ -1325,7 +1325,7 @@ class SipViewModel @JvmOverloads constructor(
             return
         }
 
-        val launchedFromMainUi = AppState.isMainActivityForeground
+        val launchedFromMainUi = AppState.isMainActivityActive
         if (launchedFromMainUi) {
             com.ipdial.service.CallPresentationTracker.prepareOutgoingCallFromMainApp()
         }
@@ -1400,7 +1400,7 @@ class SipViewModel @JvmOverloads constructor(
             return
         }
 
-        if (AppState.isMainActivityForeground) {
+        if (AppState.isMainActivityActive) {
             com.ipdial.service.CallPresentationTracker.prepareOutgoingCallFromMainApp()
         }
         viewModelScope.launch(Dispatchers.IO) {

@@ -86,23 +86,24 @@ fun CallControls(
     val activeBlue = Color(0xFF2563EB)
     val activeGreen = Color(0xFF16A34A)
     val activeAmber = Color(0xFFD97706)
-    val buttonSize = if (compact) 56.dp else 68.dp
-    val iconSize = if (compact) 22.dp else 26.dp
+    val buttonSize = if (compact) 64.dp else 76.dp
+    val iconSize = if (compact) 25.dp else 30.dp
     val rowSpacing = if (compact) 12.dp else 16.dp
+    val colSpacing = if (compact) 8.dp else 10.dp
     val count = conferenceState.conferenceParticipants.size
 
     Column(
         modifier = Modifier
             .widthIn(max = 420.dp)
             .fillMaxWidth()
-            .padding(horizontal = if (compact) 12.dp else 24.dp),
+            .padding(horizontal = if (compact) 12.dp else 20.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(rowSpacing)
     ) {
         // Upper row: People, Conference (formerly Swap), Merge
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(if (compact) 10.dp else 14.dp),
+            horizontalArrangement = Arrangement.spacedBy(colSpacing),
             verticalAlignment = Alignment.Top,
         ) {
             CallControlButton(
@@ -147,7 +148,7 @@ fun CallControls(
         // Middle row: Add call, Bluetooth, Hold
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(if (compact) 10.dp else 14.dp),
+            horizontalArrangement = Arrangement.spacedBy(colSpacing),
             verticalAlignment = Alignment.Top,
         ) {
             val audioIcon = when (audioDeviceMode) {
@@ -215,8 +216,9 @@ fun CallBottomActionRow(
 ) {
     val glassMode = LocalGlassMode.current
     val isGlass = glassMode != GlassMode.None
-    val buttonSize = if (compact) 58.dp else 68.dp
-    val iconSize = if (compact) 23.dp else 26.dp
+    val buttonSize = if (compact) 64.dp else 76.dp
+    val iconSize = if (compact) 25.dp else 30.dp
+    val colSpacing = if (compact) 8.dp else 10.dp
     val activeBlue = Color(0xFF2563EB)
     val pillShape = RoundedCornerShape(buttonSize / 2)
 
@@ -224,8 +226,8 @@ fun CallBottomActionRow(
         modifier = modifier
             .widthIn(max = 420.dp)
             .fillMaxWidth()
-            .padding(horizontal = if (compact) 12.dp else 24.dp),
-        horizontalArrangement = Arrangement.spacedBy(if (compact) 12.dp else 16.dp),
+            .padding(horizontal = if (compact) 12.dp else 20.dp),
+        horizontalArrangement = Arrangement.spacedBy(colSpacing),
         verticalAlignment = Alignment.Top
     ) {
         CallControlButton(
@@ -233,6 +235,7 @@ fun CallBottomActionRow(
             label = "Keypad",
             active = showDialpad,
             activeColor = activeBlue,
+            modifier = Modifier.weight(1f),
             photoMode = photoMode,
             buttonSize = buttonSize,
             iconSize = iconSize,
@@ -242,59 +245,68 @@ fun CallBottomActionRow(
 
         Box(
             contentAlignment = Alignment.Center,
-            modifier = Modifier
-                .weight(1f)
-                .height(buttonSize)
-                .testTag("end_call_button")
-                .then(
-                    if (isGlass) Modifier else Modifier.clip(pillShape).background(EndRed)
-                )
+            modifier = Modifier.weight(1f)
         ) {
-            if (isGlass) {
-                GlassColoredButtonBackdrop(
-                    color = EndRed,
-                    shape = pillShape,
-                    modifier = Modifier.matchParentSize().zIndex(0f)
-                )
-            }
-            val endInteraction = remember { MutableInteractionSource() }
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
-                    .matchParentSize()
-                    .zIndex(1f)
-                    .clip(pillShape)
-                    .clickable(
-                        interactionSource = endInteraction,
-                        indication = ripple(bounded = true, color = Color.White),
-                        onClick = onEndCall
+                    .widthIn(max = if (compact) 114.dp else 124.dp)
+                    .fillMaxWidth()
+                    .height(buttonSize)
+                    .testTag("end_call_button")
+                    .then(
+                        if (isGlass) Modifier else Modifier.clip(pillShape).background(EndRed)
                     )
             ) {
-                val endCallInk = glassColoredButtonContentColor(EndRed)
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.Center,
-                    modifier = Modifier.padding(horizontal = 12.dp)
+                if (isGlass) {
+                    GlassColoredButtonBackdrop(
+                        color = EndRed,
+                        shape = pillShape,
+                        modifier = Modifier.matchParentSize().zIndex(0f)
+                    )
+                }
+                val endInteraction = remember { MutableInteractionSource() }
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .matchParentSize()
+                        .zIndex(1f)
+                        .clip(pillShape)
+                        .clickable(
+                            interactionSource = endInteraction,
+                            indication = ripple(bounded = true, color = Color.White),
+                            onClick = onEndCall
+                        )
                 ) {
-                    Icon(
-                        Icons.Default.CallEnd,
-                        contentDescription = "End call",
-                        tint = endCallInk,
-                        modifier = Modifier.size(if (compact) 22.dp else 24.dp)
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        text = when {
-                            isEndingCall -> "Ending…"
-                            isForegroundConference -> if (compact) "End all" else "End conf."
-                            else -> "End call"
-                        },
-                        color = endCallInk,
-                        style = MaterialTheme.typography.titleMedium.copy(letterSpacing = 0.2.sp),
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    val endCallInk = glassColoredButtonContentColor(EndRed)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center,
+                        modifier = Modifier.padding(horizontal = 8.dp)
+                    ) {
+                        Icon(
+                            Icons.Default.CallEnd,
+                            contentDescription = "End call",
+                            tint = endCallInk,
+                            modifier = Modifier.size(if (compact) 20.dp else 22.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = when {
+                                isEndingCall -> "Ending…"
+                                isForegroundConference -> if (compact) "End all" else "End conf."
+                                else -> "End call"
+                            },
+                            color = endCallInk,
+                            style = MaterialTheme.typography.labelLarge.copy(
+                                fontSize = if (compact) 13.sp else 14.sp,
+                                letterSpacing = 0.1.sp
+                            ),
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
             }
         }
@@ -304,6 +316,7 @@ fun CallBottomActionRow(
             label = if (isMuted) "Unmute" else "Mute",
             active = isMuted,
             activeColor = activeBlue,
+            modifier = Modifier.weight(1f),
             photoMode = photoMode,
             buttonSize = buttonSize,
             iconSize = iconSize,
@@ -322,8 +335,8 @@ fun CallControlButton(
     activeColor: Color = MaterialTheme.colorScheme.primary,
     modifier: Modifier = Modifier,
     photoMode: Boolean = false,
-    buttonSize: Dp = 68.dp,
-    iconSize: Dp = 26.dp,
+    buttonSize: Dp = 76.dp,
+    iconSize: Dp = 30.dp,
     testTag: String = "",
     onClick: () -> Unit
 ) {
@@ -420,7 +433,7 @@ fun CallControlButton(
             text = label,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
-            style = MaterialTheme.typography.labelSmall.copy(
+            style = (if (buttonSize >= 72.dp) MaterialTheme.typography.labelMedium else MaterialTheme.typography.labelSmall).copy(
                 fontWeight = FontWeight.Medium,
                 letterSpacing = 0.2.sp
             ),

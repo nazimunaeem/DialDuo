@@ -175,8 +175,11 @@ import com.ipdial.ui.theme.glass
 import kotlinx.coroutines.launch
 
 object AppState {
+    @Volatile var isMainActivityStarted = false
     @Volatile var isMainActivityForeground = false
     @Volatile var isCallActivityForeground = false
+    val isMainActivityActive: Boolean
+        get() = isMainActivityForeground || isMainActivityStarted
     val isForeground: Boolean
         get() = isMainActivityForeground || isCallActivityForeground
     // Mirrors the "Disable proximity sensor" setting so the SIP service can skip the
@@ -267,6 +270,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
+        AppState.isMainActivityStarted = true
         if (isScheduledAlertPresentationActive()) {
             applyLockScreenFlags()
         }
@@ -326,6 +330,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onStop() {
+        AppState.isMainActivityStarted = false
         super.onStop()
         val callUiBusy = AppState.isCallActivityForeground ||
             com.ipdial.service.CallPresentationTracker.isCallUiLaunching()
@@ -990,7 +995,9 @@ fun IPDialApp(
 
     LaunchedEffect(callSession?.callId, callSession?.state) {
         val activeSession = callSession
-        if (isCallScreenVisible(activeSession) && activeSession != null) {
+        if (isCallScreenVisible(activeSession) && activeSession != null &&
+            !com.ipdial.service.CallPresentationTracker.isOutgoingPreparationPending()
+        ) {
             com.ipdial.service.IncomingCallPresentationHelper.launchCallActivityIfPolicyAllows(
                 context = context,
                 session = activeSession

@@ -97,7 +97,7 @@ class CallPresentationPolicyTest {
     }
 
     @Test
-    fun shouldReturnToMainActivityOnCallEnd_keepsExternalIncomingCallsInPriorApp() {
+    fun shouldReturnToMainActivityOnCallEnd_returnsToAppForCallsStartedFromAppUi() {
         // Incoming call when DialDuo was NOT open -> stays in prior app / launcher
         assertFalse(
             CallPresentationPolicy.shouldReturnToMainActivityOnCallEnd(
@@ -111,14 +111,13 @@ class CallPresentationPolicyTest {
                 userLeftCallTaskMidCall = true
             )
         )
-        // Outgoing call from MainActivity without switching away -> finishAndRemoveTask() reveals MainActivity underneath
-        assertFalse(
+        // Any call started from app UI that showed CallActivity returns to MainActivity on end
+        assertTrue(
             CallPresentationPolicy.shouldReturnToMainActivityOnCallEnd(
                 startedFromAppUi = true,
                 userLeftCallTaskMidCall = false
             )
         )
-        // Outgoing call from MainActivity where user switched apps mid-call -> bring MainActivity back cleanly
         assertTrue(
             CallPresentationPolicy.shouldReturnToMainActivityOnCallEnd(
                 startedFromAppUi = true,
@@ -476,5 +475,25 @@ class CallPresentationPolicyTest {
 
         CallPresentationTracker.onCallEndedCleanup()
         assertFalse(CallPresentationTracker.isCallHostedInMainActivity(mergedConf))
+    }
+
+    @Test
+    fun tracker_keepsSipCallHostedAcrossPlaceholderToRealCallIdPromotion() {
+        val placeholderSip = CallSession(
+            callId = -1,
+            direction = CallDirection.OUTGOING,
+            state = CallState.CALLING,
+            transport = CallTransport.SIP
+        )
+        val assignedSip = placeholderSip.copy(callId = 7)
+
+        CallPresentationTracker.onCallEndedCleanup()
+        CallPresentationTracker.prepareOutgoingCallFromMainApp()
+        CallPresentationTracker.onCallStarted(placeholderSip, isMainActivityForeground = true)
+
+        assertTrue(CallPresentationTracker.isCallHostedInMainActivity(placeholderSip))
+        assertTrue(CallPresentationTracker.isCallHostedInMainActivity(assignedSip))
+
+        CallPresentationTracker.onCallEndedCleanup()
     }
 }

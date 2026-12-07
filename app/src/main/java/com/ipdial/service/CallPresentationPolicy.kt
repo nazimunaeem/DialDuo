@@ -129,7 +129,7 @@ object CallPresentationPolicy {
     fun shouldReturnToMainActivityOnCallEnd(
         startedFromAppUi: Boolean,
         userLeftCallTaskMidCall: Boolean
-    ): Boolean = startedFromAppUi && userLeftCallTaskMidCall
+    ): Boolean = startedFromAppUi
 
     fun shouldMarkMainLeftToBackground(
         isChangingConfigurations: Boolean,
@@ -163,7 +163,7 @@ object CallPresentationPolicy {
 object CallPresentationTracker {
 
     private const val LAUNCH_IN_FLIGHT_WINDOW_MS = 2_000L
-    private const val OUTGOING_FROM_APP_WINDOW_MS = 4_000L
+    private const val OUTGOING_FROM_APP_WINDOW_MS = 8_000L
 
     @Volatile
     var startedFromAppUi: Boolean = false
@@ -245,9 +245,10 @@ object CallPresentationTracker {
     }
 
     fun isCallHostedInMainActivity(session: CallSession?): Boolean {
-        if (session == null) return false
+        if (session == null || !hostedInMainActivity) return false
         val key = callKeyFor(session)
-        return hostedInMainActivity && (trackedCallKey == key || key in hostedCallKeys)
+        if (trackedCallKey == key || key in hostedCallKeys) return true
+        return trackedCallKey?.startsWith("${session.transport.name}:") == true
     }
 
     fun hasLaunchedUiForCall(session: CallSession): Boolean =
