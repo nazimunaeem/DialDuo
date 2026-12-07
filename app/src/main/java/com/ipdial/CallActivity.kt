@@ -58,6 +58,7 @@ import com.ipdial.service.CallPresentationPolicy
 import com.ipdial.service.CallPresentationTracker
 import com.ipdial.service.CallVolumePolicy
 import com.ipdial.service.IncomingCallPresentationHelper
+import com.ipdial.service.MockIncomingCallManager
 import com.ipdial.service.SipEngine
 import com.ipdial.service.SipService
 import com.ipdial.service.sim.SimCallManager
@@ -120,6 +121,7 @@ class CallActivity : ComponentActivity() {
         val candidates = listOf(
             SipEngine.callSession.value,
             SimCallManager.callSession.value,
+            MockIncomingCallManager.callSession.value,
             vm.callSession.value
         )
         return candidates.firstOrNull { isSessionLive(it) }
@@ -215,6 +217,7 @@ class CallActivity : ComponentActivity() {
                                     } else {
                                         SipService.silenceRinger(this@CallActivity)
                                         SimCallManager.silenceRinger()
+                                        MockIncomingCallManager.silenceRinger()
                                     }
                                 }
                             )
@@ -318,6 +321,7 @@ class CallActivity : ComponentActivity() {
             if (CallVolumePolicy.isIncomingRinging(session)) {
                 SipService.silenceRinger(this)
                 SimCallManager.silenceRinger()
+                MockIncomingCallManager.silenceRinger()
             }
         }
         return super.onKeyDown(keyCode, event)

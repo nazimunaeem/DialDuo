@@ -54,6 +54,8 @@ class ScheduledCallAlertService : Service() {
         val note = intent?.getStringExtra(CallSchedulerManager.EXTRA_SCHEDULED_CALL_NOTE).orEmpty()
         val lineId = intent?.getStringExtra(CallSchedulerManager.EXTRA_SCHEDULED_CALL_LINE_ID)?.takeIf { it.isNotBlank() }
         val lineLabel = intent?.getStringExtra(CallSchedulerManager.EXTRA_SCHEDULED_CALL_LINE_LABEL)?.takeIf { it.isNotBlank() }
+        val isMockIncoming = intent?.getBooleanExtra(CallSchedulerManager.EXTRA_SCHEDULED_CALL_IS_MOCK_INCOMING, false) == true
+        val mockCallId = intent?.getIntExtra(EXTRA_MOCK_CALL_ID, -50_000) ?: -50_000
         if (number.isBlank()) {
             stopAlertAndSelf()
             return START_NOT_STICKY
@@ -67,12 +69,34 @@ class ScheduledCallAlertService : Service() {
             note = note,
             lineId = lineId,
             lineLabel = lineLabel,
-            status = ScheduledCallStatus.TRIGGERED
+            status = if (isMockIncoming) ScheduledCallStatus.COMPLETED else ScheduledCallStatus.TRIGGERED,
+            isMockIncoming = isMockIncoming
         )
+
+        ensureChannel()
+
+        if (isMockIncoming) {
+            val notification = buildMockIncomingNotification(this, call, mockCallId)
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                    startForeground(
+                        NOTIF_ID_SCHEDULED_CALL,
+                        notification,
+                        ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+                    )
+                } else {
+                    startForeground(NOTIF_ID_SCHEDULED_CALL, notification)
+                }
+            } catch (e: Throwable) {
+                Log.w(TAG, "startForeground fallback to notify (mock): ${e.message}")
+                val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                nm.notify(NOTIF_ID_SCHEDULED_CALL, notification)
+            }
+            return START_NOT_STICKY
+        }
 
         ScheduledCallAlertState.trigger(call)
 
-        ensureChannel()
         val notification = buildAlertNotification(this, call)
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
@@ -148,6 +172,7 @@ class ScheduledCallAlertService : Service() {
         const val CHANNEL_ID = "ipdial_scheduled_calls"
         const val NOTIF_ID_SCHEDULED_CALL = 1042
         private const val ACTION_STOP_ALERT = "com.ipdial.ACTION_STOP_SCHEDULED_ALERT"
+        private const val EXTRA_MOCK_CALL_ID = "mock_call_id"
 
         fun start(context: Context, call: ScheduledCall) {
             val intent = Intent(context, ScheduledCallAlertService::class.java).apply {
@@ -157,12 +182,41 @@ class ScheduledCallAlertService : Service() {
                 putExtra(CallSchedulerManager.EXTRA_SCHEDULED_CALL_NOTE, call.note)
                 putExtra(CallSchedulerManager.EXTRA_SCHEDULED_CALL_LINE_ID, call.lineId.orEmpty())
                 putExtra(CallSchedulerManager.EXTRA_SCHEDULED_CALL_LINE_LABEL, call.lineLabel.orEmpty())
+                putExtra(CallSchedulerManager.EXTRA_SCHEDULED_CALL_IS_MOCK_INCOMING, false)
             }
             try {
                 ContextCompat.startForegroundService(context, intent)
             } catch (e: Throwable) {
                 Log.w(TAG, "startForegroundService failed, posting direct notification: ${e.message}")
                 postFallbackNotification(context, call)
+            }
+        }
+
+        fun startMockIncoming(context: Context, call: ScheduledCall, mockCallId: Int) {
+            val intent = Intent(context, ScheduledCallAlertService::class.java).apply {
+                putExtra(CallSchedulerManager.EXTRA_SCHEDULED_CALL_ID, call.id)
+                putExtra(CallSchedulerManager.EXTRA_SCHEDULED_CALL_NAME, call.contactName)
+                putExtra(CallSchedulerManager.EXTRA_SCHEDULED_CALL_NUMBER, call.phoneNumber)
+                putExtra(CallSchedulerManager.EXTRA_SCHEDULED_CALL_NOTE, call.note)
+                putExtra(CallSchedulerManager.EXTRA_SCHEDULED_CALL_LINE_ID, call.lineId.orEmpty())
+                putExtra(CallSchedulerManager.EXTRA_SCHEDULED_CALL_LINE_LABEL, call.lineLabel ?: "SIM 1")
+                putExtra(CallSchedulerManager.EXTRA_SCHEDULED_CALL_IS_MOCK_INCOMING, true)
+                putExtra(EXTRA_MOCK_CALL_ID, mockCallId)
+            }
+            try {
+                ContextCompat.startForegroundService(context, intent)
+            } catch (e: Throwable) {
+                Log.w(TAG, "startForegroundService failed for mock incoming: ${e.message}")
+                val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                if (nm.getNotificationChannel(CHANNEL_ID) == null) {
+                    nm.createNotificationChannel(
+                        NotificationChannel(CHANNEL_ID, "Scheduled Calls", NotificationManager.IMPORTANCE_HIGH).apply {
+                            enableVibration(true)
+                            lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+                        }
+                    )
+                }
+                nm.notify(NOTIF_ID_SCHEDULED_CALL, buildMockIncomingNotification(context, call, mockCallId))
             }
         }
 
@@ -185,6 +239,62 @@ class ScheduledCallAlertService : Service() {
                 )
             }
             nm.notify(NOTIF_ID_SCHEDULED_CALL, buildAlertNotification(context, call))
+        }
+
+        fun buildMockIncomingNotification(
+            context: Context,
+            call: ScheduledCall,
+            mockCallId: Int
+        ): Notification {
+            val fullScreenIntent = IncomingCallPresentationHelper.buildIncomingCallActivityIntent(
+                context = context,
+                isIncomingRinging = true,
+                callId = mockCallId
+            )
+            val fullScreenPi = PendingIntent.getActivity(
+                context,
+                CallSchedulerManager.requestCodeFor(call.id),
+                fullScreenIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+
+            val answerIntent = Intent(context, ScheduledCallReceiver::class.java).apply {
+                action = CallSchedulerManager.ACTION_ANSWER_MOCK_CALL
+                putExtra(CallSchedulerManager.EXTRA_SCHEDULED_CALL_ID, call.id)
+            }
+            val answerPi = PendingIntent.getBroadcast(
+                context,
+                CallSchedulerManager.requestCodeFor(call.id) + 30_000,
+                answerIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+
+            val declineIntent = Intent(context, ScheduledCallReceiver::class.java).apply {
+                action = CallSchedulerManager.ACTION_DECLINE_MOCK_CALL
+                putExtra(CallSchedulerManager.EXTRA_SCHEDULED_CALL_ID, call.id)
+            }
+            val declinePi = PendingIntent.getBroadcast(
+                context,
+                CallSchedulerManager.requestCodeFor(call.id) + 40_000,
+                declineIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+
+            val simLabel = call.lineLabel?.ifBlank { "SIM 1" } ?: "SIM 1"
+            return NotificationCompat.Builder(context, CHANNEL_ID)
+                .setSmallIcon(R.drawable.ic_launcher_foreground)
+                .setContentTitle(call.displayTitle())
+                .setContentText("Incoming call • $simLabel")
+                .setPriority(NotificationCompat.PRIORITY_MAX)
+                .setCategory(NotificationCompat.CATEGORY_CALL)
+                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                .setOngoing(true)
+                .setAutoCancel(false)
+                .setContentIntent(fullScreenPi)
+                .setFullScreenIntent(fullScreenPi, true)
+                .addAction(0, "Decline", declinePi)
+                .addAction(0, "Answer", answerPi)
+                .build()
         }
 
         fun buildAlertNotification(context: Context, call: ScheduledCall): Notification {

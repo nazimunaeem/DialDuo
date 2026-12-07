@@ -233,6 +233,7 @@ class MainActivity : ComponentActivity() {
         val candidates = listOf(
             com.ipdial.service.SipEngine.callSession.value,
             com.ipdial.service.sim.SimCallManager.callSession.value,
+            com.ipdial.service.MockIncomingCallManager.callSession.value,
             vm.callSession.value
         )
         return candidates.firstOrNull { isCallScreenVisible(it) }
@@ -359,6 +360,7 @@ class MainActivity : ComponentActivity() {
                 // Silencing the ringtone on volume button press is standard for incoming calls
                 com.ipdial.service.SipService.silenceRinger(this)
                 com.ipdial.service.sim.SimCallManager.silenceRinger()
+                com.ipdial.service.MockIncomingCallManager.silenceRinger()
             }
         }
         return super.onKeyDown(keyCode, event)

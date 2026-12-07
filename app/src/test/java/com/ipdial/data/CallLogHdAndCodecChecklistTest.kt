@@ -14,6 +14,7 @@ import com.ipdial.data.model.SipAccount
 import com.ipdial.data.model.withSanitizedCodecs
 import com.ipdial.data.repository.SystemCallLogRepository
 import com.ipdial.ui.mergeCallLogEntries
+import com.ipdial.ui.resolveDeleteNumberTargetEntries
 import com.ipdial.ui.resolveDeleteTargets
 import com.ipdial.ui.screens.checklistCodecs
 import com.ipdial.ui.screens.hasUniversalFallback
@@ -166,6 +167,32 @@ class CallLogHdAndCodecChecklistTest {
         )
         assertEquals(setOf("app-sim-1", "app-sim-2"), planForGroup.roomIds)
         assertEquals(setOf("sys_99", "sys_100"), planForGroup.sysIds)
+    }
+
+    @Test
+    fun resolveDeleteNumberTargetEntries_selectsAllEntriesForNumberAndSipUri() {
+        val t0 = 1_700_000_100_000L
+        val appNum1 = CallLogEntry(id = "r1", remoteUri = "01712345678", timestampMs = t0)
+        val appNum2 = CallLogEntry(id = "r2", remoteUri = "+8801712345678", timestampMs = t0 + 10_000L)
+        val appSip1 = CallLogEntry(id = "r3", remoteUri = "sip:alice@pbx.example", timestampMs = t0 + 20_000L)
+        val appOther = CallLogEntry(id = "r4", remoteUri = "01999999999", timestampMs = t0 + 30_000L)
+        val sysNum1 = CallLogEntry(id = "sys_1", remoteUri = "+8801712345678", timestampMs = t0 + 1_500L)
+
+        val numberTargets = resolveDeleteNumberTargetEntries(
+            remoteUri = "01712345678",
+            contact = null,
+            appEntries = listOf(appNum1, appNum2, appSip1, appOther),
+            deviceEntries = listOf(sysNum1)
+        )
+        assertEquals(setOf("r1", "r2", "sys_1"), numberTargets.map { it.id }.toSet())
+
+        val sipTargets = resolveDeleteNumberTargetEntries(
+            remoteUri = "sip:alice@pbx.example",
+            contact = null,
+            appEntries = listOf(appNum1, appSip1, appOther),
+            deviceEntries = emptyList()
+        )
+        assertEquals(setOf("r3"), sipTargets.map { it.id }.toSet())
     }
 
     @Test

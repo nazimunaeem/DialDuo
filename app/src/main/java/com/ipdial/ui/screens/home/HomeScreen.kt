@@ -77,7 +77,8 @@ import java.util.Locale
 private data class StatsModalRequest(
     val title: String,
     val subtitle: String?,
-    val entries: List<CallLogEntry>,
+    val targetNumber: String = "",
+    val contact: Contact? = null,
     val isUniversal: Boolean
 )
 
@@ -219,7 +220,6 @@ fun HomeScreen(
                             activeStatsRequest = StatsModalRequest(
                                 title = "Call Statistics",
                                 subtitle = null,
-                                entries = callLog,
                                 isUniversal = true
                             )
                         }
@@ -498,8 +498,9 @@ fun HomeScreen(
             contact = contact,
             onCall = { vm.callBack(entry) },
             onDeleteEntry = { target -> vm.deleteCallLogs(listOf(target)) },
+            onDeleteAllForNumber = { vm.deleteCallHistoryForNumber(entry.remoteUri, contact) },
             onOpenContactDetails = onOpenContactDetails,
-            onOpenStats = { title, subtitle, entries ->
+            onOpenStats = { title, subtitle, _ ->
                 if (onOpenStats != null) {
                     onOpenStats(
                         contact?.id.orEmpty(),
@@ -510,7 +511,8 @@ fun HomeScreen(
                     activeStatsRequest = StatsModalRequest(
                         title = title,
                         subtitle = subtitle,
-                        entries = entries,
+                        targetNumber = entry.remoteUri,
+                        contact = contact,
                         isUniversal = false
                     )
                 }
@@ -520,10 +522,21 @@ fun HomeScreen(
     }
 
     activeStatsRequest?.let { statsReq ->
+        val liveEntries = remember(callLog, statsReq) {
+            if (statsReq.isUniversal) {
+                callLog
+            } else {
+                com.ipdial.ui.components.filterHistoryForTarget(
+                    allEntries = callLog,
+                    targetUri = statsReq.targetNumber,
+                    contact = statsReq.contact
+                )
+            }
+        }
         CallStatsDialog(
             title = statsReq.title,
             subtitle = statsReq.subtitle,
-            entries = statsReq.entries,
+            entries = liveEntries,
             contacts = contactsState,
             isUniversal = statsReq.isUniversal,
             onDismiss = { activeStatsRequest = null }
@@ -646,7 +659,8 @@ private fun HomeLogList(
                             Toast.makeText(context, "Number copied", Toast.LENGTH_SHORT).show()
                         },
                         onEdit = { onEditBeforeCall(numberToCopy) },
-                        onDelete = { vm.deleteCallLogs(group.allEntries) }
+                        onDelete = { vm.deleteCallLogs(group.allEntries) },
+                        onDeleteAllForNumber = { vm.deleteCallHistoryForNumber(entry.remoteUri, contact) }
                     )
                     if (idx < entries.lastIndex) {
                         HorizontalDivider(

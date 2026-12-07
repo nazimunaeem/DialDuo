@@ -111,6 +111,7 @@ import com.ipdial.data.scheduler.ScheduledCall
 import com.ipdial.data.scheduler.ScheduledCallStatus
 import com.ipdial.data.scheduler.combineDateAndTimeMillis
 import com.ipdial.data.scheduler.formatCountdownLabel
+import com.ipdial.service.MockIncomingCallManager
 import com.ipdial.service.sim.SimLine
 import com.ipdial.ui.SipViewModel
 import com.ipdial.ui.components.ContactAvatar
@@ -162,6 +163,9 @@ fun CallSchedulerScreen(
 
     var showEditorSheet by remember { mutableStateOf(false) }
     var editingCall by remember { mutableStateOf<ScheduledCall?>(null) }
+    var editorIsMockIncoming by remember { mutableStateOf(false) }
+    var showInstantMockSheet by remember { mutableStateOf(false) }
+    val resolvedSim1Label = remember(simLines) { MockIncomingCallManager.resolveSim1Label(simLines) }
 
     var canScheduleExact by remember { mutableStateOf(hasExactAlarmPermission(context)) }
     val exactAlarmLauncher = rememberLauncherForActivityResult(
@@ -248,6 +252,7 @@ fun CallSchedulerScreen(
                 GlassAdaptiveButton(
                     onClick = {
                         editingCall = null
+                        editorIsMockIncoming = false
                         showEditorSheet = true
                     },
                     contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
@@ -264,6 +269,7 @@ fun CallSchedulerScreen(
                 ExtendedFloatingActionButton(
                     onClick = {
                         editingCall = null
+                        editorIsMockIncoming = false
                         showEditorSheet = true
                     },
                     icon = { Icon(Icons.Default.Add, contentDescription = null) },
@@ -284,6 +290,140 @@ fun CallSchedulerScreen(
             contentPadding = PaddingValues(top = 12.dp, bottom = 120.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+            item(key = "mock_incoming_actions") {
+                Card(
+                    shape = RoundedCornerShape(20.dp),
+                    colors = CardDefaults.cardColors(
+                        containerColor = if (isGlass) {
+                            MaterialTheme.colorScheme.surface.copy(alpha = 0.65f)
+                        } else {
+                            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+                        }
+                    ),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.22f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("mock_incoming_card")
+                        .let { if (isGlass) it.glass(RoundedCornerShape(20.dp)) else it }
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(38.dp)
+                                        .clip(CircleShape)
+                                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Call,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                                Column {
+                                    Text(
+                                        text = "Mock Incoming Call",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        text = "Ring your incoming screen instantly or at a set time",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.SimCard,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        modifier = Modifier.size(13.dp)
+                                    )
+                                    Text(
+                                        text = resolvedSim1Label,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer
+                                    )
+                                }
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            GlassAdaptiveButton(
+                                onClick = { showInstantMockSheet = true },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .testTag("instant_mock_call_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.NotificationsActive,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = "Instant Mock",
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            GlassAdaptiveButton(
+                                onClick = {
+                                    editingCall = null
+                                    editorIsMockIncoming = true
+                                    showEditorSheet = true
+                                },
+                                outlined = true,
+                                modifier = Modifier
+                                    .weight(1.2f)
+                                    .heightIn(min = 48.dp)
+                                    .testTag("schedule_mock_incoming_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Schedule,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = "Schedule Mock",
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
             if (!canScheduleExact && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 item(key = "exact_alarm_notice") {
                     Card(
@@ -393,6 +533,7 @@ fun CallSchedulerScreen(
                             GlassAdaptiveButton(
                                 onClick = {
                                     editingCall = null
+                                    editorIsMockIncoming = false
                                     showEditorSheet = true
                                 },
                                 modifier = Modifier.testTag("empty_schedule_cta")
@@ -425,9 +566,16 @@ fun CallSchedulerScreen(
                         photoUri = matchedContact?.photoUri,
                         isGlass = isGlass,
                         isUpcoming = true,
-                        onCallNow = { vm.confirmScheduledCallAndDial(call) },
+                        onCallNow = {
+                            if (call.isMockIncoming) {
+                                vm.triggerScheduledMockCallNow(call)
+                            } else {
+                                vm.confirmScheduledCallAndDial(call)
+                            }
+                        },
                         onEdit = {
                             editingCall = call
+                            editorIsMockIncoming = call.isMockIncoming
                             showEditorSheet = true
                         },
                         onDelete = { vm.deleteScheduledCall(call.id) }
@@ -454,12 +602,19 @@ fun CallSchedulerScreen(
                         photoUri = matchedContact?.photoUri,
                         isGlass = isGlass,
                         isUpcoming = false,
-                        onCallNow = { vm.makeCall(call.phoneNumber) },
+                        onCallNow = {
+                            if (call.isMockIncoming) {
+                                vm.triggerScheduledMockCallNow(call)
+                            } else {
+                                vm.makeCall(call.phoneNumber)
+                            }
+                        },
                         onEdit = {
                             editingCall = call.copy(
                                 scheduledAtMs = System.currentTimeMillis() + 15 * 60_000L,
                                 status = ScheduledCallStatus.PENDING
                             )
+                            editorIsMockIncoming = call.isMockIncoming
                             showEditorSheet = true
                         },
                         onDelete = { vm.deleteScheduledCall(call.id) }
@@ -469,9 +624,28 @@ fun CallSchedulerScreen(
         }
     }
 
+    if (showInstantMockSheet) {
+        InstantMockCallSheet(
+            sim1Label = resolvedSim1Label,
+            contacts = contacts,
+            onSyncContacts = { vm.syncContacts() },
+            onDismiss = { showInstantMockSheet = false },
+            onTriggerNow = { name, number ->
+                showInstantMockSheet = false
+                vm.startInstantMockIncomingCall(
+                    callerName = name,
+                    phoneNumber = number,
+                    lineLabel = resolvedSim1Label
+                )
+            }
+        )
+    }
+
     if (showEditorSheet) {
         ScheduleCallEditorSheet(
             initialCall = editingCall,
+            isMockIncoming = editorIsMockIncoming,
+            sim1Label = resolvedSim1Label,
             contacts = contacts,
             simLines = simLines,
             enabledAccounts = enabledSipAccounts,
@@ -485,7 +659,8 @@ fun CallSchedulerScreen(
                     note = note,
                     lineId = lineId,
                     lineLabel = lineLabel,
-                    existingId = existingId
+                    existingId = existingId,
+                    isMockIncoming = editorIsMockIncoming
                 )
                 showEditorSheet = false
             }
@@ -508,7 +683,7 @@ private fun ScheduledCallCard(
         when (call.status) {
             ScheduledCallStatus.PENDING -> formatCountdownLabel(call.scheduledAtMs)
             ScheduledCallStatus.TRIGGERED -> "Ringing / Due now"
-            ScheduledCallStatus.COMPLETED -> "Called"
+            ScheduledCallStatus.COMPLETED -> if (call.isMockIncoming) "Mocked" else "Called"
             ScheduledCallStatus.DISMISSED -> "Rejected"
         }
     }
@@ -545,13 +720,33 @@ private fun ScheduledCallCard(
                     contentColor = MaterialTheme.colorScheme.onPrimaryContainer
                 )
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = call.displayTitle(),
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = call.displayTitle(),
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                        if (call.isMockIncoming) {
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = MaterialTheme.colorScheme.secondaryContainer
+                            ) {
+                                Text(
+                                    text = "Mock Incoming",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                    }
                     if (call.contactName.isNotBlank()) {
                         Text(
                             text = call.phoneNumber,
@@ -563,6 +758,7 @@ private fun ScheduledCallCard(
                     }
                     Spacer(Modifier.height(2.dp))
                     val lineTag = call.lineLabel?.takeIf { it.isNotBlank() }
+                        ?: if (call.isMockIncoming) MockIncomingCallManager.MOCK_SIM_1_LABEL else null
                     Text(
                         text = if (lineTag != null) {
                             "${dateFormat.format(Date(call.scheduledAtMs))} • $lineTag"
@@ -625,7 +821,7 @@ private fun ScheduledCallCard(
                 ) {
                     Icon(Icons.Default.Call, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("Call Now")
+                    Text(if (call.isMockIncoming) "Mock Now" else "Call Now")
                 }
                 TextButton(
                     onClick = onEdit,
@@ -650,10 +846,170 @@ private fun ScheduledCallCard(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun InstantMockCallSheet(
+    sim1Label: String,
+    contacts: List<Contact>,
+    onSyncContacts: () -> Unit,
+    onDismiss: () -> Unit,
+    onTriggerNow: (callerName: String, phoneNumber: String) -> Unit
+) {
+    var callerName by remember { mutableStateOf(MockIncomingCallManager.DEFAULT_MOCK_CALLER_NAME) }
+    var phoneNumber by remember { mutableStateOf(MockIncomingCallManager.DEFAULT_MOCK_PHONE_NUMBER) }
+    var showContactPicker by remember { mutableStateOf(false) }
+
+    val glassMode = LocalGlassMode.current
+    val isGlass = glassMode != GlassMode.None
+    val sheetBgColor = glassMenuContainerColor(glassMode, BottomSheetDefaults.ContainerColor)
+    val sheetScrimColor = glassMenuScrimColor(glassMode, BottomSheetDefaults.ScrimColor)
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = sheetBgColor,
+        scrimColor = sheetScrimColor,
+        tonalElevation = 0.dp,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+    ) {
+        ConfigureGlassSheetWindow(
+            isLightBackground = sheetBgColor.luminance() > 0.5f,
+            enableGlassBlur = isGlass
+        )
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp, vertical = 8.dp)
+                .windowInsetsPadding(WindowInsets.navigationBars),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = "Mock Incoming Call",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold
+                )
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    modifier = Modifier.testTag("instant_mock_sim1_badge")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.SimCard,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Text(
+                            text = "$sim1Label (Auto)",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer
+                        )
+                    }
+                }
+            }
+
+            Text(
+                text = "Immediately opens DialDuo's incoming call screen with ringtone on $sim1Label.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            GlassAdaptiveButton(
+                onClick = { showContactPicker = true },
+                outlined = true,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .testTag("instant_mock_pick_contact_button")
+            ) {
+                Icon(Icons.Default.Contacts, contentDescription = null)
+                Spacer(Modifier.width(8.dp))
+                Text("Select Contact")
+            }
+
+            OutlinedTextField(
+                value = phoneNumber,
+                onValueChange = { phoneNumber = it },
+                label = { Text("Caller Number") },
+                leadingIcon = { Icon(Icons.Default.Phone, contentDescription = null) },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("instant_mock_phone_input")
+            )
+
+            OutlinedTextField(
+                value = callerName,
+                onValueChange = { callerName = it },
+                label = { Text("Caller Name (Optional)") },
+                singleLine = true,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("instant_mock_name_input")
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                GlassAdaptiveButton(
+                    onClick = onDismiss,
+                    outlined = true,
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
+                ) {
+                    Text("Cancel")
+                }
+                GlassAdaptiveButton(
+                    onClick = { onTriggerNow(callerName.trim(), phoneNumber.trim()) },
+                    modifier = Modifier
+                        .weight(1.4f)
+                        .heightIn(min = 48.dp)
+                        .testTag("instant_mock_ring_now_button")
+                ) {
+                    Icon(Icons.Default.NotificationsActive, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Ring Now")
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+        }
+    }
+
+    if (showContactPicker) {
+        ContactPickerDialog(
+            contacts = contacts,
+            onSyncContacts = onSyncContacts,
+            onDismiss = { showContactPicker = false },
+            onSelect = { name, number ->
+                callerName = name
+                phoneNumber = number
+                showContactPicker = false
+            }
+        )
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 private fun ScheduleCallEditorSheet(
     initialCall: ScheduledCall?,
+    isMockIncoming: Boolean,
+    sim1Label: String,
     contacts: List<Contact>,
     simLines: List<SimLine>,
     enabledAccounts: List<SipAccount>,
@@ -682,8 +1038,24 @@ private fun ScheduleCallEditorSheet(
     var contactName by remember(initialCall) { mutableStateOf(initialCall?.contactName ?: "") }
     var phoneNumber by remember(initialCall) { mutableStateOf(initialCall?.phoneNumber ?: "") }
     var note by remember(initialCall) { mutableStateOf(initialCall?.note ?: "") }
-    var selectedLineId by remember(initialCall) { mutableStateOf(initialCall?.lineId?.takeIf { it.isNotBlank() }) }
-    var selectedLineLabel by remember(initialCall) { mutableStateOf(initialCall?.lineLabel?.takeIf { it.isNotBlank() }) }
+    var selectedLineId by remember(initialCall, isMockIncoming) {
+        mutableStateOf(
+            if (isMockIncoming) {
+                MockIncomingCallManager.MOCK_ACCOUNT_ID
+            } else {
+                initialCall?.lineId?.takeIf { it.isNotBlank() }
+            }
+        )
+    }
+    var selectedLineLabel by remember(initialCall, isMockIncoming, sim1Label) {
+        mutableStateOf(
+            if (isMockIncoming) {
+                initialCall?.lineLabel?.takeIf { it.isNotBlank() } ?: sim1Label
+            } else {
+                initialCall?.lineLabel?.takeIf { it.isNotBlank() }
+            }
+        )
+    }
     var selectedHour by remember(initialCall) { mutableIntStateOf(defaultTime.get(Calendar.HOUR_OF_DAY)) }
     var selectedMinute by remember(initialCall) { mutableIntStateOf(defaultTime.get(Calendar.MINUTE)) }
     var selectedDateUtcMs by remember(initialCall) {
@@ -731,16 +1103,46 @@ private fun ScheduleCallEditorSheet(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Text(
-                text = if (initialCall != null && initialCall.status == ScheduledCallStatus.PENDING) {
-                    "Edit Scheduled Call"
-                } else {
-                    "Schedule a Call"
+                text = when {
+                    isMockIncoming && initialCall != null && initialCall.status == ScheduledCallStatus.PENDING ->
+                        "Edit Scheduled Mock Call"
+                    isMockIncoming -> "Schedule Incoming Mock Call"
+                    initialCall != null && initialCall.status == ScheduledCallStatus.PENDING ->
+                        "Edit Scheduled Call"
+                    else -> "Schedule a Call"
                 },
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.Bold
             )
 
-            if (simLines.isNotEmpty() || enabledAccounts.isNotEmpty()) {
+            if (isMockIncoming) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("mock_schedule_sim1_banner")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.SimCard,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = "Incoming Line: ${selectedLineLabel ?: sim1Label} (Auto)",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer
+                        )
+                    }
+                }
+            } else if (simLines.isNotEmpty() || enabledAccounts.isNotEmpty()) {
                 Text(
                     text = "Calling Line",
                     style = MaterialTheme.typography.labelMedium,

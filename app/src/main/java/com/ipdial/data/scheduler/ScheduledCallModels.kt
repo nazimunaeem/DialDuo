@@ -26,7 +26,8 @@ data class ScheduledCall(
     val lineId: String? = null,
     val lineLabel: String? = null,
     val status: ScheduledCallStatus = ScheduledCallStatus.PENDING,
-    val createdAtMs: Long = System.currentTimeMillis()
+    val createdAtMs: Long = System.currentTimeMillis(),
+    val isMockIncoming: Boolean = false
 ) {
     fun displayTitle(): String = contactName.ifBlank { phoneNumber }
 }

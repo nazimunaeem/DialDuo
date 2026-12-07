@@ -182,25 +182,13 @@ fun CallControls(
 
                 Spacer(Modifier.height(rowSpacing))
 
-                // Extra Row 2 (centered): Add call, Hold
+                // Extra Row 2 (centered): Hold
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(colSpacing),
                     verticalAlignment = Alignment.Top,
                 ) {
-                    Spacer(Modifier.weight(0.5f))
-                    CallControlButton(
-                        icon = Icons.Default.PersonAdd,
-                        label = "Add call",
-                        enabled = conferenceState.canAddCall,
-                        activeColor = activeBlue,
-                        modifier = Modifier.weight(1f),
-                        photoMode = photoMode,
-                        buttonSize = buttonSize,
-                        iconSize = iconSize,
-                        testTag = "call_control_add_call",
-                        onClick = onAddCall
-                    )
+                    Spacer(Modifier.weight(1f))
                     CallControlButton(
                         icon = if (session.isOnHold) Icons.Default.PlayArrow else Icons.Default.Pause,
                         label = if (session.isOnHold) "Resume" else "Hold",
@@ -214,20 +202,19 @@ fun CallControls(
                         testTag = "call_control_hold",
                         onClick = onHold
                     )
-                    Spacer(Modifier.weight(0.5f))
+                    Spacer(Modifier.weight(1f))
                 }
 
                 Spacer(Modifier.height(rowSpacing))
             }
         }
 
-        // Always visible upper row (centered above Keypad / End / Mute): Audio & More
+        // Always visible upper row (aligned above Keypad / End / Mute): Audio, Add call & More
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(colSpacing),
             verticalAlignment = Alignment.Top,
         ) {
-            Spacer(Modifier.weight(0.5f))
             CallControlButton(
                 icon = audioIcon,
                 label = audioLabel,
@@ -242,6 +229,18 @@ fun CallControls(
                 onClick = onSpeaker
             )
             CallControlButton(
+                icon = Icons.Default.PersonAdd,
+                label = "Add call",
+                enabled = conferenceState.canAddCall,
+                activeColor = activeBlue,
+                modifier = Modifier.weight(1f),
+                photoMode = photoMode,
+                buttonSize = buttonSize,
+                iconSize = iconSize,
+                testTag = "call_control_add_call",
+                onClick = onAddCall
+            )
+            CallControlButton(
                 icon = if (showMore) Icons.Default.KeyboardArrowDown else Icons.Default.MoreHoriz,
                 label = "More",
                 contentDesc = if (showMore) "Hide extra controls" else "Show more controls",
@@ -254,7 +253,6 @@ fun CallControls(
                 testTag = "call_control_more",
                 onClick = onToggleMore
             )
-            Spacer(Modifier.weight(0.5f))
         }
     }
 }

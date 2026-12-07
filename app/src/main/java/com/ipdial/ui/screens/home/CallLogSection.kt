@@ -34,6 +34,7 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Sms
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
@@ -190,6 +191,7 @@ fun CallLogItem(
     onCopy: () -> Unit,
     onEdit: () -> Unit,
     onDelete: () -> Unit,
+    onDeleteAllForNumber: (() -> Unit)? = null,
     onAddToContact: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
@@ -342,6 +344,21 @@ fun CallLogItem(
                 onClick = { expanded = false; onDelete() },
                 modifier = Modifier.testTag("call_log_delete_menu_item")
             )
+            if (onDeleteAllForNumber != null) {
+                DropdownMenuItem(
+                    text = { Text("Delete number & stats") },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Default.DeleteSweep,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    },
+                    onClick = { expanded = false; onDeleteAllForNumber() },
+                    modifier = Modifier.testTag("call_log_delete_number_menu_item")
+                )
+            }
         }
     }
 }
@@ -395,6 +412,7 @@ fun CallHistoryDetailDialog(
     contact: Contact?,
     onCall: () -> Unit,
     onDeleteEntry: ((CallLogEntry) -> Unit)? = null,
+    onDeleteAllForNumber: (() -> Unit)? = null,
     onOpenContactDetails: (contactId: String, number: String, displayName: String) -> Unit = { _, _, _ -> },
     onOpenStats: (String, String?, List<CallLogEntry>) -> Unit = { _, _, _ -> },
     onDismiss: () -> Unit
@@ -519,6 +537,24 @@ fun CallHistoryDetailDialog(
                             contentDescription = if (contact != null) "Open contact details" else "Open call details",
                             tint = MaterialTheme.colorScheme.onSurfaceVariant
                         )
+                    }
+                    if (onDeleteAllForNumber != null && matchingHistory.isNotEmpty()) {
+                        IconButton(
+                            onClick = {
+                                deletedFromDialog = true
+                                onDeleteAllForNumber()
+                            },
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("history_dialog_delete_all_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.DeleteSweep,
+                                contentDescription = "Delete all history and stats",
+                                tint = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
                     }
                 }
 

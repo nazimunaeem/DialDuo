@@ -3,6 +3,7 @@ package com.ipdial.data.scheduler
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import com.ipdial.service.MockIncomingCallManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -12,16 +13,30 @@ class ScheduledCallReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val action = intent.action ?: return
         val callId = intent.getStringExtra(CallSchedulerManager.EXTRA_SCHEDULED_CALL_ID).orEmpty()
+        val appContext = context.applicationContext
+
+        if (action == CallSchedulerManager.ACTION_ANSWER_MOCK_CALL) {
+            MockIncomingCallManager.answer(appContext)
+            return
+        }
+        if (action == CallSchedulerManager.ACTION_DECLINE_MOCK_CALL) {
+            MockIncomingCallManager.hangup(appContext)
+            return
+        }
+
         if (callId.isBlank()) return
 
         val pendingResult = goAsync()
-        val appContext = context.applicationContext
         CoroutineScope(Dispatchers.IO).launch {
             try {
                 val repo = ScheduledCallRepository(appContext)
                 when (action) {
                     CallSchedulerManager.ACTION_TRIGGER_SCHEDULED_CALL -> {
                         val stored = repo.getById(callId)
+                        val isMockFromIntent = intent.getBooleanExtra(
+                            CallSchedulerManager.EXTRA_SCHEDULED_CALL_IS_MOCK_INCOMING,
+                            false
+                        )
                         val call = stored ?: ScheduledCall(
                             id = callId,
                             contactName = intent.getStringExtra(CallSchedulerManager.EXTRA_SCHEDULED_CALL_NAME).orEmpty(),
@@ -30,13 +45,31 @@ class ScheduledCallReceiver : BroadcastReceiver() {
                             note = intent.getStringExtra(CallSchedulerManager.EXTRA_SCHEDULED_CALL_NOTE).orEmpty(),
                             lineId = intent.getStringExtra(CallSchedulerManager.EXTRA_SCHEDULED_CALL_LINE_ID)?.takeIf { it.isNotBlank() },
                             lineLabel = intent.getStringExtra(CallSchedulerManager.EXTRA_SCHEDULED_CALL_LINE_LABEL)?.takeIf { it.isNotBlank() },
-                            status = ScheduledCallStatus.TRIGGERED
+                            status = ScheduledCallStatus.TRIGGERED,
+                            isMockIncoming = isMockFromIntent
                         )
                         if (call.phoneNumber.isNotBlank()) {
-                            val triggered = call.copy(status = ScheduledCallStatus.TRIGGERED)
-                            repo.upsert(triggered)
-                            ScheduledCallAlertState.trigger(triggered)
-                            ScheduledCallAlertService.start(appContext, triggered)
+                            if (call.isMockIncoming) {
+                                val completed = call.copy(
+                                    status = ScheduledCallStatus.COMPLETED,
+                                    lineLabel = call.lineLabel?.ifBlank { MockIncomingCallManager.MOCK_SIM_1_LABEL }
+                                        ?: MockIncomingCallManager.MOCK_SIM_1_LABEL
+                                )
+                                repo.upsert(completed)
+                                val session = MockIncomingCallManager.startMockIncomingCall(
+                                    context = appContext,
+                                    callerName = completed.contactName,
+                                    phoneNumber = completed.phoneNumber,
+                                    simLabel = completed.lineLabel ?: MockIncomingCallManager.MOCK_SIM_1_LABEL,
+                                    launchUi = true
+                                )
+                                ScheduledCallAlertService.startMockIncoming(appContext, completed, session.callId)
+                            } else {
+                                val triggered = call.copy(status = ScheduledCallStatus.TRIGGERED)
+                                repo.upsert(triggered)
+                                ScheduledCallAlertState.trigger(triggered)
+                                ScheduledCallAlertService.start(appContext, triggered)
+                            }
                         }
                     }
                     CallSchedulerManager.ACTION_DISMISS_SCHEDULED_CALL -> {

@@ -158,8 +158,7 @@ fun IncomingCallScreen(
             photoUri = resolvedContact?.photoUri,
             swipeToAct = incomingCallMode == IncomingCallMode.PebbleSwipe,
             onAnswer = { vm.answerCall() },
-            onDecline = { vm.hangup() },
-            onDismiss = onDismiss
+            onDecline = { vm.hangup() }
         )
         return
     }

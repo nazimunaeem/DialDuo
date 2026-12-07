@@ -38,7 +38,6 @@ import androidx.compose.material.icons.automirrored.filled.CallMerge
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.CallEnd
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Dialpad
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.KeyboardArrowDown
@@ -407,7 +406,7 @@ fun IncomingCallSettingsScreen(
 
                 IncomingStyleOptionCard(
                     title = "Pebble Swipe",
-                    subtitle = "Swipe red up & right, green up & left",
+                    subtitle = "Swipe red up or right, green up or left",
                     selected = incomingCallMode == IncomingCallMode.PebbleSwipe,
                     isGlass = isGlass,
                     testTag = "incoming_style_pebble_swipe",
@@ -433,8 +432,8 @@ fun IncomingCallSettingsScreen(
                 Spacer(Modifier.height(6.dp))
 
                 IncomingStyleOptionCard(
-                    title = "Basalt",
-                    subtitle = "Keypad, End Call & Mute with Audio & More above",
+                    title = "Round",
+                    subtitle = "Keypad, End Call & Mute with Audio, Add Call & More above",
                     selected = inCallStyle == InCallStyle.Classic,
                     isGlass = isGlass,
                     testTag = "incall_style_classic",
@@ -442,7 +441,7 @@ fun IncomingCallSettingsScreen(
                 )
 
                 IncomingStyleOptionCard(
-                    title = "Garnet",
+                    title = "Pill",
                     subtitle = "Compact red hangup pill with Audio, Keypad, Mute & More",
                     selected = inCallStyle == InCallStyle.RedPillEight,
                     isGlass = isGlass,
@@ -529,16 +528,6 @@ private fun PebblePreviewCard(swipeMode: Boolean = false) {
                 )
             )
     ) {
-        Icon(
-            imageVector = Icons.Default.Close,
-            contentDescription = null,
-            tint = primaryColor,
-            modifier = Modifier
-                .align(Alignment.TopEnd)
-                .padding(top = 12.dp, end = 12.dp)
-                .size(15.dp)
-        )
-
         Column(
             modifier = Modifier
                 .align(Alignment.TopCenter)
@@ -810,7 +799,6 @@ private fun InCallStylePreviewCard(
                     Icons.AutoMirrored.Filled.CallMerge
                 )
                 val extraRow2 = listOf(
-                    Icons.Default.PersonAdd,
                     Icons.Default.Pause
                 )
                 AnimatedVisibility(
@@ -844,6 +832,7 @@ private fun InCallStylePreviewCard(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     PreviewControlCircle(icon = Icons.Default.PhoneInTalk, isGlass = isGlass, size = 32.dp, iconSize = 15.dp)
+                    PreviewControlCircle(icon = Icons.Default.PersonAdd, isGlass = isGlass, size = 32.dp, iconSize = 15.dp)
                     PreviewControlCircle(
                         icon = if (showMorePreview) Icons.Default.KeyboardArrowDown else Icons.Default.MoreHoriz,
                         isGlass = isGlass,

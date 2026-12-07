@@ -108,5 +108,25 @@ class CallSchedulerTest {
         assertEquals(1, legacyParsed.size)
         assertEquals(null, legacyParsed.first().lineId)
         assertEquals(null, legacyParsed.first().lineLabel)
+        assertEquals(false, legacyParsed.first().isMockIncoming)
+
+        val mockCall = valid.copy(
+            id = "sched-mock-1",
+            lineId = com.ipdial.service.MockIncomingCallManager.MOCK_ACCOUNT_ID,
+            lineLabel = com.ipdial.service.MockIncomingCallManager.MOCK_SIM_1_LABEL,
+            isMockIncoming = true
+        )
+        val parsedMock = ScheduledCallRepository.parseList(ScheduledCallRepository.serializeList(listOf(mockCall)))
+        assertEquals(1, parsedMock.size)
+        assertEquals(mockCall, parsedMock.first())
+        assertTrue(parsedMock.first().isMockIncoming)
+    }
+
+    @Test
+    fun `resolveSim1Label auto-defaults to SIM 1`() {
+        assertEquals(
+            "SIM 1",
+            com.ipdial.service.MockIncomingCallManager.resolveSim1Label(emptyList())
+        )
     }
 }

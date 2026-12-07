@@ -647,8 +647,8 @@ fun SettingsScreen(
                     IncomingCallMode.PebbleSwipe -> "Pebble Swipe"
                 }
                 val inCallLabel = when (inCallStyle) {
-                    com.ipdial.data.model.InCallStyle.Classic -> "Basalt"
-                    com.ipdial.data.model.InCallStyle.RedPillEight -> "Garnet"
+                    com.ipdial.data.model.InCallStyle.Classic -> "Round"
+                    com.ipdial.data.model.InCallStyle.RedPillEight -> "Pill"
                 }
                 SettingsRow(
                     icon = Icons.Default.Call,

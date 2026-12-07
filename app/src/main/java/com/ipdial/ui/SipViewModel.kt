@@ -91,6 +91,7 @@ import com.ipdial.data.scheduler.ScheduledCallStatus
 import com.ipdial.data.sip.MizuBalanceEngine
 import com.ipdial.data.sip.MizuBalanceSource
 import com.ipdial.data.sip.MizuParsedBalance
+import com.ipdial.service.MockIncomingCallManager
 import com.ipdial.service.SipAudioController
 import com.ipdial.service.SipEngine
 import com.ipdial.service.sim.DefaultDialerHelper
@@ -349,23 +350,6 @@ class SipViewModel @JvmOverloads constructor(
         }
         filtered.groupBy { it.name.firstOrNull()?.uppercaseChar() ?: '#' }
     }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
-    val mostCalledContacts: StateFlow<List<Contact>> = combine(logRepo.entries, contactsRepo.allContacts) { logs, contactList ->
-        if (logs.isEmpty() || contactList.isEmpty()) {
-            emptyList()
-        } else {
-            val counts = mutableMapOf<String, Int>()
-            for (entry in logs) {
-                val c = contactsRepo.findContactByNumber(com.ipdial.ui.screens.cleanUri(entry.remoteUri), contactList)
-                if (c != null) {
-                    counts[c.id] = (counts[c.id] ?: 0) + 1
-                }
-            }
-            counts.entries
-                .sortedByDescending { it.value }
-                .take(5)
-                .mapNotNull { entry -> contactList.find { it.id == entry.key } }
-        }
-    }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     fun onSearchQueryChanged(q: String) {
         _searchQuery.value = q
@@ -519,10 +503,10 @@ class SipViewModel @JvmOverloads constructor(
     }
     fun answerCall() {
         val session = callSession.value ?: return
-        if (session.transport == CallTransport.SIM) {
-            SimCallManager.answerCall()
-        } else {
-            SipEngine.answerCall(session.callId)
+        when {
+            MockIncomingCallManager.isMockCall(session) -> MockIncomingCallManager.answer(getApplication())
+            session.transport == CallTransport.SIM -> SimCallManager.answerCall()
+            else -> SipEngine.answerCall(session.callId)
         }
     }
 
@@ -651,7 +635,7 @@ class SipViewModel @JvmOverloads constructor(
 
     fun toggleRecording() {
         val session = callSession.value ?: return
-        if (session.transport == CallTransport.SIM) return
+        if (MockIncomingCallManager.isMockCall(session) || session.transport == CallTransport.SIM) return
         if (session.isRecording || session.isRecordingPending) {
             com.ipdial.service.RecordingManager.stopRecording()
         } else if (session.state == CallState.CONFIRMED) {
@@ -663,10 +647,11 @@ class SipViewModel @JvmOverloads constructor(
     }
 
     fun sendDtmf(digit: Char) {
-        if (callSession.value?.transport == CallTransport.SIM) {
-            SimCallManager.sendDtmf(digit)
-        } else {
-            SipAudioController.sendDtmf(digit)
+        val session = callSession.value
+        when {
+            MockIncomingCallManager.isMockCall(session) -> Unit
+            session?.transport == CallTransport.SIM -> SimCallManager.sendDtmf(digit)
+            else -> SipAudioController.sendDtmf(digit)
         }
     }
 
@@ -765,15 +750,16 @@ class SipViewModel @JvmOverloads constructor(
         _deviceCallLog.value = emptyList()
     }
 
-    // Unified Call Engine state (SIP calls + cellular SIM InCallService calls)
+    // Unified Call Engine state (SIP calls + cellular SIM InCallService calls + local mock calls)
     val callSession: StateFlow<CallSession?> = combine(
         SipEngine.callSession,
-        SimCallManager.callSession
-    ) { sip, sim -> sip ?: sim }
+        SimCallManager.callSession,
+        MockIncomingCallManager.callSession
+    ) { sip, sim, mock -> sip ?: sim ?: mock }
         .stateIn(
             viewModelScope,
             SharingStarted.Eagerly,
-            SipEngine.callSession.value ?: SimCallManager.callSession.value
+            SipEngine.callSession.value ?: SimCallManager.callSession.value ?: MockIncomingCallManager.callSession.value
         )
 
     val conferenceState: StateFlow<ConferenceUiState> = combine(
@@ -782,6 +768,7 @@ class SipViewModel @JvmOverloads constructor(
         callSession
     ) { sipConf, simConf, session ->
         when {
+            MockIncomingCallManager.isMockCall(session) -> ConferenceUiState()
             session?.transport == CallTransport.SIM && simConf.legs.isNotEmpty() -> simConf
             sipConf.legs.isNotEmpty() -> sipConf
             simConf.legs.isNotEmpty() -> simConf
@@ -792,9 +779,14 @@ class SipViewModel @JvmOverloads constructor(
     val audioDeviceMode: StateFlow<AudioDeviceMode> = combine(
         callSession,
         _sipAudioDeviceMode,
-        SimCallManager.audioDeviceMode
-    ) { session, sipMode, simMode ->
-        if (session?.transport == CallTransport.SIM) simMode else sipMode
+        SimCallManager.audioDeviceMode,
+        MockIncomingCallManager.audioDeviceMode
+    ) { session, sipMode, simMode, mockMode ->
+        when {
+            MockIncomingCallManager.isMockCall(session) -> mockMode
+            session?.transport == CallTransport.SIM -> simMode
+            else -> sipMode
+        }
     }.stateIn(viewModelScope, SharingStarted.Eagerly, AudioDeviceMode.EARPIECE)
 
     val hasBluetoothDevice: StateFlow<Boolean> = combine(
@@ -802,7 +794,11 @@ class SipViewModel @JvmOverloads constructor(
         _sipHasBluetoothDevice,
         SimCallManager.hasBluetoothDevice
     ) { session, sipBt, simBt ->
-        if (session?.transport == CallTransport.SIM) simBt else sipBt
+        when {
+            MockIncomingCallManager.isMockCall(session) -> false
+            session?.transport == CallTransport.SIM -> simBt
+            else -> sipBt
+        }
     }.stateIn(viewModelScope, SharingStarted.Eagerly, false)
 
     // Selected account for outgoing calls when multiple accounts are enabled
@@ -877,6 +873,24 @@ class SipViewModel @JvmOverloads constructor(
             mergeCallLogs(appEntries, deviceEntries)
         }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
     }
+
+    val mostCalledContacts: StateFlow<List<Contact>> = combine(callLog, contactsRepo.allContacts) { logs, contactList ->
+        if (logs.isEmpty() || contactList.isEmpty()) {
+            emptyList()
+        } else {
+            val counts = mutableMapOf<String, Int>()
+            for (entry in logs) {
+                val c = contactsRepo.findContactByNumber(com.ipdial.ui.screens.cleanUri(entry.remoteUri), contactList)
+                if (c != null) {
+                    counts[c.id] = (counts[c.id] ?: 0) + 1
+                }
+            }
+            counts.entries
+                .sortedByDescending { it.value }
+                .take(5)
+                .mapNotNull { entry -> contactList.find { it.id == entry.key } }
+        }
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     // Dialer state
     private val _dialString = MutableStateFlow(TextFieldValue(""))
@@ -1525,6 +1539,15 @@ class SipViewModel @JvmOverloads constructor(
 
     fun hangup() {
         val session = callSession.value
+        if (MockIncomingCallManager.isMockCall(session)) {
+            _isEndingCall.value = true
+            MockIncomingCallManager.hangup(getApplication())
+            viewModelScope.launch {
+                delay(300)
+                _isEndingCall.value = false
+            }
+            return
+        }
         if (session?.transport == CallTransport.SIM) {
             _isEndingCall.value = true
             SimCallManager.hangupConferenceOrPrimary()
@@ -1571,6 +1594,11 @@ class SipViewModel @JvmOverloads constructor(
         if (trimmed.isBlank()) return
         val session = callSession.value ?: return
         val app = getApplication<Application>()
+
+        if (MockIncomingCallManager.isMockCall(session)) {
+            Toast.makeText(app, "Mock call — add call unavailable", Toast.LENGTH_SHORT).show()
+            return
+        }
 
         if (session.transport == CallTransport.SIM) {
             if (UssdHelper.isUssdCode(trimmed)) {
@@ -1630,7 +1658,9 @@ class SipViewModel @JvmOverloads constructor(
     }
 
     fun mergeCalls() {
-        if (callSession.value?.transport == CallTransport.SIM) {
+        val session = callSession.value
+        if (MockIncomingCallManager.isMockCall(session)) return
+        if (session?.transport == CallTransport.SIM) {
             SimCallManager.mergeCalls()
         } else {
             SipEngine.mergeCalls()
@@ -1638,7 +1668,9 @@ class SipViewModel @JvmOverloads constructor(
     }
 
     fun swapCalls() {
-        if (callSession.value?.transport == CallTransport.SIM) {
+        val session = callSession.value
+        if (MockIncomingCallManager.isMockCall(session)) return
+        if (session?.transport == CallTransport.SIM) {
             SimCallManager.swapCalls()
         } else {
             SipEngine.swapCalls()
@@ -1646,7 +1678,9 @@ class SipViewModel @JvmOverloads constructor(
     }
 
     fun splitParticipant(callId: Int) {
-        if (callSession.value?.transport == CallTransport.SIM) {
+        val session = callSession.value
+        if (MockIncomingCallManager.isMockCall(session)) return
+        if (session?.transport == CallTransport.SIM) {
             SimCallManager.splitParticipant(callId)
         } else {
             SipEngine.splitFromConference(callId)
@@ -1654,7 +1688,9 @@ class SipViewModel @JvmOverloads constructor(
     }
 
     fun dropParticipant(callId: Int) {
-        if (callSession.value?.transport == CallTransport.SIM) {
+        val session = callSession.value
+        if (MockIncomingCallManager.isMockCall(session)) return
+        if (session?.transport == CallTransport.SIM) {
             SimCallManager.dropParticipant(callId)
         } else {
             SipEngine.hangupCall(callId)
@@ -1662,7 +1698,12 @@ class SipViewModel @JvmOverloads constructor(
     }
 
     fun endConference() {
-        if (callSession.value?.transport == CallTransport.SIM) {
+        val session = callSession.value
+        if (MockIncomingCallManager.isMockCall(session)) {
+            MockIncomingCallManager.hangup(getApplication())
+            return
+        }
+        if (session?.transport == CallTransport.SIM) {
             SimCallManager.hangupConferenceOrPrimary()
         } else {
             SipEngine.hangupConferenceOrAll()
@@ -1671,7 +1712,9 @@ class SipViewModel @JvmOverloads constructor(
 
     fun answerWaitingHoldCurrent() {
         val waitingId = conferenceState.value.callWaitingLeg?.callId ?: return
-        if (callSession.value?.transport == CallTransport.SIM) {
+        val session = callSession.value
+        if (MockIncomingCallManager.isMockCall(session)) return
+        if (session?.transport == CallTransport.SIM) {
             SimCallManager.answerWaitingHoldCurrent()
         } else {
             SipEngine.answerCallWaitingHoldCurrent(waitingId)
@@ -1680,7 +1723,9 @@ class SipViewModel @JvmOverloads constructor(
 
     fun answerWaitingEndCurrent() {
         val waitingId = conferenceState.value.callWaitingLeg?.callId ?: return
-        if (callSession.value?.transport == CallTransport.SIM) {
+        val session = callSession.value
+        if (MockIncomingCallManager.isMockCall(session)) return
+        if (session?.transport == CallTransport.SIM) {
             SimCallManager.answerWaitingEndCurrent()
         } else {
             SipEngine.answerCallWaitingEndCurrent(waitingId)
@@ -1689,7 +1734,9 @@ class SipViewModel @JvmOverloads constructor(
 
     fun declineWaitingCall() {
         val waitingId = conferenceState.value.callWaitingLeg?.callId ?: return
-        if (callSession.value?.transport == CallTransport.SIM) {
+        val session = callSession.value
+        if (MockIncomingCallManager.isMockCall(session)) return
+        if (session?.transport == CallTransport.SIM) {
             SimCallManager.declineWaitingCall()
         } else {
             SipEngine.declineCallWaiting(waitingId)
@@ -1699,42 +1746,48 @@ class SipViewModel @JvmOverloads constructor(
     fun forceEndCall() {
         android.util.Log.w("SipViewModel", "forceEndCall() invoked by user tap")
         _isEndingCall.value = false
-        if (callSession.value?.transport == CallTransport.SIM) {
-            SimCallManager.forceClear()
-        } else {
-            SipEngine.forceClearCallSession()
+        val session = callSession.value
+        when {
+            MockIncomingCallManager.isMockCall(session) -> MockIncomingCallManager.forceClear(getApplication())
+            session?.transport == CallTransport.SIM -> SimCallManager.forceClear()
+            else -> SipEngine.forceClearCallSession()
         }
     }
 
     fun toggleMute() {
         val session = callSession.value
-        if (session?.transport == CallTransport.SIM) {
-            SimCallManager.toggleMute()
-        } else {
-            SipAudioController.setMute(!(session?.isMuted ?: false))
+        when {
+            MockIncomingCallManager.isMockCall(session) -> MockIncomingCallManager.toggleMute()
+            session?.transport == CallTransport.SIM -> SimCallManager.toggleMute()
+            else -> SipAudioController.setMute(!(session?.isMuted ?: false))
         }
     }
 
     fun toggleSpeaker() {
         val session = callSession.value
-        if (session?.transport == CallTransport.SIM) {
-            SimCallManager.toggleSpeaker()
-        } else {
-            SipAudioController.setSpeaker(!(session?.isSpeaker ?: false))
+        when {
+            MockIncomingCallManager.isMockCall(session) -> MockIncomingCallManager.toggleSpeaker()
+            session?.transport == CallTransport.SIM -> SimCallManager.toggleSpeaker()
+            else -> SipAudioController.setSpeaker(!(session?.isSpeaker ?: false))
         }
     }
 
     fun toggleHold() {
         val session = callSession.value
-        if (session?.transport == CallTransport.SIM) {
-            SimCallManager.toggleHold()
-        } else {
-            SipAudioController.holdCall(!(session?.isOnHold ?: false))
+        when {
+            MockIncomingCallManager.isMockCall(session) -> MockIncomingCallManager.toggleHold()
+            session?.transport == CallTransport.SIM -> SimCallManager.toggleHold()
+            else -> SipAudioController.holdCall(!(session?.isOnHold ?: false))
         }
     }
 
     fun cycleAudioDevice() {
-        if (callSession.value?.transport == CallTransport.SIM) {
+        val session = callSession.value
+        if (MockIncomingCallManager.isMockCall(session)) {
+            MockIncomingCallManager.cycleAudioDevice()
+            return
+        }
+        if (session?.transport == CallTransport.SIM) {
             SimCallManager.cycleAudioDevice()
             return
         }
@@ -1819,6 +1872,29 @@ class SipViewModel @JvmOverloads constructor(
 
     fun deleteCallLog(entry: CallLogEntry) = deleteCallLogs(listOf(entry))
 
+    fun deleteCallHistoryForNumber(remoteUri: String, contact: Contact? = null) {
+        if (remoteUri.isBlank() && contact == null) return
+        viewModelScope.launch {
+            val app = getApplication<Application>()
+            val currentAppEntries = withContext(Dispatchers.IO) { logRepo.entries.first() }
+            val currentDeviceEntries = withContext(Dispatchers.IO) {
+                if (SystemCallLogRepository.canRead(app)) {
+                    SystemCallLogRepository.read(app)
+                } else {
+                    _deviceCallLog.value
+                }
+            }
+            val matchingTargets = resolveDeleteNumberTargetEntries(
+                remoteUri = remoteUri,
+                contact = contact,
+                appEntries = currentAppEntries,
+                deviceEntries = currentDeviceEntries
+            )
+            if (matchingTargets.isEmpty()) return@launch
+            performDeleteCallLogs(matchingTargets, currentAppEntries, currentDeviceEntries)
+        }
+    }
+
     fun deleteCallLogs(entries: List<CallLogEntry>) {
         if (entries.isEmpty()) return
         viewModelScope.launch {
@@ -1831,28 +1907,37 @@ class SipViewModel @JvmOverloads constructor(
                     _deviceCallLog.value
                 }
             }
-            val plan = resolveDeleteTargets(entries, currentAppEntries, currentDeviceEntries)
+            performDeleteCallLogs(entries, currentAppEntries, currentDeviceEntries)
+        }
+    }
 
-            if (plan.sysIds.isNotEmpty() && !SystemCallLogRepository.canWrite(app)) {
-                pendingDeleteEntries = entries
-                _callLogDeleteEvents.tryEmit(CallLogDeleteEvent.NeedsWritePermission)
-                return@launch
+    private suspend fun performDeleteCallLogs(
+        entries: List<CallLogEntry>,
+        currentAppEntries: List<CallLogEntry>,
+        currentDeviceEntries: List<CallLogEntry>
+    ) {
+        val app = getApplication<Application>()
+        val plan = resolveDeleteTargets(entries, currentAppEntries, currentDeviceEntries)
+
+        if (plan.sysIds.isNotEmpty() && !SystemCallLogRepository.canWrite(app)) {
+            pendingDeleteEntries = entries
+            _callLogDeleteEvents.tryEmit(CallLogDeleteEvent.NeedsWritePermission)
+            return
+        }
+
+        withContext(Dispatchers.IO) {
+            if (plan.roomIds.isNotEmpty()) {
+                logRepo.deleteByIds(plan.roomIds)
             }
-
-            withContext(Dispatchers.IO) {
-                if (plan.roomIds.isNotEmpty()) {
-                    logRepo.deleteByIds(plan.roomIds)
+            if (plan.sysIds.isNotEmpty()) {
+                val deletedCount = SystemCallLogRepository.deleteEntries(app, plan.sysIds)
+                if (deletedCount < 0) {
+                    pendingDeleteEntries = entries
+                    _callLogDeleteEvents.tryEmit(CallLogDeleteEvent.NeedsWritePermission)
+                    return@withContext
                 }
-                if (plan.sysIds.isNotEmpty()) {
-                    val deletedCount = SystemCallLogRepository.deleteEntries(app, plan.sysIds)
-                    if (deletedCount < 0) {
-                        pendingDeleteEntries = entries
-                        _callLogDeleteEvents.tryEmit(CallLogDeleteEvent.NeedsWritePermission)
-                        return@withContext
-                    }
-                    _deviceCallLog.update { list -> list.filterNot { it.id in plan.sysIds } }
-                    _deviceCallLog.value = SystemCallLogRepository.read(app)
-                }
+                _deviceCallLog.update { list -> list.filterNot { it.id in plan.sysIds } }
+                _deviceCallLog.value = SystemCallLogRepository.read(app)
             }
         }
     }
@@ -2020,7 +2105,8 @@ class SipViewModel @JvmOverloads constructor(
         note: String = "",
         lineId: String? = null,
         lineLabel: String? = null,
-        existingId: String? = null
+        existingId: String? = null,
+        isMockIncoming: Boolean = false
     ) {
         val cleanNumber = phoneNumber.trim()
         if (cleanNumber.isBlank()) return
@@ -2031,20 +2117,74 @@ class SipViewModel @JvmOverloads constructor(
                     ?: contactsRepo.lookupDeviceContactByNumber(cleanNumber)?.name
                     ?: ""
             }
+            val resolvedLineLabel = if (isMockIncoming) {
+                lineLabel?.takeIf { it.isNotBlank() }
+                    ?: MockIncomingCallManager.resolveSim1Label(_simLines.value)
+            } else {
+                lineLabel?.takeIf { it.isNotBlank() }
+            }
             val call = ScheduledCall(
                 id = existingId ?: java.util.UUID.randomUUID().toString(),
                 contactName = resolvedName,
                 phoneNumber = cleanNumber,
                 scheduledAtMs = scheduledAtMs,
                 note = note.trim(),
-                lineId = lineId?.takeIf { it.isNotBlank() },
-                lineLabel = lineLabel?.takeIf { it.isNotBlank() },
+                lineId = if (isMockIncoming) MockIncomingCallManager.MOCK_ACCOUNT_ID else lineId?.takeIf { it.isNotBlank() },
+                lineLabel = resolvedLineLabel,
                 status = ScheduledCallStatus.PENDING,
-                createdAtMs = System.currentTimeMillis()
+                createdAtMs = System.currentTimeMillis(),
+                isMockIncoming = isMockIncoming
             )
             scheduledCallRepo.upsert(call)
             CallSchedulerManager.scheduleAlarm(app, call)
         }
+    }
+
+    fun startInstantMockIncomingCall(
+        callerName: String = "",
+        phoneNumber: String = "",
+        lineLabel: String? = null
+    ) {
+        val app = getApplication<Application>()
+        val simLabel = lineLabel?.takeIf { it.isNotBlank() }
+            ?: MockIncomingCallManager.resolveSim1Label(_simLines.value)
+        viewModelScope.launch(Dispatchers.IO) {
+            val cleanNumber = phoneNumber.trim().ifBlank { MockIncomingCallManager.DEFAULT_MOCK_PHONE_NUMBER }
+            val resolvedName = callerName.trim().ifBlank {
+                findContactByNumber(cleanNumber)?.name
+                    ?: contactsRepo.lookupDeviceContactByNumber(cleanNumber)?.name
+                    ?: if (phoneNumber.isBlank()) MockIncomingCallManager.DEFAULT_MOCK_CALLER_NAME else ""
+            }
+            withContext(Dispatchers.Main) {
+                MockIncomingCallManager.startMockIncomingCall(
+                    context = app,
+                    callerName = resolvedName,
+                    phoneNumber = cleanNumber,
+                    simLabel = simLabel,
+                    launchUi = true
+                )
+            }
+        }
+    }
+
+    fun triggerScheduledMockCallNow(call: ScheduledCall) {
+        val app = getApplication<Application>()
+        ScheduledCallAlertService.stop(app)
+        ScheduledCallAlertState.clear(call.id)
+        val simLabel = call.lineLabel?.takeIf { it.isNotBlank() }
+            ?: MockIncomingCallManager.resolveSim1Label(_simLines.value)
+        if (call.status == ScheduledCallStatus.PENDING || call.status == ScheduledCallStatus.TRIGGERED) {
+            viewModelScope.launch(Dispatchers.IO) {
+                scheduledCallRepo.upsert(call.copy(status = ScheduledCallStatus.COMPLETED, lineLabel = simLabel))
+            }
+        }
+        MockIncomingCallManager.startMockIncomingCall(
+            context = app,
+            callerName = call.contactName,
+            phoneNumber = call.phoneNumber,
+            simLabel = simLabel,
+            launchUi = true
+        )
     }
 
     fun deleteScheduledCall(id: String) {
@@ -3442,6 +3582,17 @@ internal data class CallLogDeletePlan(
     val sysIds: Set<String>
 )
 
+internal fun resolveDeleteNumberTargetEntries(
+    remoteUri: String,
+    contact: Contact?,
+    appEntries: List<CallLogEntry>,
+    deviceEntries: List<CallLogEntry>
+): List<CallLogEntry> {
+    val matchingApp = com.ipdial.ui.components.filterHistoryForTarget(appEntries, remoteUri, contact)
+    val matchingDevice = com.ipdial.ui.components.filterHistoryForTarget(deviceEntries, remoteUri, contact)
+    return (matchingApp + matchingDevice).distinctBy { it.id }
+}
+
 internal fun resolveDeleteTargets(
     targets: List<CallLogEntry>,
     appEntries: List<CallLogEntry>,
@@ -3470,8 +3621,8 @@ internal fun resolveDeleteTargets(
 }
 
 internal fun isSameCallLogEvent(first: CallLogEntry, second: CallLogEntry): Boolean {
-    val firstKey = digitsKey(first.remoteUri)
-    val secondKey = digitsKey(second.remoteUri)
+    val firstKey = normalizedCallEventTargetKey(first.remoteUri)
+    val secondKey = normalizedCallEventTargetKey(second.remoteUri)
     if (firstKey.isEmpty() || firstKey != secondKey) return false
     return kotlin.math.abs(first.timestampMs - second.timestampMs) <= 30_000L
 }
@@ -3494,6 +3645,12 @@ internal fun mergeCallLogEntries(
         }
     }
     return merged.sortedByDescending { it.timestampMs }
+}
+
+private fun normalizedCallEventTargetKey(uri: String): String {
+    val digits = digitsKey(uri)
+    if (digits.isNotEmpty()) return digits
+    return cleanUri(uri).trim().lowercase()
 }
 
 private fun digitsKey(uri: String): String {

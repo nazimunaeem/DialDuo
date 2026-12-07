@@ -37,6 +37,7 @@ import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Dialpad
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ExpandLess
@@ -341,6 +342,7 @@ fun ContactDetailsContent(
     var pendingHeroAction by remember { mutableStateOf<HeroActionType?>(null) }
     var showAllHistory by remember(stateKey) { mutableStateOf(false) }
     var showContactStats by remember { mutableStateOf(false) }
+    var showDeleteHistoryDialog by remember { mutableStateOf(false) }
     val callLog by vm.callLog.collectAsState()
     val configLocales = LocalConfiguration.current.locales
     val locale = if (!configLocales.isEmpty) configLocales[0] else Locale.getDefault()
@@ -831,6 +833,21 @@ fun ContactDetailsContent(
                     color = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.weight(1f)
                 )
+                if (contactCallHistory.isNotEmpty()) {
+                    IconButton(
+                        onClick = { showDeleteHistoryDialog = true },
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("contact_details_delete_history_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.DeleteSweep,
+                            contentDescription = "Delete call history and stats for $heroTitle",
+                            tint = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
                 IconButton(
                     onClick = {
                         if (onOpenStats != null) {
@@ -1208,6 +1225,37 @@ fun ContactDetailsContent(
             contacts = listOfNotNull(contact),
             isUniversal = false,
             onDismiss = { showContactStats = false }
+        )
+    }
+
+    if (showDeleteHistoryDialog) {
+        AlertDialog(
+            onDismissRequest = { showDeleteHistoryDialog = false },
+            title = { Text("Delete Call History & Stats") },
+            text = {
+                Text("Remove all recorded call history and call statistics for $heroTitle?")
+            },
+            confirmButton = {
+                GlassAdaptiveButton(
+                    accentColor = EndRed,
+                    onClick = {
+                        showDeleteHistoryDialog = false
+                        val targetNum = phones.firstOrNull()?.number ?: cleanUnknown
+                        val targetContact = contact?.copy(
+                            numbers = (contact.numbers + phones.map { it.number }).distinct()
+                        )
+                        vm.deleteCallHistoryForNumber(targetNum, targetContact)
+                    },
+                    modifier = Modifier.testTag("confirm_delete_history_button")
+                ) {
+                    Text("Delete All")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteHistoryDialog = false }) {
+                    Text("Cancel")
+                }
+            }
         )
     }
 

@@ -35,12 +35,15 @@ object CallSchedulerManager {
     const val ACTION_DISMISS_SCHEDULED_CALL = "com.ipdial.ACTION_DISMISS_SCHEDULED_CALL"
     const val ACTION_SNOOZE_SCHEDULED_CALL = "com.ipdial.ACTION_SNOOZE_SCHEDULED_CALL"
     const val ACTION_SCHEDULED_CALL_ALERT = "com.ipdial.ACTION_SCHEDULED_CALL_ALERT"
+    const val ACTION_ANSWER_MOCK_CALL = "com.ipdial.ACTION_ANSWER_MOCK_CALL"
+    const val ACTION_DECLINE_MOCK_CALL = "com.ipdial.ACTION_DECLINE_MOCK_CALL"
     const val EXTRA_SCHEDULED_CALL_ID = "scheduled_call_id"
     const val EXTRA_SCHEDULED_CALL_NAME = "scheduled_call_name"
     const val EXTRA_SCHEDULED_CALL_NUMBER = "scheduled_call_number"
     const val EXTRA_SCHEDULED_CALL_NOTE = "scheduled_call_note"
     const val EXTRA_SCHEDULED_CALL_LINE_ID = "scheduled_call_line_id"
     const val EXTRA_SCHEDULED_CALL_LINE_LABEL = "scheduled_call_line_label"
+    const val EXTRA_SCHEDULED_CALL_IS_MOCK_INCOMING = "scheduled_call_is_mock_incoming"
 
     fun requestCodeFor(callId: String): Int = 30_000 + (callId.hashCode() and 0x7FFF)
 
@@ -119,6 +122,7 @@ object CallSchedulerManager {
             putExtra(EXTRA_SCHEDULED_CALL_NOTE, call.note)
             putExtra(EXTRA_SCHEDULED_CALL_LINE_ID, call.lineId.orEmpty())
             putExtra(EXTRA_SCHEDULED_CALL_LINE_LABEL, call.lineLabel.orEmpty())
+            putExtra(EXTRA_SCHEDULED_CALL_IS_MOCK_INCOMING, call.isMockIncoming)
         }
     }
 
@@ -131,6 +135,7 @@ object CallSchedulerManager {
             putExtra(EXTRA_SCHEDULED_CALL_NOTE, call.note)
             putExtra(EXTRA_SCHEDULED_CALL_LINE_ID, call.lineId.orEmpty())
             putExtra(EXTRA_SCHEDULED_CALL_LINE_LABEL, call.lineLabel.orEmpty())
+            putExtra(EXTRA_SCHEDULED_CALL_IS_MOCK_INCOMING, call.isMockIncoming)
         }
         return PendingIntent.getBroadcast(
             context,
