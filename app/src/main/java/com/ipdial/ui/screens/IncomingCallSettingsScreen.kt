@@ -1,6 +1,5 @@
 package com.ipdial.ui.screens
 
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -8,10 +7,6 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -34,20 +29,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.CallMerge
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.CallEnd
 import androidx.compose.material.icons.filled.Dialpad
-import androidx.compose.material.icons.filled.Groups
-import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Mic
-import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PersonAdd
-import androidx.compose.material.icons.filled.PhoneInTalk
-import androidx.compose.material.icons.filled.SwapCalls
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -433,7 +422,7 @@ fun IncomingCallSettingsScreen(
 
                 IncomingStyleOptionCard(
                     title = "Round",
-                    subtitle = "Keypad, End Call & Mute with Audio, Add Call & More above",
+                    subtitle = "Keypad, End Call & Mute with Audio, Add Call & Hold above",
                     selected = inCallStyle == InCallStyle.Classic,
                     isGlass = isGlass,
                     testTag = "incall_style_classic",
@@ -442,7 +431,7 @@ fun IncomingCallSettingsScreen(
 
                 IncomingStyleOptionCard(
                     title = "Pill",
-                    subtitle = "Compact red hangup pill with Audio, Keypad, Mute & More",
+                    subtitle = "Compact red hangup pill with Audio, Keypad, Mute & Hold",
                     selected = inCallStyle == InCallStyle.RedPillEight,
                     isGlass = isGlass,
                     testTag = "incall_style_red_pill_eight",
@@ -766,10 +755,8 @@ private fun InCallStylePreviewCard(
     isGlass: Boolean
 ) {
     val previewShape = RoundedCornerShape(16.dp)
-    var showMorePreview by remember(style) { mutableStateOf(false) }
 
     Card(
-        onClick = { showMorePreview = !showMorePreview },
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 20.dp)
@@ -786,59 +773,20 @@ private fun InCallStylePreviewCard(
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Text(
-                text = if (showMorePreview) "01:24  •  Tap to collapse" else "01:24  •  Tap More to preview",
+                text = "01:24  •  Connected",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             Spacer(Modifier.height(8.dp))
 
             if (style == InCallStyle.Classic) {
-                val extraRow1 = listOf(
-                    Icons.Default.Groups,
-                    Icons.Default.SwapCalls,
-                    Icons.AutoMirrored.Filled.CallMerge
-                )
-                val extraRow2 = listOf(
-                    Icons.Default.Pause
-                )
-                AnimatedVisibility(
-                    visible = showMorePreview,
-                    enter = fadeIn(tween(180)) + expandVertically(tween(200), expandFrom = Alignment.Bottom),
-                    exit = fadeOut(tween(140)) + shrinkVertically(tween(180), shrinkTowards = Alignment.Bottom)
-                ) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(16.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            extraRow1.forEach { ic ->
-                                PreviewControlCircle(icon = ic, isGlass = isGlass, size = 32.dp, iconSize = 15.dp)
-                            }
-                        }
-                        Spacer(Modifier.height(6.dp))
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(16.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            extraRow2.forEach { ic ->
-                                PreviewControlCircle(icon = ic, isGlass = isGlass, size = 32.dp, iconSize = 15.dp)
-                            }
-                        }
-                        Spacer(Modifier.height(6.dp))
-                    }
-                }
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(16.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    PreviewControlCircle(icon = Icons.Default.PhoneInTalk, isGlass = isGlass, size = 32.dp, iconSize = 15.dp)
+                    PreviewControlCircle(icon = Icons.AutoMirrored.Filled.VolumeUp, isGlass = isGlass, size = 32.dp, iconSize = 15.dp)
                     PreviewControlCircle(icon = Icons.Default.PersonAdd, isGlass = isGlass, size = 32.dp, iconSize = 15.dp)
-                    PreviewControlCircle(
-                        icon = if (showMorePreview) Icons.Default.KeyboardArrowDown else Icons.Default.MoreHoriz,
-                        isGlass = isGlass,
-                        size = 32.dp,
-                        iconSize = 15.dp
-                    )
+                    PreviewControlCircle(icon = Icons.Default.Pause, isGlass = isGlass, size = 32.dp, iconSize = 15.dp)
                 }
                 Spacer(Modifier.height(6.dp))
                 Row(
@@ -876,47 +824,12 @@ private fun InCallStylePreviewCard(
                     PreviewControlCircle(icon = Icons.Default.Mic, isGlass = isGlass, size = 32.dp, iconSize = 15.dp)
                 }
             } else {
-                val extraRow1 = listOf(
-                    Icons.Default.Groups,
-                    Icons.Default.SwapCalls,
-                    Icons.AutoMirrored.Filled.CallMerge
-                )
-                val extraRow2 = listOf(
-                    Icons.Default.PersonAdd,
-                    Icons.Default.Pause
-                )
                 val primaryRow = listOf(
                     Icons.AutoMirrored.Filled.VolumeUp,
                     Icons.Default.Dialpad,
                     Icons.Default.Mic,
-                    if (showMorePreview) Icons.Default.KeyboardArrowDown else Icons.Default.MoreHoriz
+                    Icons.Default.Pause
                 )
-                AnimatedVisibility(
-                    visible = showMorePreview,
-                    enter = fadeIn(tween(180)) + expandVertically(tween(200), expandFrom = Alignment.Bottom),
-                    exit = fadeOut(tween(140)) + shrinkVertically(tween(180), shrinkTowards = Alignment.Bottom)
-                ) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            extraRow1.forEach { ic ->
-                                PreviewControlCircle(icon = ic, isGlass = isGlass, size = 30.dp, iconSize = 14.dp)
-                            }
-                        }
-                        Spacer(Modifier.height(6.dp))
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            extraRow2.forEach { ic ->
-                                PreviewControlCircle(icon = ic, isGlass = isGlass, size = 30.dp, iconSize = 14.dp)
-                            }
-                        }
-                        Spacer(Modifier.height(6.dp))
-                    }
-                }
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalAlignment = Alignment.CenterVertically

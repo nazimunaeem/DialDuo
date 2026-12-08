@@ -1196,7 +1196,6 @@ class SipViewModel @JvmOverloads constructor(
                 }
             }
             viewModelScope.launch {
-                val autoRefreshedRobiIds = mutableSetOf<String>()
                 repo.robiLines.collect { lines ->
                     val activeIds = lines.map { it.id }.toSet()
                     _robiStates.update { curr ->
@@ -1220,12 +1219,6 @@ class SipViewModel @JvmOverloads constructor(
                             }
                         }
                         next
-                    }
-                    lines.forEach { line ->
-                        val hasCredentials = line.accessToken.isNotBlank() || line.sessionCookie.isNotBlank()
-                        if (hasCredentials && !line.requiresReauth && autoRefreshedRobiIds.add(line.id)) {
-                            refreshRobiLine(line.id)
-                        }
                     }
                 }
             }
@@ -1417,8 +1410,13 @@ class SipViewModel @JvmOverloads constructor(
         }
 
         val launchedFromMainUi = AppState.isMainActivityActive
+        val isDefaultDialer = DefaultDialerHelper.isDefaultDialer(app)
         if (launchedFromMainUi) {
-            com.ipdial.service.CallPresentationTracker.prepareOutgoingCallFromMainApp()
+            if (isDefaultDialer) {
+                com.ipdial.service.CallPresentationTracker.prepareOutgoingCallFromMainApp()
+            } else {
+                com.ipdial.service.CallPresentationTracker.markOutgoingSystemHandoffFromMainApp()
+            }
         }
         val placed = SimPhoneAccountHelper.placeSimCall(app, rawInput, simLine)
         if (!placed) {
@@ -1427,7 +1425,7 @@ class SipViewModel @JvmOverloads constructor(
             Toast.makeText(app, "Unable to start SIM call on ${simLine.label}", Toast.LENGTH_SHORT).show()
             return
         }
-        if (launchedFromMainUi && DefaultDialerHelper.isDefaultDialer(app)) {
+        if (launchedFromMainUi && isDefaultDialer) {
             val matchedName = findContactByNumber(cleanNum)?.name ?: ""
             SimCallManager.startPendingOutgoingPreview(
                 ctx = app,
@@ -2304,7 +2302,7 @@ class SipViewModel @JvmOverloads constructor(
         refreshAllCirkleLines()
         refreshAllTeletalkLines()
         refreshAllGpLines()
-        refreshAllRobiLines()
+        // Robi balance temporarily unavailable (OTP disabled)
     }
 
     /**
@@ -2326,18 +2324,7 @@ class SipViewModel @JvmOverloads constructor(
                 refreshGpLine(line.id, skipAccountLookupIfCached = true)
             }
         }
-        robiLines.value.forEach { line ->
-            if (SessionKeepAlivePolicy.shouldRefreshOnResume(
-                    hasCredentials = line.accessToken.isNotBlank() || line.sessionCookie.isNotBlank(),
-                    requiresReauth = line.requiresReauth,
-                    lastFetchedAtMs = line.lastFetchedAtMs,
-                    sessionExpiresAtMs = line.sessionExpiresAtMs,
-                    nowMs = nowMs
-                )
-            ) {
-                refreshRobiLine(line.id)
-            }
-        }
+        // Robi balance temporarily unavailable (OTP disabled); skip background refresh.
         cirkleLines.value.forEach { line ->
             if (SessionKeepAlivePolicy.shouldRefreshOnResume(
                     hasCredentials = line.accessToken.isNotBlank() || line.sessionCookie.isNotBlank(),
@@ -2391,9 +2378,7 @@ class SipViewModel @JvmOverloads constructor(
         sourcePrefixes.filter { it.startsWith("gp:") }.forEach {
             refreshGpLine(it.removePrefix("gp:"))
         }
-        sourcePrefixes.filter { it.startsWith("robi:") }.forEach {
-            refreshRobiLine(it.removePrefix("robi:"))
-        }
+        // Robi balance temporarily unavailable (OTP disabled)
         sourcePrefixes.filter { it.startsWith("cirkle:") }.forEach {
             refreshCirkleLine(it.removePrefix("cirkle:"))
         }

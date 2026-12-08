@@ -82,6 +82,7 @@ import com.ipdial.ui.theme.ForestGreen
 import com.ipdial.ui.theme.GlassBlurredSurfaceBackdrop
 import com.ipdial.ui.theme.GlassMode
 import com.ipdial.ui.theme.LocalGlassMode
+import com.ipdial.ui.theme.LocalIsDarkTheme
 
 @Composable
 fun SecondaryHeldCallPill(
@@ -101,7 +102,12 @@ fun SecondaryHeldCallPill(
     } else {
         cleanDisplayName(heldLeg.remoteDisplayName, heldLeg.remoteUri).ifBlank { cleanUri(heldLeg.remoteUri) }
     }
-    val statusText = if (heldLeg.lineLabel.isNotBlank()) "${heldLeg.lineLabel} • On Hold" else "On Hold"
+    val statusText = if (heldConferenceSummary) {
+        val participantsSummary = CallConferencePolicy.formatParticipantNamesSummary(conferenceState.conferenceParticipants)
+        if (participantsSummary.isNotBlank()) "$participantsSummary • On Hold" else "On Hold"
+    } else {
+        if (heldLeg.lineLabel.isNotBlank()) "${heldLeg.lineLabel} • On Hold" else "On Hold"
+    }
     val contentInk = if (photoMode) Color.White else MaterialTheme.colorScheme.onSurface
     val subtitleInk = if (photoMode) Color.White.copy(alpha = 0.8f) else MaterialTheme.colorScheme.onSurfaceVariant
 
@@ -139,9 +145,9 @@ fun SecondaryHeldCallPill(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Icon(
                     imageVector = if (heldConferenceSummary) Icons.Default.Groups else Icons.Default.Pause,
@@ -153,7 +159,7 @@ fun SecondaryHeldCallPill(
                     Text(
                         text = title,
                         style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.SemiBold,
+                        fontWeight = FontWeight.Bold,
                         color = contentInk,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -161,36 +167,53 @@ fun SecondaryHeldCallPill(
                     Text(
                         text = statusText,
                         style = MaterialTheme.typography.labelSmall,
+                        fontWeight = if (heldConferenceSummary) FontWeight.Bold else FontWeight.Normal,
                         color = subtitleInk,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
+                val isDarkPillSurface = LocalIsDarkTheme.current ||
+                    LocalGlassMode.current == GlassMode.Obsidian ||
+                    photoMode
+                val swapInk = if (photoMode && !LocalIsDarkTheme.current && LocalGlassMode.current == GlassMode.None) {
+                    Color(0xFF8BCF8F)
+                } else {
+                    MaterialTheme.colorScheme.primary
+                }
+                val conferenceInk = if (isDarkPillSurface) Color(0xFF4ADE80) else ForestGreen
+                val conferenceContainer = if (isDarkPillSurface) {
+                    Color(0xFF22C55E).copy(alpha = 0.22f)
+                } else {
+                    ForestGreen.copy(alpha = 0.18f)
+                }
                 if (conferenceState.canSwap) {
                     Surface(
                         onClick = onSwap,
                         shape = RoundedCornerShape(16.dp),
-                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
+                        color = swapInk.copy(alpha = 0.16f),
                         modifier = Modifier
                             .heightIn(min = 48.dp)
                             .testTag("top_swap_button")
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             Icon(
                                 imageVector = Icons.Default.SwapCalls,
                                 contentDescription = "Swap calls",
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(16.dp)
+                                tint = swapInk,
+                                modifier = Modifier.size(15.dp)
                             )
                             Text(
                                 text = "Swap",
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.primary
+                                color = swapInk,
+                                maxLines = 1,
+                                softWrap = false
                             )
                         }
                     }
@@ -199,27 +222,29 @@ fun SecondaryHeldCallPill(
                     Surface(
                         onClick = onMerge,
                         shape = RoundedCornerShape(16.dp),
-                        color = ForestGreen.copy(alpha = 0.20f),
+                        color = conferenceContainer,
                         modifier = Modifier
                             .heightIn(min = 48.dp)
                             .testTag("top_merge_button")
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             Icon(
                                 imageVector = Icons.AutoMirrored.Filled.CallMerge,
-                                contentDescription = "Merge calls",
-                                tint = ForestGreen,
-                                modifier = Modifier.size(16.dp)
+                                contentDescription = "Conference calls",
+                                tint = conferenceInk,
+                                modifier = Modifier.size(15.dp)
                             )
                             Text(
-                                text = "Merge",
+                                text = "Conference",
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.SemiBold,
-                                color = ForestGreen
+                                color = conferenceInk,
+                                maxLines = 1,
+                                softWrap = false
                             )
                         }
                     }
@@ -543,7 +568,7 @@ fun ConferenceParticipantsSheet(
                                         Text(
                                             text = displayTitle,
                                             style = MaterialTheme.typography.bodyLarge,
-                                            fontWeight = FontWeight.SemiBold,
+                                            fontWeight = FontWeight.Bold,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis,
                                             modifier = Modifier.weight(1f, fill = false)
@@ -556,6 +581,7 @@ fun ConferenceParticipantsSheet(
                                         Text(
                                             text = meta,
                                             style = MaterialTheme.typography.bodySmall,
+                                            fontWeight = FontWeight.Bold,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis

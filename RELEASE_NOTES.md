@@ -1,5 +1,12 @@
 # DialDuo Release Notes
 
+## v2.1.1
+
+### Highlights
+- **In-Call Layout & Controls**: Moved the secondary held-call Swap & Conference row below the active call card, renamed Merge to **Conference** with high-contrast dark-theme visibility, bolded conference participant names and numbers, removed the **More** drawer and placed **Hold** directly in its slot, and updated the audio route button to display the next route that tapping it will activate.
+- **SIM Call End Reliability**: Fixed post-hangup crashes and foreground-service lifecycle transitions, removed the unreadable call-ended flash overlay, and ensured calls initiated from DialDuo return to the originating DialDuo screen while incoming calls answered over other apps return cleanly to that app.
+- **Robi Balance Status**: Marked Robi balance temporarily unavailable in the UI while OTP authentication is under maintenance.
+
 ## v2.1.0
 
 ### Highlights

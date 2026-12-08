@@ -179,18 +179,27 @@ class SipRingtonePlayer(
         return uri
     }
 
+    @Synchronized
     fun stopRingtone() {
         ringtoneJob?.cancel()
         ringtoneJob = null
         isPlayingRingtone = false
         try {
             ringtoneWakeLock?.let { if (it.isHeld) it.release() }
+        } catch (_: Throwable) {}
+        try {
             ringtone?.stop()
-            ringtone = null
+        } catch (_: Throwable) {}
+        ringtone = null
+        try {
             mediaPlayer?.stop()
+        } catch (_: Throwable) {}
+        try {
             mediaPlayer?.release()
-            mediaPlayer = null
+        } catch (_: Throwable) {}
+        mediaPlayer = null
+        try {
             vibrator?.cancel()
-        } catch (e: Exception) {}
+        } catch (_: Throwable) {}
     }
 }

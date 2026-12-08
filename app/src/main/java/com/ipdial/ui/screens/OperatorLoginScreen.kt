@@ -89,7 +89,6 @@ import com.ipdial.ui.screens.balance.CirkleVerificationCard
 import com.ipdial.ui.screens.balance.GpAccent
 import com.ipdial.ui.screens.balance.GpVerificationCard
 import com.ipdial.ui.screens.balance.RobiAccent
-import com.ipdial.ui.screens.balance.RobiVerificationCard
 import com.ipdial.ui.screens.balance.TeletalkAccent
 import com.ipdial.ui.screens.balance.TeletalkLoginCard
 import com.ipdial.ui.theme.GlassAdaptiveButton
@@ -141,10 +140,10 @@ enum class SimOperatorOption(
     ROBI(
         id = "robi",
         displayName = "Robi",
-        shortSubtitle = "OTP",
-        subtitle = "One-time 6-digit OTP & Robi balance",
+        shortSubtitle = "Unavailable",
+        subtitle = "Temporarily unavailable (OTP verification not working)",
         brandColor = RobiAccent,
-        isSupportedNow = true
+        isSupportedNow = false
     );
 
     companion object {
@@ -191,12 +190,6 @@ fun OperatorLoginScreen(
     val gpOtpPendingMsisdn by vm.gpOtpPendingMsisdn.collectAsState()
     val gpError by vm.gpError.collectAsState()
     val gpStatusMessage by vm.gpStatusMessage.collectAsState()
-
-    val robiSendingOtp by vm.robiSendingOtp.collectAsState()
-    val robiVerifyingOtp by vm.robiVerifyingOtp.collectAsState()
-    val robiOtpPendingMsisdn by vm.robiOtpPendingMsisdn.collectAsState()
-    val robiError by vm.robiError.collectAsState()
-    val robiStatusMessage by vm.robiStatusMessage.collectAsState()
 
     var hasNavigatedBack by remember { mutableStateOf(false) }
     val safeOnBack: () -> Unit = {
@@ -376,28 +369,7 @@ fun OperatorLoginScreen(
                     }
 
                     SimOperatorOption.ROBI -> {
-                        RobiVerificationCard(
-                            initialMsisdn = initialMsisdn,
-                            isSendingOtp = robiSendingOtp,
-                            isVerifying = robiVerifyingOtp,
-                            otpPendingMsisdn = robiOtpPendingMsisdn,
-                            statusMessage = robiStatusMessage,
-                            errorMessage = robiError,
-                            isGlass = isGlass,
-                            onSendOtp = { msisdn, baseUrl -> vm.sendRobiOtp(msisdn, baseUrl) },
-                            onVerifyOtp = { msisdn, otp, baseUrl ->
-                                vm.verifyRobiOtp(msisdn, otp, baseUrl) {
-                                    safeOnBack()
-                                }
-                            },
-                            onSaveSession = { msisdn, token, cookie, json, baseUrl ->
-                                vm.saveRobiSession(msisdn, token, cookie, json, baseUrl) {
-                                    safeOnBack()
-                                }
-                            },
-                            onResetOtpFlow = { vm.resetRobiOtpFlow() },
-                            onClearFeedback = { vm.clearRobiFeedback() }
-                        )
+                        RobiUnavailableCard(isGlass = isGlass)
                     }
                 }
 
@@ -430,7 +402,7 @@ private fun OperatorGridTile(
         },
         tonalElevation = if (isGlass) 0.dp else if (isSelected) 2.dp else 1.dp,
         modifier = Modifier
-            .width(102.dp)
+            .width(114.dp)
             .heightIn(min = 78.dp)
             .then(if (isGlass) Modifier.glass(shape) else Modifier)
             .border(
@@ -484,12 +456,14 @@ private fun OperatorGridTile(
                             color = MaterialTheme.colorScheme.surfaceVariant
                         ) {
                             Text(
-                                text = "Soon",
+                                text = "Unavailable",
                                 style = MaterialTheme.typography.labelSmall.copy(
                                     fontWeight = FontWeight.Medium,
                                     fontSize = 9.sp
                                 ),
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                softWrap = false,
                                 modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
                             )
                         }
@@ -854,6 +828,67 @@ private fun BanglalinkLoginCard(
                     )
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun RobiUnavailableCard(isGlass: Boolean) {
+    val cardShape = RoundedCornerShape(20.dp)
+    Surface(
+        shape = cardShape,
+        color = if (isGlass) Color.Transparent else MaterialTheme.colorScheme.surface,
+        tonalElevation = if (isGlass) 0.dp else 1.dp,
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(
+                if (isGlass) Modifier.glass(cardShape)
+                else Modifier.border(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f), cardShape)
+            )
+            .testTag("robi_unavailable_card")
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(CircleShape)
+                        .background(RobiAccent.copy(alpha = 0.14f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.SimCard,
+                        contentDescription = "Robi",
+                        tint = RobiAccent,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Robi Balance Unavailable",
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = "Temporarily disabled",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = RobiAccent
+                    )
+                }
+            }
+            Text(
+                text = "Robi balance sync is currently unavailable because OTP verification is not working. It will be enabled again in a future update.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
         }
     }
 }

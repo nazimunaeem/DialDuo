@@ -125,8 +125,14 @@ object SimCallManager {
     fun hasActiveCall(): Boolean {
         val session = _callSession.value
         val hasTrackedLive = trackedCalls.keys.any(::isCallLive)
-        return (hasTrackedLive || session != null) && session != null && session.state != CallState.DISCONNECTED
+        return (hasTrackedLive || session != null) &&
+            session != null &&
+            session.state != CallState.DISCONNECTED &&
+            session.state != CallState.IDLE
     }
+
+    fun hasLiveTelecomCall(): Boolean =
+        inCallService != null && trackedCalls.keys.any(::isCallLive)
 
     fun recordPendingOutgoing(number: String, handle: PhoneAccountHandle) {
         pendingOutgoingNumber = number
@@ -163,11 +169,6 @@ object SimCallManager {
         CallPresentationTracker.onCallStarted(
             session = previewSession,
             isMainActivityForeground = AppState.isMainActivityActive
-        )
-        showCallNotificationStatic(
-            context = ctx,
-            callerName = previewSession.remoteDisplayName,
-            callId = callId
         )
         pendingPreviewWatchdogJob = scope.launch {
             delay(8_000L)
@@ -484,17 +485,27 @@ object SimCallManager {
                     _pendingAccountSelection.value = null
                     wakeLockManager?.releaseWakeLock()
                     cancelIncomingNotification(ctx)
-                    currentSession?.let {
+                    activeCallStartTime = 0L
+                    val endedSession = currentSession?.takeIf {
+                        it.state != CallState.DISCONNECTED && it.state != CallState.IDLE
+                    }?.copy(state = CallState.DISCONNECTED)
+                    if (endedSession != null) {
+                        _callSession.value = endedSession
+                    }
+                    (endedSession ?: currentSession)?.let {
                         CallPresentationTracker.onCallEndedCleanup(CallPresentationTracker.callKeyFor(it))
                     }
-                    activeCallStartTime = 0L
                     scope.launch {
-                        delay(220)
+                        delay(180)
                         synchronized(clearLock) {
                             if (trackedCalls.keys.none(::isCallLive)) {
-                                _callSession.value = null
-                                _simConferenceState.value = ConferenceUiState()
+                                trackedCalls.values.toList().forEach { entry ->
+                                    try { entry.call.unregisterCallback(entry.callback) } catch (_: Throwable) {}
+                                }
                                 trackedCalls.clear()
+                                _simConferenceState.value = ConferenceUiState()
+                                _callSession.value = null
+                                resetAudioState()
                             }
                         }
                     }

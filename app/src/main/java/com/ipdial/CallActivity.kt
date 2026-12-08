@@ -14,39 +14,18 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.CallEnd
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import com.ipdial.ui.screens.hideSoftKeyboard
 import androidx.lifecycle.lifecycleScope
@@ -65,13 +44,10 @@ import com.ipdial.service.sim.SimCallManager
 import com.ipdial.ui.SipViewModel
 import com.ipdial.ui.screens.CallScreen
 import com.ipdial.ui.screens.IncomingCallScreen
-import com.ipdial.ui.theme.EndRed
-import com.ipdial.ui.theme.GlassBlurredSurfaceBackdrop
 import com.ipdial.ui.theme.GlassCallBackdrop
 import com.ipdial.ui.theme.GlassMode
 import com.ipdial.ui.theme.IPDialTheme
 import com.ipdial.ui.theme.LocalGlassMode
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 
@@ -98,15 +74,20 @@ class CallActivity : ComponentActivity() {
     private var latchedUserLeftMidCall = false
     private var latchedCallKey: String? = null
 
+    private fun isSameCallOriginGroup(oldKey: String?, newKey: String, session: CallSession): Boolean {
+        if (oldKey == null || oldKey == newKey) return true
+        if (oldKey.substringBefore(':') != newKey.substringBefore(':')) return false
+        if (oldKey.endsWith(":-1") || newKey.endsWith(":-1")) return true
+        return session.isConference && CallPresentationTracker.isCallHostedInMainActivity(session)
+    }
+
     private fun syncCallOriginLatch(session: CallSession?) {
         if (!isSessionLive(session) || session == null) return
         val key = CallPresentationTracker.callKeyFor(session)
-        val sameTransportOrFirst = latchedCallKey == null ||
-            latchedCallKey == key ||
-            latchedCallKey?.substringBefore(':') == key.substringBefore(':')
-        if (!sameTransportOrFirst) {
+        if (!isSameCallOriginGroup(latchedCallKey, key, session)) {
             latchedStartedFromAppUi = false
             latchedUserLeftMidCall = false
+            initialShowDialpad = false
         }
         latchedCallKey = key
         if (CallPresentationTracker.startedFromAppUi) {
@@ -162,23 +143,12 @@ class CallActivity : ComponentActivity() {
             val fontMultiplier by vm.fontSizeMultiplier.collectAsState()
             val liveSession by vm.callSession.collectAsState()
 
-            var lastSessionSnapshot by remember { mutableStateOf(liveSession) }
-            LaunchedEffect(liveSession) {
-                if (liveSession != null && liveSession?.state != CallState.DISCONNECTED && liveSession?.state != CallState.IDLE) {
-                    lastSessionSnapshot = liveSession
-                    syncCallOriginLatch(liveSession)
-                }
-            }
-
-            // Close CallActivity automatically when no live call remains.
             LaunchedEffect(liveSession?.callId, liveSession?.state) {
                 val cur = liveSession
-                if (cur == null || cur.state == CallState.DISCONNECTED || cur.state == CallState.IDLE) {
-                    delay(if (cur?.state == CallState.DISCONNECTED) 160L else 60L)
-                    val recheck = currentLiveSession()
-                    if (!isSessionLive(recheck)) {
-                        closeCallUiAndRestoreOrigin()
-                    }
+                if (isSessionLive(cur)) {
+                    syncCallOriginLatch(cur)
+                } else if (!isSessionLive(currentLiveSession())) {
+                    closeCallUiAndRestoreOrigin()
                 }
             }
 
@@ -231,10 +201,16 @@ class CallActivity : ComponentActivity() {
                         }
                     }
                     else -> {
-                        val endedLabel = lastSessionSnapshot?.let {
-                            vm.cleanDisplayName(it.remoteDisplayName, it.remoteUri)
-                        }.orEmpty()
-                        CallEndedSurface(displayName = endedLabel)
+                        val glassMode = LocalGlassMode.current
+                        if (glassMode != GlassMode.None) {
+                            GlassCallBackdrop(mode = glassMode)
+                        } else {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(MaterialTheme.colorScheme.background)
+                            )
+                        }
                     }
                 }
 
@@ -258,6 +234,20 @@ class CallActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         finishingCall = false
+        val live = currentLiveSession()
+        if (live != null && isSessionLive(live)) {
+            val newKey = CallPresentationTracker.callKeyFor(live)
+            if (!isSameCallOriginGroup(latchedCallKey, newKey, live)) {
+                latchedStartedFromAppUi = false
+                latchedUserLeftMidCall = false
+                initialShowDialpad = false
+            }
+        } else {
+            latchedStartedFromAppUi = false
+            latchedUserLeftMidCall = false
+            latchedCallKey = null
+            initialShowDialpad = false
+        }
         applyCallWindowFlags(turnScreenOn = IncomingCallPresentationHelper.isCallLaunchAction(intent.action))
         handleCallIntent(intent)
     }
@@ -308,6 +298,9 @@ class CallActivity : ComponentActivity() {
 
     override fun onDestroy() {
         AppState.isCallActivityForeground = false
+        latchedStartedFromAppUi = false
+        latchedUserLeftMidCall = false
+        latchedCallKey = null
         window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         super.onDestroy()
     }
@@ -420,73 +413,5 @@ class CallActivity : ComponentActivity() {
         finishAndRemoveTask()
         @Suppress("DEPRECATION")
         overridePendingTransition(0, 0)
-    }
-}
-
-@Composable
-private fun CallEndedSurface(displayName: String) {
-    val glassMode = LocalGlassMode.current
-    val isGlass = glassMode != GlassMode.None
-    Box(
-        modifier = Modifier.fillMaxSize(),
-        contentAlignment = Alignment.Center
-    ) {
-        if (isGlass) {
-            GlassCallBackdrop(mode = glassMode)
-        } else {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(MaterialTheme.colorScheme.background)
-            )
-        }
-        Box(modifier = Modifier.padding(horizontal = 32.dp)) {
-            if (isGlass) {
-                GlassBlurredSurfaceBackdrop(
-                    shape = MaterialTheme.shapes.extraLarge,
-                    modifier = Modifier.matchParentSize()
-                )
-            }
-            Surface(
-                shape = MaterialTheme.shapes.extraLarge,
-                color = if (isGlass) Color.Transparent else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f)
-            ) {
-                Column(
-                    modifier = Modifier.padding(horizontal = 28.dp, vertical = 24.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(56.dp)
-                            .clip(CircleShape)
-                            .background(EndRed),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.CallEnd,
-                            contentDescription = null,
-                            tint = Color.White,
-                            modifier = Modifier.size(28.dp)
-                        )
-                    }
-                    Spacer(Modifier.height(14.dp))
-                    if (displayName.isNotBlank()) {
-                        Text(
-                            text = displayName,
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Spacer(Modifier.height(4.dp))
-                    }
-                    Text(
-                        text = "Call ended",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-        }
     }
 }

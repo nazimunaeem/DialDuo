@@ -179,7 +179,7 @@ fun BalanceScreen(
             if (myBlSession.isSignedIn) add(BalanceCardEntry.Banglalink(myBlSession))
             teletalkLines.forEach { add(BalanceCardEntry.Teletalk(it)) }
             gpLines.forEach { add(BalanceCardEntry.Grameenphone(it)) }
-            robiLines.forEach { add(BalanceCardEntry.Robi(it)) }
+            // Robi balance temporarily unavailable (OTP verification disabled; codebase preserved)
             sortedAccounts.forEach { add(BalanceCardEntry.Sip(it)) }
         }
     }
@@ -384,7 +384,7 @@ fun BalanceScreen(
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
-                                text = "Tap Add SIM above to connect Cirkle, Banglalink, Teletalk, Grameenphone, or Robi, or add a SIP account to track all balances here.",
+                                text = "Tap Add SIM above to connect Cirkle, Banglalink, Teletalk, or Grameenphone, or add a SIP account to track all balances here.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 textAlign = TextAlign.Center

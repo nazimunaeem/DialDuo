@@ -106,7 +106,9 @@ fun CallScreen(
 ) {
     val liveCallSession by vm.callSession.collectAsState()
     val isEndingCall by vm.isEndingCall.collectAsState()
-    val activeSession = liveCallSession ?: session
+    val activeSession = liveCallSession?.takeUnless {
+        it.state == CallState.DISCONNECTED || it.state == CallState.IDLE
+    } ?: session
     val glassMode = LocalGlassMode.current
     val isGlass = glassMode != GlassMode.None
 
@@ -186,7 +188,20 @@ fun CallScreen(
         resolvedContact?.name ?: vm.cleanDisplayName(activeSession.remoteDisplayName, activeSession.remoteUri)
     }
     val headerSubtitle = if (isForegroundConference) {
-        CallConferencePolicy.formatParticipantNamesSummary(conferenceState.conferenceParticipants)
+        val participantLabels = conferenceState.conferenceParticipants.map { leg ->
+            val cleanedNum = vm.cleanUri(leg.remoteUri)
+            val matched = if (cleanedNum.count { it.isDigit() } >= 3) {
+                vm.findContactByNumber(cleanedNum, contacts)
+            } else null
+            matched?.name
+                ?: vm.cleanDisplayName(leg.remoteDisplayName, leg.remoteUri).ifBlank { cleanedNum }
+                    .ifBlank { "Participant" }
+        }
+        when {
+            participantLabels.isEmpty() -> ""
+            participantLabels.size <= 2 -> participantLabels.joinToString(", ")
+            else -> "${participantLabels[0]}, ${participantLabels[1]} +${participantLabels.size - 2}"
+        }
     } else {
         vm.cleanUri(activeSession.remoteUri)
     }
@@ -210,7 +225,6 @@ fun CallScreen(
     val view = LocalView.current
 
     var showDialpad by remember(activeSession.callId) { mutableStateOf(initialShowDialpad) }
-    var showMoreControls by remember(activeSession.callId) { mutableStateOf(false) }
     var showAddCallerSheet by remember(activeSession.callId) { mutableStateOf(false) }
     var showParticipantsSheet by remember(activeSession.callId) { mutableStateOf(false) }
     LaunchedEffect(conferenceState.conferenceParticipants.size) {
@@ -257,7 +271,8 @@ fun CallScreen(
     LaunchedEffect(activeSession.callId) {
         while (liveCallSession?.state != CallState.CONFIRMED) {
             delay(200)
-            if (liveCallSession == null) return@LaunchedEffect
+            val cur = liveCallSession
+            if (cur == null || cur.state == CallState.DISCONNECTED || cur.state == CallState.IDLE) return@LaunchedEffect
         }
         var fallbackStartMs = com.ipdial.service.activeCallStartTime
         if (fallbackStartMs <= 0L) {
@@ -349,17 +364,6 @@ fun CallScreen(
                     verticalArrangement = Arrangement.Center,
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    if (conferenceState.secondaryHeldLeg != null) {
-                        SecondaryHeldCallPill(
-                            conferenceState = conferenceState,
-                            cleanUri = { vm.cleanUri(it) },
-                            cleanDisplayName = { n, u -> vm.cleanDisplayName(n, u) },
-                            photoMode = showFullScreenPhoto,
-                            onSwap = { vm.swapCalls() },
-                            onMerge = { vm.mergeCalls() },
-                            modifier = Modifier.padding(bottom = 8.dp)
-                        )
-                    }
                     CallHeader(
                         displayName = displayName,
                         number = headerSubtitle,
@@ -384,6 +388,17 @@ fun CallScreen(
                         photoMode = showFullScreenPhoto,
                         compact = true
                     )
+                    if (conferenceState.secondaryHeldLeg != null) {
+                        Spacer(Modifier.height(8.dp))
+                        SecondaryHeldCallPill(
+                            conferenceState = conferenceState,
+                            cleanUri = { vm.cleanUri(it) },
+                            cleanDisplayName = { n, u -> vm.cleanDisplayName(n, u) },
+                            photoMode = showFullScreenPhoto,
+                            onSwap = { vm.swapCalls() },
+                            onMerge = { vm.mergeCalls() }
+                        )
+                    }
                     conferenceState.callWaitingLeg?.let { waitingLeg ->
                         Spacer(Modifier.height(8.dp))
                         CallWaitingBanner(
@@ -416,8 +431,6 @@ fun CallScreen(
                                 session = activeSession,
                                 isActive = isActive,
                                 showDialpad = showDialpad,
-                                showMore = showMoreControls,
-                                onToggleMore = { showMoreControls = !showMoreControls },
                                 audioDeviceMode = audioDeviceMode,
                                 hasBluetoothDevice = hasBluetoothDevice,
                                 photoMode = showFullScreenPhoto,
@@ -427,17 +440,12 @@ fun CallScreen(
                                 onToggleDialpad = { showDialpad = !showDialpad },
                                 onMute = { vm.toggleMute() },
                                 onAddCall = { showAddCallerSheet = true },
-                                onMerge = { vm.mergeCalls() },
-                                onSwap = { vm.swapCalls() },
-                                onManageParticipants = { showParticipantsSheet = true },
                                 compact = true
                             )
                         } else {
                             CallControls(
                                 session = activeSession,
                                 isActive = isActive,
-                                showMore = showMoreControls,
-                                onToggleMore = { showMoreControls = !showMoreControls },
                                 onSpeaker = { vm.cycleAudioDevice() },
                                 onHold = { vm.toggleHold() },
                                 audioDeviceMode = audioDeviceMode,
@@ -445,9 +453,6 @@ fun CallScreen(
                                 photoMode = showFullScreenPhoto,
                                 conferenceState = conferenceState,
                                 onAddCall = { showAddCallerSheet = true },
-                                onMerge = { vm.mergeCalls() },
-                                onSwap = { vm.swapCalls() },
-                                onManageParticipants = { showParticipantsSheet = true },
                                 compact = true
                             )
                         }
@@ -485,17 +490,6 @@ fun CallScreen(
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Spacer(Modifier.height(if (useCompactPortrait) 6.dp else 12.dp))
-                if (conferenceState.secondaryHeldLeg != null) {
-                    SecondaryHeldCallPill(
-                        conferenceState = conferenceState,
-                        cleanUri = { vm.cleanUri(it) },
-                        cleanDisplayName = { n, u -> vm.cleanDisplayName(n, u) },
-                        photoMode = showFullScreenPhoto,
-                        onSwap = { vm.swapCalls() },
-                        onMerge = { vm.mergeCalls() }
-                    )
-                    Spacer(Modifier.height(8.dp))
-                }
                 CallHeader(
                     displayName = displayName,
                     number = headerSubtitle,
@@ -520,6 +514,17 @@ fun CallScreen(
                     photoMode = showFullScreenPhoto,
                     compact = useCompactPortrait
                 )
+                if (conferenceState.secondaryHeldLeg != null) {
+                    Spacer(Modifier.height(8.dp))
+                    SecondaryHeldCallPill(
+                        conferenceState = conferenceState,
+                        cleanUri = { vm.cleanUri(it) },
+                        cleanDisplayName = { n, u -> vm.cleanDisplayName(n, u) },
+                        photoMode = showFullScreenPhoto,
+                        onSwap = { vm.swapCalls() },
+                        onMerge = { vm.mergeCalls() }
+                    )
+                }
 
                 conferenceState.callWaitingLeg?.let { waitingLeg ->
                     Spacer(Modifier.height(10.dp))
@@ -547,8 +552,6 @@ fun CallScreen(
                             session = activeSession,
                             isActive = isActive,
                             showDialpad = showDialpad,
-                            showMore = showMoreControls,
-                            onToggleMore = { showMoreControls = !showMoreControls },
                             audioDeviceMode = audioDeviceMode,
                             hasBluetoothDevice = hasBluetoothDevice,
                             photoMode = showFullScreenPhoto,
@@ -558,17 +561,12 @@ fun CallScreen(
                             onToggleDialpad = { showDialpad = !showDialpad },
                             onMute = { vm.toggleMute() },
                             onAddCall = { showAddCallerSheet = true },
-                            onMerge = { vm.mergeCalls() },
-                            onSwap = { vm.swapCalls() },
-                            onManageParticipants = { showParticipantsSheet = true },
                             compact = useCompactPortrait
                         )
                     } else {
                         CallControls(
                             session = activeSession,
                             isActive = isActive,
-                            showMore = showMoreControls,
-                            onToggleMore = { showMoreControls = !showMoreControls },
                             onSpeaker = { vm.cycleAudioDevice() },
                             onHold = { vm.toggleHold() },
                             audioDeviceMode = audioDeviceMode,
@@ -576,9 +574,6 @@ fun CallScreen(
                             photoMode = showFullScreenPhoto,
                             conferenceState = conferenceState,
                             onAddCall = { showAddCallerSheet = true },
-                            onMerge = { vm.mergeCalls() },
-                            onSwap = { vm.swapCalls() },
-                            onManageParticipants = { showParticipantsSheet = true },
                             compact = useCompactPortrait
                         )
                     }
@@ -783,7 +778,7 @@ private fun CallHeader(
             Text(
                 text = headerSpec.primaryText,
                 style = MaterialTheme.typography.headlineSmall.copy(
-                    fontWeight = FontWeight.SemiBold,
+                    fontWeight = if (isConference) FontWeight.Bold else FontWeight.SemiBold,
                     shadow = textShadow
                 ),
                 color = textColor,
@@ -794,9 +789,12 @@ private fun CallHeader(
             if (headerSpec.showSecondaryNumber) {
                 Text(
                     number,
-                    style = MaterialTheme.typography.bodyMedium.copy(shadow = textShadow),
-                    color = subtitleColor,
-                    maxLines = 1,
+                    style = MaterialTheme.typography.bodyMedium.copy(
+                        fontWeight = if (isConference) FontWeight.Bold else FontWeight.Normal,
+                        shadow = textShadow
+                    ),
+                    color = if (isConference) textColor else subtitleColor,
+                    maxLines = if (isConference) 2 else 1,
                     overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                     textAlign = TextAlign.Center
                 )
@@ -850,8 +848,8 @@ private fun CallHeader(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    if (hasHdBadge) {
-                        HdAudioBadge(label = hdBadgeLabel!!, photoMode = photoMode)
+                    if (!hdBadgeLabel.isNullOrBlank()) {
+                        HdAudioBadge(label = hdBadgeLabel, photoMode = photoMode)
                     }
                     PulsingStateLabel(
                         state = state,

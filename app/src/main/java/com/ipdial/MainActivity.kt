@@ -334,7 +334,8 @@ class MainActivity : ComponentActivity() {
         AppState.isMainActivityStarted = false
         super.onStop()
         val callUiBusy = AppState.isCallActivityForeground ||
-            com.ipdial.service.CallPresentationTracker.isCallUiLaunching()
+            com.ipdial.service.CallPresentationTracker.isCallUiLaunching() ||
+            com.ipdial.service.CallPresentationTracker.isOutgoingPreparationPending()
         if (com.ipdial.service.CallPresentationPolicy.shouldMarkMainLeftToBackground(
                 isChangingConfigurations = isChangingConfigurations,
                 isCallUiActiveOrLaunching = callUiBusy
@@ -546,7 +547,9 @@ class MainActivity : ComponentActivity() {
             !isScheduledAlertPresentationActive(intent.action)
         ) {
             leftAppToBackground = false
-            reopenTick.value += 1
+            if (!com.ipdial.service.CallPresentationTracker.consumeSuppressMainReopen()) {
+                reopenTick.value += 1
+            }
         }
         if (com.ipdial.service.IncomingCallPresentationHelper.isCallLaunchAction(intent.action) ||
             isScheduledAlertPresentationActive(intent.action)
@@ -988,6 +991,15 @@ fun IPDialApp(
             if (active == null || active.state == CallState.DISCONNECTED || active.state == CallState.IDLE) {
                 lastOpenedCallId = -1
             }
+        }
+    }
+
+    LaunchedEffect(inAppCallVisible, callSession?.state) {
+        if (!inAppCallVisible &&
+            (callSession == null || callSession?.state == CallState.DISCONNECTED || callSession?.state == CallState.IDLE)
+        ) {
+            kotlinx.coroutines.delay(220)
+            lastHostedSession = null
         }
     }
 

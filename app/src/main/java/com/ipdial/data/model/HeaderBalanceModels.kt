@@ -133,27 +133,7 @@ object HeaderBalanceResolver {
             )
         }
 
-        robiLines.forEach { line ->
-            val summary = robiStates[line.id]?.summary
-            val number = CirkleBalanceParser.formatMsisdnDisplay(line.msisdn)
-            val sourceId = "robi:${line.id}"
-            add(
-                HeaderBalanceSourceGroup(
-                    sourceId = sourceId,
-                    title = "Robi",
-                    shortTag = "RB",
-                    subtitle = number,
-                    accentHex = ACCENT_ROBI,
-                    isSim = true,
-                    items = listOf(
-                        option(sourceId, "Robi", "RB", HeaderBalanceMetric.MAIN, summary?.mainBalanceDisplay ?: "—", ACCENT_ROBI, isSim = true),
-                        option(sourceId, "Robi", "RB", HeaderBalanceMetric.DATA, summary?.internetBalanceDisplay ?: "—", ACCENT_ROBI, isSim = true),
-                        option(sourceId, "Robi", "RB", HeaderBalanceMetric.MIN, summary?.voiceBalanceDisplay ?: "—", ACCENT_ROBI, isSim = true),
-                        option(sourceId, "Robi", "RB", HeaderBalanceMetric.SMS, summary?.smsBalanceDisplay ?: "—", ACCENT_ROBI, isSim = true),
-                    )
-                )
-            )
-        }
+        // Robi balance temporarily unavailable (OTP verification disabled; codebase preserved)
 
         cirkleLines.forEach { line ->
             val summary = cirkleStates[line.id]?.summary

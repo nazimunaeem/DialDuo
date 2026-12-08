@@ -280,8 +280,8 @@ fun IncomingCallScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    if (hasHdBadge) {
-                        HdAudioBadge(label = hdBadgeLabel!!, photoMode = true)
+                    if (!hdBadgeLabel.isNullOrBlank()) {
+                        HdAudioBadge(label = hdBadgeLabel, photoMode = true)
                     }
                     PulsingStateLabel(
                         state = CallState.INCOMING,

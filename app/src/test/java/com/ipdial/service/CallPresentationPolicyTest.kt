@@ -567,4 +567,90 @@ class CallPresentationPolicyTest {
         )
         assertFalse(CallPresentationTracker.startedFromAppUi)
     }
+
+    @Test
+    fun tracker_systemHandoffSuppressesReopenWithoutLeakingOutgoingPreparation() {
+        CallPresentationTracker.onCallEndedCleanup()
+        CallPresentationTracker.prepareOutgoingCallFromMainApp(nowMs = 1_000L)
+        assertTrue(CallPresentationTracker.isOutgoingPreparationPending(nowMs = 1_200L))
+
+        // Non-default-dialer hands off to system Phone -> suppress next MainActivity reopen
+        // and clear outgoing preparation so future external calls don't inherit app origin.
+        CallPresentationTracker.markOutgoingSystemHandoffFromMainApp()
+        assertFalse(CallPresentationTracker.isOutgoingPreparationPending(nowMs = 1_200L))
+        assertTrue(CallPresentationTracker.consumeSuppressMainReopen())
+        assertFalse(CallPresentationTracker.consumeSuppressMainReopen())
+
+        val externalIncoming = CallSession(
+            callId = 701,
+            direction = CallDirection.INCOMING,
+            state = CallState.INCOMING,
+            transport = CallTransport.SIM
+        )
+        CallPresentationTracker.onCallStarted(externalIncoming, isMainActivityForeground = false, nowMs = 1_300L)
+        assertFalse(CallPresentationTracker.startedFromAppUi)
+        CallPresentationTracker.onCallEndedCleanup()
+    }
+
+    @Test
+    fun tracker_inAppSimCallThenExternalIncomingSimCallNeverLeaksOrigin() {
+        val inAppSim = CallSession(
+            callId = 801,
+            direction = CallDirection.OUTGOING,
+            state = CallState.CONFIRMED,
+            transport = CallTransport.SIM
+        )
+        val externalIncomingSim = CallSession(
+            callId = 802,
+            direction = CallDirection.INCOMING,
+            state = CallState.INCOMING,
+            transport = CallTransport.SIM
+        )
+        CallPresentationTracker.onCallEndedCleanup()
+        CallPresentationTracker.prepareOutgoingCallFromMainApp()
+        CallPresentationTracker.onCallStarted(inAppSim, isMainActivityForeground = true)
+        assertTrue(CallPresentationTracker.isCallHostedInMainActivity(inAppSim))
+
+        // In-app SIM call hangs up (without CallActivity ever consuming lastEndedStartedFromAppUi)
+        CallPresentationTracker.onCallEndedCleanup(CallPresentationTracker.callKeyFor(inAppSim))
+
+        // Later, user is in another app and receives an external incoming SIM call
+        CallPresentationTracker.onCallStarted(externalIncomingSim, isMainActivityForeground = false)
+        assertFalse(CallPresentationTracker.startedFromAppUi)
+        assertFalse(CallPresentationTracker.isCallHostedInMainActivity(externalIncomingSim))
+
+        // External call ends -> CallActivity must NOT bring MainActivity to front
+        CallPresentationTracker.onCallEndedCleanup(CallPresentationTracker.callKeyFor(externalIncomingSim))
+        val (shouldReturnToApp, _) = CallPresentationTracker.consumeEndedCallReturnOrigin(
+            CallPresentationTracker.callKeyFor(externalIncomingSim)
+        )
+        assertFalse(shouldReturnToApp)
+    }
+
+    @Test
+    fun ongoingCallService_onlyAcceptsLiveNonRingingSimCalls() {
+        val activeSim = CallSession(
+            callId = 901,
+            direction = CallDirection.OUTGOING,
+            state = CallState.CONFIRMED,
+            transport = CallTransport.SIM
+        )
+        assertTrue(com.ipdial.service.sim.SimOngoingCallService.shouldAcceptOngoingServiceStart(activeSim))
+        assertFalse(
+            com.ipdial.service.sim.SimOngoingCallService.shouldAcceptOngoingServiceStart(
+                activeSim.copy(state = CallState.DISCONNECTED)
+            )
+        )
+        assertFalse(
+            com.ipdial.service.sim.SimOngoingCallService.shouldAcceptOngoingServiceStart(
+                activeSim.copy(direction = CallDirection.INCOMING, state = CallState.INCOMING)
+            )
+        )
+        assertFalse(
+            com.ipdial.service.sim.SimOngoingCallService.shouldAcceptOngoingServiceStart(
+                activeSim.copy(transport = CallTransport.SIP)
+            )
+        )
+        assertFalse(com.ipdial.service.sim.SimOngoingCallService.shouldAcceptOngoingServiceStart(null))
+    }
 }
