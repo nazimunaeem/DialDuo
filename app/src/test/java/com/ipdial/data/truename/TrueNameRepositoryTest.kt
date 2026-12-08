@@ -105,4 +105,53 @@ class TrueNameRepositoryTest {
         assertEquals("T Rahim Uddin", TrueNameUtils.formatTrueNameDisplay(restored.callerName))
         assertEquals("", TrueNameUtils.formatTrueNameDisplay("   "))
     }
+
+    @Test
+    fun selectUnknownHandlesForPrefetch_filtersContactsCachedFailedNonPhoneAndDuplicates() {
+        val visible = listOf(
+            "01711111111",                          // Saved contact -> skip
+            "sip:+8801722222222@pbx.example.com",   // Cached TrueName -> skip
+            "01733333333",                          // Recently attempted -> skip
+            "sip:support@example.com",              // Non-phone SIP URI -> skip
+            "101",                                  // Short code -> skip
+            "01744444444",                          // Eligible #1
+            "sip:+8801744444444@sip.amarip.net",    // Duplicate canonical key of #1 -> skip
+            "+8801855555555"                        // Eligible #2
+        )
+
+        val selected = TrueNameRepository.selectUnknownHandlesForPrefetch(
+            visibleHandles = visible,
+            countryIso = "BD",
+            isLoggedIn = true,
+            autoLookupEnabled = true,
+            isContact = { it.contains("1711111111") },
+            isCached = { it.contains("1722222222") },
+            isRecentlyAttempted = { it.contains("1733333333") }
+        )
+
+        assertEquals(listOf("01744444444", "+8801855555555"), selected)
+
+        assertTrue(
+            TrueNameRepository.selectUnknownHandlesForPrefetch(
+                visibleHandles = visible,
+                countryIso = "BD",
+                isLoggedIn = false,
+                autoLookupEnabled = true,
+                isContact = { false },
+                isCached = { false },
+                isRecentlyAttempted = { false }
+            ).isEmpty()
+        )
+        assertTrue(
+            TrueNameRepository.selectUnknownHandlesForPrefetch(
+                visibleHandles = visible,
+                countryIso = "BD",
+                isLoggedIn = true,
+                autoLookupEnabled = false,
+                isContact = { false },
+                isCached = { false },
+                isRecentlyAttempted = { false }
+            ).isEmpty()
+        )
+    }
 }

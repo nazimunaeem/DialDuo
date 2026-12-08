@@ -100,6 +100,9 @@ import com.ipdial.data.truename.TrueNameOtpVerifyResult
 import com.ipdial.data.truename.TrueNameRepository
 import com.ipdial.data.truename.TrueNameSessionState
 import com.ipdial.data.truename.TrueNameUtils
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import com.ipdial.service.MockIncomingCallManager
 import com.ipdial.service.SipAudioController
 import com.ipdial.service.SipEngine
@@ -855,6 +858,79 @@ class SipViewModel @JvmOverloads constructor(
             withContext(Dispatchers.Main) {
                 _trueNameLookupState.value = TrueNameLookupState.Idle
                 Toast.makeText(getApplication(), "TrueName cache cleared", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    private val historyPrefetchMutex = Mutex()
+    private var latestVisibleHistoryHandles: List<String> = emptyList()
+    private var historyPrefetchJob: Job? = null
+
+    fun prefetchTrueNamesForHistory(visibleHandles: List<String>) {
+        if (visibleHandles.isEmpty()) return
+        val sessionState = trueNameRepo.sessionState.value
+        if (!sessionState.isLoggedIn || !sessionState.autoLookupEnabled) return
+
+        viewModelScope.launch {
+            val shouldStartWorker = historyPrefetchMutex.withLock {
+                val filtered = TrueNameRepository.selectUnknownHandlesForPrefetch(
+                    visibleHandles = visibleHandles,
+                    countryIso = sessionState.countryIso,
+                    isLoggedIn = sessionState.isLoggedIn,
+                    autoLookupEnabled = sessionState.autoLookupEnabled,
+                    isContact = { handle -> findContactByNumber(cleanUri(handle)) != null },
+                    isCached = { handle -> resolveTrueNameCached(handle) != null },
+                    isRecentlyAttempted = { handle -> trueNameRepo.isRecentlyAttemptedInSession(handle) }
+                )
+                latestVisibleHistoryHandles = filtered
+                if (filtered.isEmpty() || historyPrefetchJob?.isActive == true) {
+                    false
+                } else {
+                    historyPrefetchJob = launch(Dispatchers.IO) {
+                        runHistoryTrueNamePrefetchLoop()
+                    }
+                    true
+                }
+            }
+            if (!shouldStartWorker) return@launch
+        }
+    }
+
+    private suspend fun runHistoryTrueNamePrefetchLoop() {
+        while (true) {
+            val nextHandle = historyPrefetchMutex.withLock {
+                val sessionState = trueNameRepo.sessionState.value
+                if (!sessionState.isLoggedIn || !sessionState.autoLookupEnabled) {
+                    latestVisibleHistoryHandles = emptyList()
+                    historyPrefetchJob = null
+                    return@withLock null
+                }
+                val candidate = TrueNameRepository.selectUnknownHandlesForPrefetch(
+                    visibleHandles = latestVisibleHistoryHandles,
+                    countryIso = sessionState.countryIso,
+                    isLoggedIn = sessionState.isLoggedIn,
+                    autoLookupEnabled = sessionState.autoLookupEnabled,
+                    isContact = { handle -> findContactByNumber(cleanUri(handle)) != null },
+                    isCached = { handle -> resolveTrueNameCached(handle) != null },
+                    isRecentlyAttempted = { handle -> trueNameRepo.isRecentlyAttemptedInSession(handle) }
+                ).firstOrNull()
+                if (candidate == null) {
+                    historyPrefetchJob = null
+                }
+                candidate
+            } ?: break
+
+            val cleanNum = cleanUri(nextHandle)
+            if (findContactByNumber(cleanNum) == null && lookupDeviceContact(cleanNum) == null) {
+                trueNameRepo.lookupIfUnknownForCall(nextHandle)
+                delay(120L)
+            } else {
+                historyPrefetchMutex.withLock {
+                    val dropKey = TrueNameUtils.canonicalKey(nextHandle, trueNameRepo.sessionState.value.countryIso)
+                    latestVisibleHistoryHandles = latestVisibleHistoryHandles.filterNot {
+                        TrueNameUtils.canonicalKey(it, trueNameRepo.sessionState.value.countryIso) == dropKey
+                    }
+                }
             }
         }
     }

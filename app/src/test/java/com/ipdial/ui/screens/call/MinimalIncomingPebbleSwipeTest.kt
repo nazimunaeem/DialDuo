@@ -1,8 +1,10 @@
 package com.ipdial.ui.screens.call
 
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.unit.Velocity
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -52,5 +54,54 @@ class MinimalIncomingPebbleSwipeTest {
         assertEquals(30f, opposite.x, 0.01f)
         assertEquals(30f, opposite.y, 0.01f)
         assertFalse(shouldTriggerPebbleSwipe(resolvePebbleAnswerSwipeDistance(opposite), threshold))
+    }
+
+    @Test
+    fun pebbleSwipeTriggersOnFastDirectionalFlickAfterMinDistance() {
+        val threshold = 140f
+        val minFlickDist = 60f
+        val velocityThreshold = 1200f
+
+        val declineFlickVel = resolvePebbleDeclineSwipeVelocity(Velocity(950f, -950f))
+        assertTrue(
+            shouldTriggerPebbleSwipeOrFlick(
+                distancePx = 75f,
+                thresholdPx = threshold,
+                directionalVelocityPxPerSec = declineFlickVel,
+                velocityThresholdPxPerSec = velocityThreshold,
+                minFlickDistancePx = minFlickDist
+            )
+        )
+
+        val answerFlickVel = resolvePebbleAnswerSwipeVelocity(Velocity(-1300f, -200f))
+        assertTrue(
+            shouldTriggerPebbleSwipeOrFlick(
+                distancePx = 70f,
+                thresholdPx = threshold,
+                directionalVelocityPxPerSec = answerFlickVel,
+                velocityThresholdPxPerSec = velocityThreshold,
+                minFlickDistancePx = minFlickDist
+            )
+        )
+
+        // Micro-tap below minFlickDistance must never trigger even with high velocity
+        assertFalse(
+            shouldTriggerPebbleSwipeOrFlick(
+                distancePx = 20f,
+                thresholdPx = threshold,
+                directionalVelocityPxPerSec = 2500f,
+                velocityThresholdPxPerSec = velocityThreshold,
+                minFlickDistancePx = minFlickDist
+            )
+        )
+
+        // Wrong-direction velocity returns zero directional speed
+        assertEquals(0f, resolvePebbleDeclineSwipeVelocity(Velocity(-900f, 800f)), 0.01f)
+        assertEquals(0f, resolvePebbleAnswerSwipeVelocity(Velocity(900f, 800f)), 0.01f)
+    }
+
+    @Test
+    fun createPebbleSwipeDeclineShape_constructsCleanRoundedShape() {
+        assertNotNull(createPebbleSwipeDeclineShape(105f))
     }
 }

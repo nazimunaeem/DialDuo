@@ -18,7 +18,8 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -31,7 +32,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -50,10 +50,12 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -65,6 +67,8 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
@@ -75,6 +79,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
@@ -93,6 +98,7 @@ import com.ipdial.ui.theme.LocalIsDarkTheme
 import com.ipdial.ui.theme.glassColoredButtonContentColor
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.hypot
 
@@ -121,26 +127,51 @@ internal val MinimalDeclineBlobShape = GenericShape { size, _ ->
 }
 
 /**
- * Pebble Swipe decline shape with crisp angular left-up and left-bottom corners.
- * While ringing, [unseenPx] sits off-screen past the left and bottom edges so the
- * bottom-left corner stays solidly filled red; swiping up-and-right brings the
- * unseen angular corners into view.
+ * Pebble Swipe decline shape matching Pebble Tap's smooth organic curvature with rounded
+ * top-left and bottom-left corners. While ringing, [unseenPx] sits off-screen past the
+ * left and bottom edges so the bottom-left corner stays solidly filled; swiping up-and-right
+ * glides those rounded organic corners cleanly into view.
  */
 internal fun createPebbleSwipeDeclineShape(unseenPx: Float): GenericShape = GenericShape { size, _ ->
     val w = size.width
     val h = size.height
     val u = unseenPx.coerceAtLeast(1f)
-    val leftUpY = (h * 0.20f).coerceAtLeast(u * 1.45f).coerceAtMost(h * 0.42f)
-    val topShoulderX = (w * 0.24f).coerceAtLeast(u * 1.45f).coerceAtMost(w * 0.42f)
-    val bottomShoulderX = (u * 1.40f).coerceAtLeast(w * 0.18f).coerceAtMost(w * 0.36f)
-    val leftBottomY = (h - u * 1.40f).coerceAtMost(h * 0.84f).coerceAtLeast(leftUpY + u * 0.55f)
+    val leftTopY = (h * 0.34f).coerceIn(u * 1.05f, h * 0.44f)
+    val leftBottomY = (h * 0.64f).coerceIn(leftTopY + h * 0.12f, h - u * 1.05f)
+    val topApexX = maxOf(u * 1.75f, w * 0.34f).coerceAtMost(w * 0.48f)
+    val bottomApexX = maxOf(u * 1.65f, w * 0.30f).coerceAtMost(w * 0.46f)
 
-    moveTo(0f, leftUpY)
-    lineTo(topShoulderX, 0f)
-    cubicTo(w * 0.52f, h * 0.02f, w * 0.78f, h * 0.22f, w * 0.92f, h * 0.44f)
-    cubicTo(w * 1.00f, h * 0.58f, w * 0.98f, h * 0.82f, w * 0.82f, h * 0.95f)
-    cubicTo(w * 0.72f, h, w * 0.52f, h, bottomShoulderX, h)
-    lineTo(0f, leftBottomY)
+    moveTo(0f, leftTopY)
+    cubicTo(
+        0f, leftTopY * 0.28f,
+        topApexX * 0.38f, 0f,
+        topApexX, 0f
+    )
+    cubicTo(
+        w * 0.56f, 0f,
+        w * 0.78f, h * 0.16f,
+        w * 0.92f, h * 0.40f
+    )
+    cubicTo(
+        w * 1.01f, h * 0.56f,
+        w * 0.98f, h * 0.80f,
+        w * 0.84f, h * 0.94f
+    )
+    cubicTo(
+        w * 0.74f, h,
+        w * 0.56f, h,
+        bottomApexX, h
+    )
+    cubicTo(
+        bottomApexX * 0.38f, h,
+        0f, h - (h - leftBottomY) * 0.28f,
+        0f, leftBottomY
+    )
+    cubicTo(
+        0f, leftBottomY - (leftBottomY - leftTopY) * 0.35f,
+        0f, leftTopY + (leftBottomY - leftTopY) * 0.35f,
+        0f, leftTopY
+    )
     close()
 }
 
@@ -190,10 +221,29 @@ internal fun resolvePebbleAnswerSwipeDistance(offset: Offset): Float = hypot(
     (-offset.y).coerceAtLeast(0f)
 )
 
+internal fun resolvePebbleDeclineSwipeVelocity(velocity: Velocity): Float = hypot(
+    velocity.x.coerceAtLeast(0f),
+    (-velocity.y).coerceAtLeast(0f)
+)
+
+internal fun resolvePebbleAnswerSwipeVelocity(velocity: Velocity): Float = hypot(
+    (-velocity.x).coerceAtLeast(0f),
+    (-velocity.y).coerceAtLeast(0f)
+)
+
 internal fun shouldTriggerPebbleSwipe(
     distancePx: Float,
     thresholdPx: Float
 ): Boolean = distancePx >= thresholdPx
+
+internal fun shouldTriggerPebbleSwipeOrFlick(
+    distancePx: Float,
+    thresholdPx: Float,
+    directionalVelocityPxPerSec: Float,
+    velocityThresholdPxPerSec: Float,
+    minFlickDistancePx: Float
+): Boolean = distancePx >= thresholdPx ||
+    (distancePx >= minFlickDistancePx && directionalVelocityPxPerSec >= velocityThresholdPxPerSec)
 
 @Composable
 internal fun MinimalIncomingCallContent(
@@ -254,7 +304,11 @@ internal fun MinimalIncomingCallContent(
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
     val haptics = LocalHapticFeedback.current
-    val swipeThresholdPx = with(density) { 68.dp.toPx() }
+    val currentOnAnswer by rememberUpdatedState(onAnswer)
+    val currentOnDecline by rememberUpdatedState(onDecline)
+    val swipeThresholdPx = with(density) { 56.dp.toPx() }
+    val minFlickDistancePx = with(density) { 28.dp.toPx() }
+    val flickVelocityThresholdPx = with(density) { 520.dp.toPx() }
     val maxDragPx = with(density) { 148.dp.toPx() }
     val maxBackPx = with(density) { 24.dp.toPx() }
 
@@ -266,6 +320,19 @@ internal fun MinimalIncomingCallContent(
     var answerTriggered by remember(swipeToAct) { mutableStateOf(false) }
     var declineHapticSent by remember { mutableStateOf(false) }
     var answerHapticSent by remember { mutableStateOf(false) }
+
+    LaunchedEffect(declineTriggered) {
+        if (declineTriggered) {
+            delay(1500L)
+            declineTriggered = false
+        }
+    }
+    LaunchedEffect(answerTriggered) {
+        if (answerTriggered) {
+            delay(1500L)
+            answerTriggered = false
+        }
+    }
 
     val ringTransition = rememberInfiniteTransition(label = "pebble_ring_anim")
     val answerFloatDp by ringTransition.animateFloat(
@@ -487,6 +554,7 @@ internal fun MinimalIncomingCallContent(
         val declineReady = shouldTriggerPebbleSwipe(declineDistancePx, swipeThresholdPx)
         val declineTint = if (isGlass) glassColoredButtonContentColor(EndRed) else Color.White
 
+        // Visual pebble (translates/scales freely without moving the pointer-input coordinate space)
         Box(
             modifier = Modifier
                 .align(Alignment.BottomStart)
@@ -527,87 +595,16 @@ internal fun MinimalIncomingCallContent(
                     .zIndex(1f)
                     .clip(declineShape)
                     .then(
-                        if (swipeToAct) {
-                            Modifier
-                                .systemGestureExclusion()
-                                .pointerInput(swipeToAct, swipeThresholdPx, maxDragPx, maxBackPx) {
-                                    var currentDragOffset = Offset.Zero
-                                    var snapJob: Job? = null
-                                    detectDragGestures(
-                                        onDragStart = {
-                                            snapJob?.cancel()
-                                            currentDragOffset = Offset.Zero
-                                            isDeclineDragging = true
-                                            declineHapticSent = false
-                                        },
-                                        onDragCancel = {
-                                            isDeclineDragging = false
-                                            declineHapticSent = false
-                                            currentDragOffset = Offset.Zero
-                                            snapJob?.cancel()
-                                            snapJob = scope.launch {
-                                                declineOffset.animateTo(
-                                                    Offset.Zero,
-                                                    spring(dampingRatio = Spring.DampingRatioMediumBouncy)
-                                                )
-                                            }
-                                        },
-                                        onDragEnd = {
-                                            isDeclineDragging = false
-                                            val currentDist = resolvePebbleDeclineSwipeDistance(currentDragOffset)
-                                            val shouldAct = shouldTriggerPebbleSwipe(currentDist, swipeThresholdPx)
-                                            if (shouldAct && !declineTriggered) {
-                                                declineTriggered = true
-                                                onDecline()
-                                            } else {
-                                                declineHapticSent = false
-                                                currentDragOffset = Offset.Zero
-                                                snapJob?.cancel()
-                                                snapJob = scope.launch {
-                                                    declineOffset.animateTo(
-                                                        Offset.Zero,
-                                                        spring(dampingRatio = Spring.DampingRatioMediumBouncy)
-                                                    )
-                                                }
-                                            }
-                                        },
-                                        onDrag = { change, dragAmount ->
-                                            change.consume()
-                                            val target = clampPebbleDeclineOffset(
-                                                currentDragOffset + dragAmount,
-                                                maxDragPx = maxDragPx,
-                                                maxBackPx = maxBackPx
-                                            )
-                                            currentDragOffset = target
-                                            val dist = resolvePebbleDeclineSwipeDistance(target)
-                                            if (shouldTriggerPebbleSwipe(dist, swipeThresholdPx) && !declineHapticSent) {
-                                                declineHapticSent = true
-                                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                            }
-                                            snapJob?.cancel()
-                                            snapJob = scope.launch(start = CoroutineStart.UNDISPATCHED) {
-                                                declineOffset.snapTo(target)
-                                            }
-                                        }
-                                    )
-                                }
-                                .semantics {
-                                    onClick(label = "Swipe up or right to decline call") {
-                                        onDecline()
-                                        true
-                                    }
-                                }
-                        } else {
+                        if (!swipeToAct) {
                             Modifier.clickable(
                                 interactionSource = remember { MutableInteractionSource() },
                                 indication = ripple(color = declineTint),
                                 role = Role.Button,
-                                onClick = onDecline
+                                onClick = currentOnDecline
                             )
-                        }
+                        } else Modifier
                     )
-                    .navigationBarsPadding()
-                    .testTag("incoming_decline_button"),
+                    .then(if (!swipeToAct) Modifier.testTag("incoming_decline_button") else Modifier),
                 contentAlignment = Alignment.Center
             ) {
                 Column(
@@ -615,7 +612,7 @@ internal fun MinimalIncomingCallContent(
                         start = declineUnseenDp,
                         end = 10.dp,
                         top = if (swipeToAct) 4.dp else 12.dp,
-                        bottom = declineUnseenDp
+                        bottom = declineUnseenDp + navBottom
                     ),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center
@@ -658,6 +655,114 @@ internal fun MinimalIncomingCallContent(
             }
         }
 
+        // Stationary Decline gesture overlay (Pebble Swipe only) so finger coordinates never jitter with graphicsLayer
+        if (swipeToAct) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .width(declineWidth + 14.dp)
+                    .height(declineHeight + 14.dp)
+                    .zIndex(3f)
+                    .systemGestureExclusion()
+                    .pointerInput(swipeToAct, swipeThresholdPx, minFlickDistancePx, flickVelocityThresholdPx, maxDragPx, maxBackPx) {
+                        var snapJob: Job? = null
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = false)
+                            down.consume()
+                            snapJob?.cancel()
+                            val velocityTracker = VelocityTracker()
+                            velocityTracker.addPosition(down.uptimeMillis, down.position)
+                            var rawOffset = Offset.Zero
+                            var currentDragOffset = declineOffset.value
+                            var dragStarted = false
+                            val touchSlop = viewConfiguration.touchSlop * 0.65f
+                            isDeclineDragging = true
+                            declineHapticSent = shouldTriggerPebbleSwipe(
+                                resolvePebbleDeclineSwipeDistance(currentDragOffset),
+                                swipeThresholdPx
+                            )
+                            var liftedCleanly = false
+                            try {
+                                val pointerId = down.id
+                                while (true) {
+                                    val event = awaitPointerEvent(PointerEventPass.Main)
+                                    val change = event.changes.firstOrNull { it.id == pointerId }
+                                        ?: event.changes.firstOrNull()
+                                    if (change == null) break
+                                    if (!change.pressed) {
+                                        velocityTracker.addPosition(change.uptimeMillis, change.position)
+                                        change.consume()
+                                        liftedCleanly = true
+                                        break
+                                    }
+                                    val delta = change.positionChange()
+                                    velocityTracker.addPosition(change.uptimeMillis, change.position)
+                                    change.consume()
+                                    if (delta != Offset.Zero) {
+                                        rawOffset += delta
+                                        if (!dragStarted && rawOffset.getDistance() >= touchSlop) {
+                                            dragStarted = true
+                                        }
+                                        val target = clampPebbleDeclineOffset(
+                                            currentDragOffset + delta,
+                                            maxDragPx = maxDragPx,
+                                            maxBackPx = maxBackPx
+                                        )
+                                        currentDragOffset = target
+                                        val dist = resolvePebbleDeclineSwipeDistance(target)
+                                        if (shouldTriggerPebbleSwipe(dist, swipeThresholdPx) && !declineHapticSent) {
+                                            declineHapticSent = true
+                                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        }
+                                        snapJob?.cancel()
+                                        snapJob = scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                                            declineOffset.snapTo(target)
+                                        }
+                                    }
+                                }
+                            } finally {
+                                isDeclineDragging = false
+                                val currentDist = resolvePebbleDeclineSwipeDistance(currentDragOffset)
+                                val flickVel = if (liftedCleanly) {
+                                    resolvePebbleDeclineSwipeVelocity(velocityTracker.calculateVelocity())
+                                } else 0f
+                                val shouldAct = if (liftedCleanly) {
+                                    shouldTriggerPebbleSwipeOrFlick(
+                                        distancePx = currentDist,
+                                        thresholdPx = swipeThresholdPx,
+                                        directionalVelocityPxPerSec = flickVel,
+                                        velocityThresholdPxPerSec = flickVelocityThresholdPx,
+                                        minFlickDistancePx = minFlickDistancePx
+                                    )
+                                } else {
+                                    shouldTriggerPebbleSwipe(currentDist, swipeThresholdPx)
+                                }
+                                if (shouldAct && !declineTriggered) {
+                                    declineTriggered = true
+                                    currentOnDecline()
+                                } else {
+                                    declineHapticSent = false
+                                    snapJob?.cancel()
+                                    snapJob = scope.launch {
+                                        declineOffset.animateTo(
+                                            Offset.Zero,
+                                            spring(dampingRatio = Spring.DampingRatioMediumBouncy)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    .semantics {
+                        onClick(label = "Swipe up or right to decline call") {
+                            currentOnDecline()
+                            true
+                        }
+                    }
+                    .testTag("incoming_decline_button")
+            )
+        }
+
         // Expanding pulse halo behind Green Answer Pebble while ringing in Pebble Swipe mode
         if (swipeToAct && !isAnswerDragging) {
             Box(
@@ -683,6 +788,7 @@ internal fun MinimalIncomingCallContent(
         val answerReady = shouldTriggerPebbleSwipe(answerDistancePx, swipeThresholdPx)
         val answerTint = if (isGlass) glassColoredButtonContentColor(ForestGreen) else Color.White
 
+        // Visual pebble (translates/scales freely without affecting stationary pointer tracking)
         Box(
             modifier = Modifier
                 .align(Alignment.BottomEnd)
@@ -723,86 +829,16 @@ internal fun MinimalIncomingCallContent(
                     .zIndex(1f)
                     .clip(MinimalAnswerPebbleShape)
                     .then(
-                        if (swipeToAct) {
-                            Modifier
-                                .systemGestureExclusion()
-                                .pointerInput(swipeToAct, swipeThresholdPx, maxDragPx, maxBackPx) {
-                                    var currentDragOffset = Offset.Zero
-                                    var snapJob: Job? = null
-                                    detectDragGestures(
-                                        onDragStart = {
-                                            snapJob?.cancel()
-                                            currentDragOffset = Offset.Zero
-                                            isAnswerDragging = true
-                                            answerHapticSent = false
-                                        },
-                                        onDragCancel = {
-                                            isAnswerDragging = false
-                                            answerHapticSent = false
-                                            currentDragOffset = Offset.Zero
-                                            snapJob?.cancel()
-                                            snapJob = scope.launch {
-                                                answerOffset.animateTo(
-                                                    Offset.Zero,
-                                                    spring(dampingRatio = Spring.DampingRatioMediumBouncy)
-                                                )
-                                            }
-                                        },
-                                        onDragEnd = {
-                                            isAnswerDragging = false
-                                            val currentDist = resolvePebbleAnswerSwipeDistance(currentDragOffset)
-                                            val shouldAct = shouldTriggerPebbleSwipe(currentDist, swipeThresholdPx)
-                                            if (shouldAct && !answerTriggered) {
-                                                answerTriggered = true
-                                                onAnswer()
-                                            } else {
-                                                answerHapticSent = false
-                                                currentDragOffset = Offset.Zero
-                                                snapJob?.cancel()
-                                                snapJob = scope.launch {
-                                                    answerOffset.animateTo(
-                                                        Offset.Zero,
-                                                        spring(dampingRatio = Spring.DampingRatioMediumBouncy)
-                                                    )
-                                                }
-                                            }
-                                        },
-                                        onDrag = { change, dragAmount ->
-                                            change.consume()
-                                            val target = clampPebbleAnswerOffset(
-                                                currentDragOffset + dragAmount,
-                                                maxDragPx = maxDragPx,
-                                                maxBackPx = maxBackPx
-                                            )
-                                            currentDragOffset = target
-                                            val dist = resolvePebbleAnswerSwipeDistance(target)
-                                            if (shouldTriggerPebbleSwipe(dist, swipeThresholdPx) && !answerHapticSent) {
-                                                answerHapticSent = true
-                                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                            }
-                                            snapJob?.cancel()
-                                            snapJob = scope.launch(start = CoroutineStart.UNDISPATCHED) {
-                                                answerOffset.snapTo(target)
-                                            }
-                                        }
-                                    )
-                                }
-                                .semantics {
-                                    onClick(label = "Swipe up or left to answer call") {
-                                        onAnswer()
-                                        true
-                                    }
-                                }
-                        } else {
+                        if (!swipeToAct) {
                             Modifier.clickable(
                                 interactionSource = remember { MutableInteractionSource() },
                                 indication = ripple(color = answerTint),
                                 role = Role.Button,
-                                onClick = onAnswer
+                                onClick = currentOnAnswer
                             )
-                        }
+                        } else Modifier
                     )
-                    .testTag("incoming_answer_button"),
+                    .then(if (!swipeToAct) Modifier.testTag("incoming_answer_button") else Modifier),
                 contentAlignment = Alignment.Center
             ) {
                 Column(
@@ -846,6 +882,117 @@ internal fun MinimalIncomingCallContent(
                     }
                 }
             }
+        }
+
+        // Stationary Answer gesture overlay (Pebble Swipe only) with generous hit cushion
+        if (swipeToAct) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(
+                        end = 10.dp,
+                        bottom = (answerBottomOffset - 12.dp).coerceAtLeast(0.dp)
+                    )
+                    .size(answerSize + 24.dp)
+                    .zIndex(3f)
+                    .systemGestureExclusion()
+                    .pointerInput(swipeToAct, swipeThresholdPx, minFlickDistancePx, flickVelocityThresholdPx, maxDragPx, maxBackPx) {
+                        var snapJob: Job? = null
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = false)
+                            down.consume()
+                            snapJob?.cancel()
+                            val velocityTracker = VelocityTracker()
+                            velocityTracker.addPosition(down.uptimeMillis, down.position)
+                            var rawOffset = Offset.Zero
+                            var currentDragOffset = answerOffset.value
+                            var dragStarted = false
+                            val touchSlop = viewConfiguration.touchSlop * 0.65f
+                            isAnswerDragging = true
+                            answerHapticSent = shouldTriggerPebbleSwipe(
+                                resolvePebbleAnswerSwipeDistance(currentDragOffset),
+                                swipeThresholdPx
+                            )
+                            var liftedCleanly = false
+                            try {
+                                val pointerId = down.id
+                                while (true) {
+                                    val event = awaitPointerEvent(PointerEventPass.Main)
+                                    val change = event.changes.firstOrNull { it.id == pointerId }
+                                        ?: event.changes.firstOrNull()
+                                    if (change == null) break
+                                    if (!change.pressed) {
+                                        velocityTracker.addPosition(change.uptimeMillis, change.position)
+                                        change.consume()
+                                        liftedCleanly = true
+                                        break
+                                    }
+                                    val delta = change.positionChange()
+                                    velocityTracker.addPosition(change.uptimeMillis, change.position)
+                                    change.consume()
+                                    if (delta != Offset.Zero) {
+                                        rawOffset += delta
+                                        if (!dragStarted && rawOffset.getDistance() >= touchSlop) {
+                                            dragStarted = true
+                                        }
+                                        val target = clampPebbleAnswerOffset(
+                                            currentDragOffset + delta,
+                                            maxDragPx = maxDragPx,
+                                            maxBackPx = maxBackPx
+                                        )
+                                        currentDragOffset = target
+                                        val dist = resolvePebbleAnswerSwipeDistance(target)
+                                        if (shouldTriggerPebbleSwipe(dist, swipeThresholdPx) && !answerHapticSent) {
+                                            answerHapticSent = true
+                                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        }
+                                        snapJob?.cancel()
+                                        snapJob = scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                                            answerOffset.snapTo(target)
+                                        }
+                                    }
+                                }
+                            } finally {
+                                isAnswerDragging = false
+                                val currentDist = resolvePebbleAnswerSwipeDistance(currentDragOffset)
+                                val flickVel = if (liftedCleanly) {
+                                    resolvePebbleAnswerSwipeVelocity(velocityTracker.calculateVelocity())
+                                } else 0f
+                                val shouldAct = if (liftedCleanly) {
+                                    shouldTriggerPebbleSwipeOrFlick(
+                                        distancePx = currentDist,
+                                        thresholdPx = swipeThresholdPx,
+                                        directionalVelocityPxPerSec = flickVel,
+                                        velocityThresholdPxPerSec = flickVelocityThresholdPx,
+                                        minFlickDistancePx = minFlickDistancePx
+                                    )
+                                } else {
+                                    shouldTriggerPebbleSwipe(currentDist, swipeThresholdPx)
+                                }
+                                if (shouldAct && !answerTriggered) {
+                                    answerTriggered = true
+                                    currentOnAnswer()
+                                } else {
+                                    answerHapticSent = false
+                                    snapJob?.cancel()
+                                    snapJob = scope.launch {
+                                        answerOffset.animateTo(
+                                            Offset.Zero,
+                                            spring(dampingRatio = Spring.DampingRatioMediumBouncy)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    .semantics {
+                        onClick(label = "Swipe up or left to answer call") {
+                            currentOnAnswer()
+                            true
+                        }
+                    }
+                    .testTag("incoming_answer_button")
+            )
         }
     }
 }

@@ -15,6 +15,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -30,20 +31,21 @@ fun TrueNameFlagBadge(
     compact: Boolean = false,
     modifier: Modifier = Modifier
 ) {
-    val containerColor = if (photoMode) {
-        Color.White.copy(alpha = 0.24f)
-    } else {
-        Color(0xFF0A66C2).copy(alpha = 0.16f)
+    val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
+    val containerColor = when {
+        photoMode -> Color(0xFF0057E7)
+        isDark -> Color(0xFF38BDF8)
+        else -> Color(0xFF0052CC)
     }
-    val contentColor = if (photoMode) {
-        Color.White
-    } else {
-        MaterialTheme.colorScheme.primary
+    val contentColor = when {
+        photoMode -> Color.White
+        isDark -> Color(0xFF041524)
+        else -> Color.White
     }
-    val border = if (photoMode) {
-        BorderStroke(1.dp, Color.White.copy(alpha = 0.50f))
-    } else {
-        BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.42f))
+    val border = when {
+        photoMode -> BorderStroke(1.2.dp, Color.White.copy(alpha = 0.90f))
+        isDark -> BorderStroke(1.dp, Color(0xFFE0F2FE).copy(alpha = 0.85f))
+        else -> BorderStroke(1.dp, Color(0xFF003D99))
     }
 
     Surface(
@@ -59,7 +61,7 @@ fun TrueNameFlagBadge(
             style = MaterialTheme.typography.labelSmall.copy(
                 fontSize = if (compact) 10.sp else 12.sp,
                 lineHeight = if (compact) 12.sp else 14.sp,
-                fontWeight = FontWeight.ExtraBold
+                fontWeight = FontWeight.Black
             ),
             color = contentColor,
             maxLines = 1,
@@ -76,24 +78,28 @@ fun TrueNameFlagBadge(
 fun TrueNameAvatarCornerBadge(
     modifier: Modifier = Modifier
 ) {
+    val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
+    val badgeColor = if (isDark) Color(0xFF38BDF8) else Color(0xFF0052CC)
+    val badgeInk = if (isDark) Color(0xFF041524) else Color.White
+
     Surface(
         modifier = modifier
-            .size(18.dp)
+            .size(19.dp)
             .testTag("truename_flag_badge")
             .semantics { contentDescription = "Identified by TrueName" },
         shape = CircleShape,
-        color = Color(0xFF0A66C2),
+        color = badgeColor,
         border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.surface)
     ) {
         Box(contentAlignment = Alignment.Center) {
             Text(
                 text = "T",
                 style = MaterialTheme.typography.labelSmall.copy(
-                    fontSize = 10.sp,
-                    lineHeight = 10.sp,
-                    fontWeight = FontWeight.ExtraBold
+                    fontSize = 11.sp,
+                    lineHeight = 11.sp,
+                    fontWeight = FontWeight.Black
                 ),
-                color = Color.White,
+                color = badgeInk,
                 maxLines = 1,
                 softWrap = false
             )

@@ -205,8 +205,15 @@ class TrueNameRepository private constructor(
         return result
     }
 
+    fun isRecentlyAttemptedInSession(rawHandle: String): Boolean {
+        if (rawHandle.isBlank()) return false
+        val key = TrueNameUtils.canonicalKey(rawHandle, prefs.getCountryIso())
+        val lastAttempt = negativeSessionCacheMs[key] ?: return false
+        return (System.currentTimeMillis() - lastAttempt) < NEGATIVE_CACHE_TTL_MS
+    }
+
     /**
-     * Used during live calls for unknown callers (no saved device contact).
+     * Used during live calls and history scrolling for unknown callers (no saved device contact).
      * Never hits network if disabled, logged out, already cached, or recently attempted.
      */
     suspend fun lookupIfUnknownForCall(rawHandle: String): TrueNameEntry? {
@@ -262,6 +269,30 @@ class TrueNameRepository private constructor(
                     ).also { INSTANCE = it }
                 }
             }
+        }
+
+        internal fun selectUnknownHandlesForPrefetch(
+            visibleHandles: List<String>,
+            countryIso: String,
+            isLoggedIn: Boolean,
+            autoLookupEnabled: Boolean,
+            isContact: (String) -> Boolean,
+            isCached: (String) -> Boolean,
+            isRecentlyAttempted: (String) -> Boolean
+        ): List<String> {
+            if (!isLoggedIn || !autoLookupEnabled || visibleHandles.isEmpty()) return emptyList()
+            val seenCanonicalKeys = LinkedHashSet<String>(visibleHandles.size)
+            val result = ArrayList<String>(visibleHandles.size)
+            for (handle in visibleHandles) {
+                if (!TrueNameUtils.isLookupablePhoneNumber(handle)) continue
+                val canonical = TrueNameUtils.canonicalKey(handle, countryIso)
+                if (!seenCanonicalKeys.add(canonical)) continue
+                if (isContact(handle)) continue
+                if (isCached(handle)) continue
+                if (isRecentlyAttempted(handle)) continue
+                result.add(handle)
+            }
+            return result
         }
 
         internal fun buildCacheIndex(

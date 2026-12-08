@@ -44,7 +44,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -70,6 +72,7 @@ import com.ipdial.ui.screens.cleanUri
 import com.ipdial.ui.theme.GlassMode
 import com.ipdial.ui.theme.LocalGlassMode
 import com.ipdial.ui.theme.glass
+import kotlinx.coroutines.flow.distinctUntilChanged
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -358,26 +361,6 @@ fun HomeScreen(
                 .fillMaxWidth()
                 .weight(1f)
         ) {
-            val historyListState = rememberLazyListState()
-
-            val showSearchContactsInHistory = remember(searchQuery, filteredLog) {
-                searchQuery.isNotBlank() && filteredLog.isEmpty()
-            }
-
-            val searchContacts = remember(contactsState, searchQuery, showSearchContactsInHistory) {
-                if (!showSearchContactsInHistory) emptyList()
-                else {
-                    val digitsQuery = searchQuery.filter { it.isDigit() }
-                    contactsState.filter {
-                        it.name.contains(searchQuery, ignoreCase = true) ||
-                        it.numbers.any { num -> 
-                            num.contains(searchQuery, ignoreCase = true) ||
-                            (digitsQuery.isNotEmpty() && num.filter { d -> d.isDigit() }.contains(digitsQuery))
-                        }
-                    }.sortedBy { it.name.trim().lowercase() }
-                }
-            }
-
             if (isWide && searchQuery.isBlank()) {
                 // Landscape two-pane: favorites on the left, call log on the right
                 Row(Modifier.fillMaxSize()) {
@@ -454,6 +437,7 @@ fun HomeScreen(
                             accounts = accounts,
                             trueNameCacheIndex = trueNameCacheIndex,
                             trueNameCountryIso = trueNameSession.countryIso,
+                            trueNameAutoLookupEnabled = trueNameSession.isLoggedIn && trueNameSession.autoLookupEnabled,
                             showFavoritesInline = false,
                             onShowNumberPicker = { activeContactForNumberPicker = it },
                             onEntryClick = { activeHistoryEntryForDetail = it },
@@ -484,6 +468,7 @@ fun HomeScreen(
                     accounts = accounts,
                     trueNameCacheIndex = trueNameCacheIndex,
                     trueNameCountryIso = trueNameSession.countryIso,
+                    trueNameAutoLookupEnabled = trueNameSession.isLoggedIn && trueNameSession.autoLookupEnabled,
                     showFavoritesInline = true,
                     onShowNumberPicker = { activeContactForNumberPicker = it },
                     onEntryClick = { activeHistoryEntryForDetail = it },
@@ -624,6 +609,7 @@ private fun HomeLogList(
     accounts: List<SipAccount>,
     trueNameCacheIndex: Map<String, com.ipdial.data.truename.TrueNameEntry> = emptyMap(),
     trueNameCountryIso: String = "BD",
+    trueNameAutoLookupEnabled: Boolean = false,
     showFavoritesInline: Boolean,
     onShowNumberPicker: (Contact) -> Unit,
     onEntryClick: (CallLogEntry) -> Unit,
@@ -635,6 +621,52 @@ private fun HomeLogList(
     val context = LocalContext.current
     @Suppress("DEPRECATION")
     val clipboardManager = LocalClipboardManager.current
+
+    val keyToEntry = remember(grouped) {
+        buildMap(grouped.sumOf { it.second.size }) {
+            grouped.forEach { (label, list) ->
+                list.forEach { group ->
+                    put("${label}_${group.mainEntry.id}", group.mainEntry)
+                }
+            }
+        }
+    }
+    val currentKeyToEntry by rememberUpdatedState(keyToEntry)
+    val currentContactLookupMap by rememberUpdatedState(contactLookupMap)
+    val currentCacheIndex by rememberUpdatedState(trueNameCacheIndex)
+    val currentCountryIso by rememberUpdatedState(trueNameCountryIso)
+
+    LaunchedEffect(state, vm, trueNameAutoLookupEnabled) {
+        if (!trueNameAutoLookupEnabled) return@LaunchedEffect
+        snapshotFlow {
+            val map = currentKeyToEntry
+            state.layoutInfo.visibleItemsInfo.mapNotNull { info ->
+                (info.key as? String)?.let { key -> map[key]?.remoteUri }
+            }
+        }
+            .distinctUntilChanged()
+            .collect { visibleHandles ->
+                val contacts = currentContactLookupMap
+                val cache = currentCacheIndex
+                val iso = currentCountryIso
+                val unknownHandles = visibleHandles.filter { rawUri ->
+                    val cleanNumber = cleanUri(rawUri).filter { it.isDigit() }
+                    val contact = if (cleanNumber.isEmpty()) null else {
+                        contacts[cleanNumber]
+                            ?: (10..13).mapNotNull { l ->
+                                if (l < cleanNumber.length) contacts[cleanNumber.takeLast(l)] else null
+                            }.firstOrNull()
+                    }
+                    if (contact != null) return@filter false
+                    val candidateKeys = com.ipdial.data.truename.TrueNameUtils.lookupCandidateKeys(rawUri, iso)
+                    if (candidateKeys.any { cache[it] != null }) return@filter false
+                    com.ipdial.data.truename.TrueNameUtils.isLookupablePhoneNumber(rawUri)
+                }
+                if (unknownHandles.isNotEmpty()) {
+                    vm.prefetchTrueNamesForHistory(unknownHandles)
+                }
+            }
+    }
 
     LazyColumn(
         state = state,
