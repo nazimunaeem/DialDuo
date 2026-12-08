@@ -450,9 +450,9 @@ fun buildFallbackOngoingCallNotification(
 }
 
 fun cancelIncomingNotification(context: Context) {
-    val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-    nm.cancel(NOTIF_ID_INCOMING)
-    nm.cancel(LEGACY_NOTIF_ID_SIM_MINIMIZED_BANNER)
+    val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+    try { nm?.cancel(NOTIF_ID_INCOMING) } catch (_: Throwable) {}
+    try { nm?.cancel(LEGACY_NOTIF_ID_SIM_MINIMIZED_BANNER) } catch (_: Throwable) {}
     com.ipdial.service.sim.SimOngoingCallService.stop(context)
 }
 

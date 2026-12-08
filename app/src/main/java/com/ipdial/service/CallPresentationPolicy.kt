@@ -193,6 +193,8 @@ object CallPresentationTracker {
     @Volatile
     private var lastEndedUserLeftMidCall: Boolean = false
 
+    private val lastEndedHostedKeys = java.util.Collections.synchronizedSet(mutableSetOf<String>())
+
     @Volatile
     private var trackedCallKey: String? = null
 
@@ -256,6 +258,7 @@ object CallPresentationTracker {
         lastEndedCallKey = null
         lastEndedStartedFromAppUi = false
         lastEndedUserLeftMidCall = false
+        lastEndedHostedKeys.clear()
         trackedCallKey = key
         startedFromAppUi = isMainActivityForeground || preparedFromMainApp
         hostedInMainActivity = startedFromAppUi
@@ -314,11 +317,16 @@ object CallPresentationTracker {
         if (trackedCallKey != null) {
             return startedFromAppUi to userLeftCallTaskMidCall
         }
+        val endedKey = lastEndedCallKey
+        val placeholderMatch = callKey != null && endedKey != null &&
+            callKey.substringBefore(':') == endedKey.substringBefore(':') &&
+            (endedKey.endsWith(":-1") || callKey.endsWith(":-1"))
         val matches = lastEndedStartedFromAppUi && (
             callKey == null ||
-                lastEndedCallKey == null ||
-                callKey == lastEndedCallKey ||
-                callKey.substringBefore(':') == lastEndedCallKey?.substringBefore(':')
+                endedKey == null ||
+                callKey == endedKey ||
+                callKey in lastEndedHostedKeys ||
+                placeholderMatch
             )
         val result = if (matches) {
             lastEndedStartedFromAppUi to lastEndedUserLeftMidCall
@@ -328,6 +336,7 @@ object CallPresentationTracker {
         lastEndedCallKey = null
         lastEndedStartedFromAppUi = false
         lastEndedUserLeftMidCall = false
+        lastEndedHostedKeys.clear()
         return result
     }
 
@@ -337,6 +346,8 @@ object CallPresentationTracker {
                 lastEndedCallKey = callKey ?: trackedCallKey
                 lastEndedStartedFromAppUi = startedFromAppUi
                 lastEndedUserLeftMidCall = userLeftCallTaskMidCall
+                lastEndedHostedKeys.clear()
+                lastEndedHostedKeys.addAll(hostedCallKeys)
             }
             trackedCallKey = null
             hostedCallKeys.clear()

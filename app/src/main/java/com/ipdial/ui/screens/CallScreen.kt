@@ -87,6 +87,7 @@ import com.ipdial.ui.screens.call.RedPillEightControls
 import com.ipdial.ui.screens.call.RedPillHangupBar
 import com.ipdial.ui.screens.call.SecondaryHeldCallPill
 import com.ipdial.ui.screens.call.formatDuration
+import com.ipdial.ui.screens.call.resolveFullScreenPhotoHeaderSpec
 import com.ipdial.ui.theme.GlassCallBackdrop
 import com.ipdial.ui.theme.GlassBlurredSurfaceBackdrop
 import com.ipdial.ui.theme.GlassMode
@@ -698,6 +699,12 @@ private fun CallHeader(
         blurRadius = 6f
     ) else null
 
+    val headerSpec = resolveFullScreenPhotoHeaderSpec(
+        photoMode = photoMode,
+        displayName = displayName,
+        number = number
+    )
+
     val headerContent: @Composable () -> Unit = {
         Column(
             verticalArrangement = Arrangement.Center,
@@ -708,9 +715,12 @@ private fun CallHeader(
                 Text(
                     simLabel,
                     style = MaterialTheme.typography.labelLarge.copy(shadow = textShadow),
-                    color = subtitleColor
+                    color = subtitleColor,
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
                 )
-                Spacer(Modifier.height(4.dp))
+                Spacer(Modifier.height(if (photoMode) (if (compact) 4.dp else 6.dp) else 4.dp))
             }
 
             val isGlass = LocalGlassMode.current != GlassMode.None
@@ -768,12 +778,10 @@ private fun CallHeader(
                     }
                 }
                 Spacer(Modifier.height(if (compact) 6.dp else 10.dp))
-            } else {
-                Spacer(Modifier.height(if (compact) 12.dp else 24.dp))
             }
 
             Text(
-                text = displayName,
+                text = headerSpec.primaryText,
                 style = MaterialTheme.typography.headlineSmall.copy(
                     fontWeight = FontWeight.SemiBold,
                     shadow = textShadow
@@ -783,7 +791,7 @@ private fun CallHeader(
                 maxLines = 1,
                 overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
             )
-            if (number.isNotBlank() && displayName != number) {
+            if (headerSpec.showSecondaryNumber) {
                 Text(
                     number,
                     style = MaterialTheme.typography.bodyMedium.copy(shadow = textShadow),
@@ -793,28 +801,47 @@ private fun CallHeader(
                     textAlign = TextAlign.Center
                 )
             }
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(if (photoMode) (if (compact) 4.dp else 6.dp) else 8.dp))
             if (isActive) {
-                Text(
-                    formatDuration(elapsedSeconds),
-                    style = (if (compact) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineMedium).copy(
-                        fontWeight = FontWeight.Bold,
-                        shadow = textShadow
-                    ),
-                    color = textColor
-                )
-                Spacer(Modifier.height(4.dp))
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
+                if (photoMode) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (!hdBadgeLabel.isNullOrBlank()) {
+                            HdAudioBadge(label = hdBadgeLabel, photoMode = true)
+                        }
+                        Text(
+                            text = if (isOnHold) "${formatDuration(elapsedSeconds)} • On Hold" else formatDuration(elapsedSeconds),
+                            style = (if (compact) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineMedium).copy(
+                                fontWeight = FontWeight.Bold,
+                                shadow = textShadow
+                            ),
+                            color = textColor
+                        )
+                    }
+                } else {
                     Text(
-                        if (isOnHold) "On Hold  •  $routeLabel" else "Connected  •  $routeLabel",
-                        style = MaterialTheme.typography.labelMedium.copy(shadow = textShadow),
-                        color = subtitleColor
+                        formatDuration(elapsedSeconds),
+                        style = (if (compact) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineMedium).copy(
+                            fontWeight = FontWeight.Bold,
+                            shadow = textShadow
+                        ),
+                        color = textColor
                     )
-                    if (!hdBadgeLabel.isNullOrBlank()) {
-                        HdAudioBadge(label = hdBadgeLabel, photoMode = photoMode)
+                    Spacer(Modifier.height(4.dp))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            if (isOnHold) "On Hold  •  $routeLabel" else "Connected  •  $routeLabel",
+                            style = MaterialTheme.typography.labelMedium.copy(shadow = textShadow),
+                            color = subtitleColor
+                        )
+                        if (!hdBadgeLabel.isNullOrBlank()) {
+                            HdAudioBadge(label = hdBadgeLabel, photoMode = false)
+                        }
                     }
                 }
             } else {
@@ -835,7 +862,7 @@ private fun CallHeader(
                 }
             }
 
-            if ((isActive && isConference && participantCount >= 2) || isSipTransport) {
+            if (!photoMode && ((isActive && isConference && participantCount >= 2) || isSipTransport)) {
                 Spacer(Modifier.height(8.dp))
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -919,53 +946,57 @@ private fun CallHeader(
     }
 
     val isGlassHeader = LocalGlassMode.current != GlassMode.None
-    if (isGlassHeader) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp)
-        ) {
-            GlassBlurredSurfaceBackdrop(
-                shape = RoundedCornerShape(28.dp),
-                modifier = Modifier.matchParentSize().zIndex(0f),
-                alpha = if (photoMode) 0.58f else 0.78f,
-                fillBlurRadius = 14.dp,
-                edgeBlurRadius = 20.dp
-            )
-            if (photoMode) {
-                Box(
-                    modifier = Modifier
-                        .matchParentSize()
-                        .zIndex(0.25f)
-                        .clip(RoundedCornerShape(28.dp))
-                        .background(Color.Black.copy(alpha = 0.42f))
-                )
-            }
+    when {
+        !headerSpec.showCardContainer -> {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .zIndex(1f)
-                    .padding(horizontal = 20.dp, vertical = if (compact) 12.dp else 20.dp),
+                    .padding(horizontal = 24.dp, vertical = if (compact) 8.dp else 14.dp)
+                    .testTag("call_header_fullscreen_photo"),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 headerContent()
             }
         }
-    } else {
-        Surface(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp),
-            shape = RoundedCornerShape(28.dp),
-            color = if (photoMode) Color.Black.copy(alpha = 0.48f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f),
-            border = if (photoMode) BorderStroke(1.dp, Color.White.copy(alpha = 0.22f)) else null,
-            tonalElevation = if (photoMode) 0.dp else 4.dp
-        ) {
-            Column(
-                modifier = Modifier.padding(horizontal = 20.dp, vertical = if (compact) 12.dp else 20.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
+        isGlassHeader -> {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
             ) {
-                headerContent()
+                GlassBlurredSurfaceBackdrop(
+                    shape = RoundedCornerShape(28.dp),
+                    modifier = Modifier.matchParentSize().zIndex(0f),
+                    alpha = 0.78f,
+                    fillBlurRadius = 14.dp,
+                    edgeBlurRadius = 20.dp
+                )
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .zIndex(1f)
+                        .padding(horizontal = 20.dp, vertical = if (compact) 12.dp else 20.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    headerContent()
+                }
+            }
+        }
+        else -> {
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp),
+                shape = RoundedCornerShape(28.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f),
+                tonalElevation = 4.dp
+            ) {
+                Column(
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = if (compact) 12.dp else 20.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    headerContent()
+                }
             }
         }
     }

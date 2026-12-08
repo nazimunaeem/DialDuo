@@ -245,7 +245,11 @@
         <service
             android:name=".service.sim.SimOngoingCallService"
             android:exported="false"
-            android:foregroundServiceType="phoneCall" />
+            android:foregroundServiceType="phoneCall|specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="sim_call_notification" />
+        </service>
 
         <!-- Notification action receiver for SIM cellular calls -->
         <receiver

@@ -1,5 +1,6 @@
 package com.ipdial.service.sim
 
+import android.app.Notification
 import android.app.NotificationManager
 import android.app.Service
 import android.content.Context
@@ -40,12 +41,31 @@ class SimOngoingCallService : Service() {
         var isRunning: Boolean = false
             private set
 
+        @Volatile
+        private var foregroundPromoted: Boolean = false
+
+        @Volatile
+        private var stopRequested: Boolean = false
+
+        fun shouldAcceptOngoingServiceStart(session: CallSession?): Boolean {
+            if (session == null || session.transport != CallTransport.SIM) return false
+            if (session.state == CallState.DISCONNECTED || session.state == CallState.IDLE) return false
+            val isIncomingRinging = session.direction == CallDirection.INCOMING &&
+                (session.state == CallState.INCOMING || session.state == CallState.EARLY)
+            return !isIncomingRinging
+        }
+
         fun startOrUpdate(
             context: Context,
             callerName: String = "",
             callId: Int = -1
         ): Boolean {
+            val currentSession = SimCallManager.callSession.value
+            if (!shouldAcceptOngoingServiceStart(currentSession)) {
+                return false
+            }
             val appCtx = context.applicationContext
+            stopRequested = false
             val intent = Intent(appCtx, SimOngoingCallService::class.java).apply {
                 if (callerName.isNotBlank()) putExtra(EXTRA_CALLER_NAME, callerName)
                 if (callId >= 0) putExtra(EXTRA_CALL_ID, callId)
@@ -60,7 +80,8 @@ class SimOngoingCallService : Service() {
         }
 
         fun stop(context: Context) {
-            if (!isRunning) return
+            stopRequested = true
+            if (!isRunning || !foregroundPromoted) return
             val appCtx = context.applicationContext
             try {
                 appCtx.stopService(Intent(appCtx, SimOngoingCallService::class.java))
@@ -75,16 +96,25 @@ class SimOngoingCallService : Service() {
     override fun onCreate() {
         super.onCreate()
         isRunning = true
+        foregroundPromoted = false
         try {
             createNotificationChannels(this)
         } catch (t: Throwable) {
             Log.w(TAG, "createNotificationChannels failed: ${t.message}")
         }
+        // Fulfill Android's startForegroundService() contract immediately inside onCreate()
+        // so an asynchronous stopService() or hangup before onStartCommand() never triggers
+        // ForegroundServiceDidNotStartInTimeException.
+        promoteInitialForegroundSafely()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == ACTION_STOP) {
-            promoteMinimalAndStop()
+        if (stopRequested || intent?.action == ACTION_STOP) {
+            if (!foregroundPromoted) {
+                promoteInitialForegroundSafely()
+            }
+            stopForegroundSafely()
+            stopSelf()
             return START_NOT_STICKY
         }
 
@@ -93,49 +123,60 @@ class SimOngoingCallService : Service() {
         val liveSession = resolveLiveOngoingSimSession(callIdOverride)
 
         if (liveSession == null) {
-            // Must still call startForeground() first because we were started via
-            // startForegroundService(), otherwise Android throws ForegroundServiceDidNotStartInTimeException.
-            promoteMinimalAndStop()
+            if (!foregroundPromoted) {
+                promoteInitialForegroundSafely()
+            }
+            stopForegroundSafely()
+            stopSelf()
             return START_NOT_STICKY
         }
 
         val simConfState = SimCallManager.simConferenceState.value
-        val callStyleNotification = buildOngoingCallNotification(
-            context = this,
-            session = liveSession,
-            callerNameOverride = callerOverride,
-            conferenceState = simConfState
-        )
+        val callStyleNotification = try {
+            buildOngoingCallNotification(
+                context = this,
+                session = liveSession,
+                callerNameOverride = callerOverride,
+                conferenceState = simConfState
+            )
+        } catch (t: Throwable) {
+            Log.w(TAG, "buildOngoingCallNotification failed: ${t.message}")
+            null
+        }
 
-        val fgsType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        val phoneCallFgsType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             ServiceInfo.FOREGROUND_SERVICE_TYPE_PHONE_CALL
         } else {
             0
         }
 
-        val promoted = try {
-            ServiceCompat.startForeground(this, NOTIF_ID_INCOMING, callStyleNotification, fgsType)
-            true
-        } catch (t: Throwable) {
-            Log.w(TAG, "startForeground(phoneCall) failed, using standard ongoing fallback: ${t.message}")
-            false
-        }
+        val promotedCallStyle = callStyleNotification != null &&
+            tryStartForeground(callStyleNotification, phoneCallFgsType)
 
-        if (!promoted) {
-            try {
-                val fallback = buildFallbackOngoingCallNotification(
+        if (!promotedCallStyle) {
+            val fallback = try {
+                buildFallbackOngoingCallNotification(
                     context = this,
                     session = liveSession,
                     callerNameOverride = callerOverride,
                     conferenceState = simConfState
                 )
-                val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
-                nm?.notify(NOTIF_ID_INCOMING, fallback)
             } catch (t: Throwable) {
-                Log.w(TAG, "Fallback ongoing notification also failed: ${t.message}")
+                Log.w(TAG, "buildFallbackOngoingCallNotification failed: ${t.message}")
+                null
             }
-            stopSelf()
-            return START_NOT_STICKY
+            val fallbackPromoted = fallback != null && tryPromoteFallbackForeground(fallback)
+            if (!fallbackPromoted && fallback != null) {
+                try {
+                    val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+                    nm?.notify(NOTIF_ID_INCOMING, fallback)
+                } catch (t: Throwable) {
+                    Log.w(TAG, "Fallback ongoing notification also failed: ${t.message}")
+                }
+                if (!foregroundPromoted) {
+                    stopSelf()
+                }
+            }
         }
 
         return START_NOT_STICKY
@@ -149,18 +190,15 @@ class SimOngoingCallService : Service() {
 
     override fun onDestroy() {
         isRunning = false
+        foregroundPromoted = false
+        stopRequested = false
         super.onDestroy()
     }
 
     private fun resolveLiveOngoingSimSession(callIdOverride: Int): CallSession? {
         val current = SimCallManager.callSession.value?.takeIf {
-            it.transport == CallTransport.SIM &&
-                it.state != CallState.DISCONNECTED &&
-                it.state != CallState.IDLE
+            shouldAcceptOngoingServiceStart(it)
         } ?: return null
-        val isIncomingRinging = current.direction == CallDirection.INCOMING &&
-            (current.state == CallState.INCOMING || current.state == CallState.EARLY)
-        if (isIncomingRinging) return null
         return if (callIdOverride >= 0 && current.callId != callIdOverride) {
             current.copy(callId = callIdOverride)
         } else {
@@ -168,32 +206,86 @@ class SimOngoingCallService : Service() {
         }
     }
 
-    private fun promoteMinimalAndStop() {
-        try {
-            val placeholder = buildFallbackOngoingCallNotification(
-                context = this,
-                session = CallSession(
-                    callId = 1,
-                    remoteDisplayName = getString(com.ipdial.R.string.app_name),
-                    direction = CallDirection.OUTGOING,
-                    state = CallState.CALLING,
-                    transport = CallTransport.SIM
+    private fun promoteInitialForegroundSafely() {
+        val liveSession = resolveLiveOngoingSimSession(-1)
+        val placeholderSession = liveSession ?: CallSession(
+            callId = 1,
+            remoteDisplayName = getString(com.ipdial.R.string.app_name),
+            direction = CallDirection.OUTGOING,
+            state = CallState.CALLING,
+            transport = CallTransport.SIM
+        )
+        val notification = try {
+            if (liveSession != null) {
+                buildOngoingCallNotification(
+                    context = this,
+                    session = liveSession,
+                    conferenceState = SimCallManager.simConferenceState.value
                 )
-            )
-            val fgsType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_PHONE_CALL
             } else {
-                0
+                buildFallbackOngoingCallNotification(
+                    context = this,
+                    session = placeholderSession
+                )
             }
-            ServiceCompat.startForeground(this, NOTIF_ID_INCOMING, placeholder, fgsType)
-        } catch (_: Throwable) {}
-        stopForegroundSafely()
-        stopSelf()
+        } catch (_: Throwable) {
+            buildFallbackOngoingCallNotification(
+                context = this,
+                session = placeholderSession
+            )
+        }
+
+        val phoneCallType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_PHONE_CALL
+        } else {
+            0
+        }
+        if (tryStartForeground(notification, phoneCallType)) {
+            return
+        }
+        val fallbackNotif = buildFallbackOngoingCallNotification(
+            context = this,
+            session = placeholderSession
+        )
+        tryPromoteFallbackForeground(fallbackNotif)
+    }
+
+    private fun tryPromoteFallbackForeground(notification: Notification): Boolean {
+        val fallbackType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+        } else {
+            0
+        }
+        if (tryStartForeground(notification, fallbackType)) {
+            return true
+        }
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            try {
+                startForeground(NOTIF_ID_INCOMING, notification)
+                foregroundPromoted = true
+                return true
+            } catch (t: Throwable) {
+                Log.w(TAG, "Legacy fallback startForeground failed: ${t.message}")
+            }
+        }
+        return false
+    }
+
+    private fun tryStartForeground(notification: Notification, fgsType: Int): Boolean {
+        return try {
+            ServiceCompat.startForeground(this, NOTIF_ID_INCOMING, notification, fgsType)
+            foregroundPromoted = true
+            true
+        } catch (t: Throwable) {
+            Log.w(TAG, "startForeground(type=$fgsType) failed: ${t.message}")
+            false
+        }
     }
 
     private fun stopForegroundSafely() {
         try {
             ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
         } catch (_: Throwable) {}
+        foregroundPromoted = false
     }
 }

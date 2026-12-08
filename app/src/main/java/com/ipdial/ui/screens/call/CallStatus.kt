@@ -221,3 +221,19 @@ fun formatDuration(seconds: Long): String {
 
 fun formatHistoryDurationSuffix(missed: Boolean, durationSeconds: Long): String =
     if (missed || durationSeconds <= 0L) "" else " • ${formatDuration(durationSeconds)}"
+
+internal data class FullScreenHeaderSpec(
+    val showCardContainer: Boolean,
+    val showSecondaryNumber: Boolean,
+    val primaryText: String
+)
+
+internal fun resolveFullScreenPhotoHeaderSpec(
+    photoMode: Boolean,
+    displayName: String,
+    number: String
+): FullScreenHeaderSpec = FullScreenHeaderSpec(
+    showCardContainer = !photoMode,
+    showSecondaryNumber = !photoMode && number.isNotBlank() && displayName != number,
+    primaryText = displayName.ifBlank { number }
+)

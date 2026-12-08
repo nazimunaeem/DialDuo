@@ -47,6 +47,7 @@ import com.ipdial.data.model.ThemeMode
 import com.ipdial.ui.SipViewModel
 import com.ipdial.ui.screens.call.HdAudioBadge
 import com.ipdial.ui.screens.call.PulsingStateLabel
+import com.ipdial.ui.screens.call.resolveFullScreenPhotoHeaderSpec
 import com.ipdial.ui.theme.EndRed
 import com.ipdial.ui.theme.ForestGreen
 import com.ipdial.ui.theme.GlassBlurredButtonBackdrop
@@ -234,58 +235,105 @@ fun IncomingCallScreen(
             }
         }
 
+        val cleanNumber = vm.cleanUri(session.remoteUri)
+        val headerSpec = resolveFullScreenPhotoHeaderSpec(
+            photoMode = showFullScreenPhoto,
+            displayName = displayName,
+            number = cleanNumber
+        )
+
         Column(
             modifier = Modifier
-                .fillMaxSize()
+                .fillMaxWidth()
                 .statusBarsPadding(),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Spacer(Modifier.height(48.dp))
+            if (showFullScreenPhoto) {
+                Spacer(Modifier.height(24.dp))
 
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
                 Text(
-                    text = "Incoming Call via $viaLine",
-                    style = MaterialTheme.typography.titleMedium.copy(shadow = textShadow),
+                    text = viaLine,
+                    style = MaterialTheme.typography.labelLarge.copy(shadow = textShadow),
                     color = subtitleColor,
+                    maxLines = 1
                 )
-                if (!hdBadgeLabel.isNullOrBlank()) {
-                    HdAudioBadge(label = hdBadgeLabel, photoMode = showFullScreenPhoto)
-                }
-            }
 
-            Spacer(Modifier.height(40.dp))
+                Spacer(Modifier.height(6.dp))
 
-            Text(
-                text = displayName,
-                style = MaterialTheme.typography.displayMedium.copy(
-                    fontWeight = FontWeight.SemiBold,
-                    fontSize = if (displayName.length > 12) 30.sp else 40.sp,
-                    shadow = textShadow
-                ),
-                textAlign = TextAlign.Center,
-                color = textColor,
-                modifier = Modifier.padding(horizontal = 24.dp),
-                maxLines = 1,
-                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
-            )
-
-            if (displayName != vm.cleanUri(session.remoteUri)) {
-                Spacer(Modifier.height(12.dp))
                 Text(
-                    text = vm.cleanUri(session.remoteUri),
-                    style = MaterialTheme.typography.titleLarge.copy(shadow = textShadow),
-                    color = subtitleColor
+                    text = headerSpec.primaryText,
+                    style = MaterialTheme.typography.headlineSmall.copy(
+                        fontWeight = FontWeight.SemiBold,
+                        shadow = textShadow
+                    ),
+                    textAlign = TextAlign.Center,
+                    color = textColor,
+                    modifier = Modifier.padding(horizontal = 24.dp),
+                    maxLines = 1,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
                 )
-            }
 
-            Spacer(Modifier.height(48.dp))
+                Spacer(Modifier.height(8.dp))
 
-            // When full-screen photo is enabled, the circular avatar is hidden to avoid redundancy.
-            // When full-screen photo is disabled, the circular avatar with ripple rings is displayed.
-            if (!showFullScreenPhoto) {
+                val hasHdBadge = !hdBadgeLabel.isNullOrBlank()
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (hasHdBadge) {
+                        HdAudioBadge(label = hdBadgeLabel!!, photoMode = true)
+                    }
+                    PulsingStateLabel(
+                        state = CallState.INCOMING,
+                        showShadow = true,
+                        textColor = Color.White,
+                        showLeadingSpacer = !hasHdBadge
+                    )
+                }
+            } else {
+                Spacer(Modifier.height(48.dp))
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "Incoming Call via $viaLine",
+                        style = MaterialTheme.typography.titleMedium.copy(shadow = textShadow),
+                        color = subtitleColor,
+                    )
+                    if (!hdBadgeLabel.isNullOrBlank()) {
+                        HdAudioBadge(label = hdBadgeLabel, photoMode = false)
+                    }
+                }
+
+                Spacer(Modifier.height(40.dp))
+
+                Text(
+                    text = displayName,
+                    style = MaterialTheme.typography.displayMedium.copy(
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = if (displayName.length > 12) 30.sp else 40.sp,
+                        shadow = textShadow
+                    ),
+                    textAlign = TextAlign.Center,
+                    color = textColor,
+                    modifier = Modifier.padding(horizontal = 24.dp),
+                    maxLines = 1,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                )
+
+                if (headerSpec.showSecondaryNumber) {
+                    Spacer(Modifier.height(12.dp))
+                    Text(
+                        text = cleanNumber,
+                        style = MaterialTheme.typography.titleLarge.copy(shadow = textShadow),
+                        color = subtitleColor
+                    )
+                }
+
+                Spacer(Modifier.height(48.dp))
+
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier.size(180.dp)
@@ -301,17 +349,15 @@ fun IncomingCallScreen(
                     )
                 }
                 Spacer(Modifier.height(24.dp))
-            } else {
-                Spacer(Modifier.height(48.dp))
-            }
 
-            // Pulsing status with animated dots — matches the dialing screen's
-            // "Calling / Ringing" label during the pre-connected phase.
-            PulsingStateLabel(
-                state = CallState.INCOMING,
-                showShadow = showFullScreenPhoto,
-                textColor = if (showFullScreenPhoto) Color.White else null
-            )
+                // Pulsing status with animated dots — matches the dialing screen's
+                // "Calling / Ringing" label during the pre-connected phase.
+                PulsingStateLabel(
+                    state = CallState.INCOMING,
+                    showShadow = false,
+                    textColor = null
+                )
+            }
         }
 
         if (incomingCallMode == IncomingCallMode.Slider) {
