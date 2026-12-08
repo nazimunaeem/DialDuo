@@ -36,6 +36,8 @@ import com.ipdial.data.model.RegStatus
 import com.ipdial.data.model.SipAccount
 import com.ipdial.service.sim.SimLine
 import com.ipdial.ui.screens.clickableWithRipple
+import com.ipdial.ui.theme.EndRed
+import com.ipdial.ui.theme.GlassAdaptiveButton
 
 @Composable
 fun NumberPickerDialog(
@@ -288,4 +290,38 @@ fun AccountSelectionDialog(
             }
         }
     }
+}
+
+@Composable
+fun ConfirmDeleteDialog(
+    title: String,
+    message: String,
+    confirmLabel: String = "Delete",
+    confirmTestTag: String = "confirm_delete_dialog_button",
+    dismissTestTag: String = "cancel_delete_dialog_button",
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = { Text(message) },
+        confirmButton = {
+            GlassAdaptiveButton(
+                onClick = onConfirm,
+                accentColor = EndRed,
+                modifier = Modifier.testTag(confirmTestTag)
+            ) {
+                Text(confirmLabel)
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.testTag(dismissTestTag)
+            ) {
+                Text("Cancel")
+            }
+        }
+    )
 }

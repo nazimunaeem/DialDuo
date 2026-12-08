@@ -17,10 +17,7 @@ class BootReceiver : BroadcastReceiver() {
             )
         ) {
             try {
-                // Pass delayStartForeground=true because FGS with phoneCall type is not
-                // allowed from BOOT_COMPLETED on Android 12+ (throws
-                // BackgroundServiceStartNotAllowedException / IllegalStateException).
-                SipService.start(context, delayStartForeground = true)
+                SipService.start(context)
             } catch (e: Exception) {
                 Log.e("BootReceiver", "Failed to start SipService after boot", e)
             }

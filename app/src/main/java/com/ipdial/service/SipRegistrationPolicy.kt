@@ -11,6 +11,16 @@ object SipRegistrationPolicy {
 
     const val REGISTERING_STUCK_TIMEOUT_MS = 45_000L
     const val NETWORK_CHANGE_DEBOUNCE_MS = 600L
+    const val RESUME_REFRESH_MIN_INTERVAL_MS = 15_000L
+
+    fun shouldRefreshRegisteredOnResume(
+        lastHealthyAtMs: Long?,
+        nowMs: Long,
+        minIntervalMs: Long = RESUME_REFRESH_MIN_INTERVAL_MS
+    ): Boolean {
+        if (lastHealthyAtMs == null || lastHealthyAtMs <= 0L) return true
+        return (nowMs - lastHealthyAtMs) >= minIntervalMs
+    }
 
     private val enumValueRegex = Regex("""value\s+(-?\d+)""", RegexOption.IGNORE_CASE)
 

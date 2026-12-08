@@ -30,6 +30,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -39,6 +42,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import com.ipdial.ui.SipViewModel
+import com.ipdial.ui.components.ConfirmDeleteDialog
 import com.ipdial.ui.theme.glass
 import com.ipdial.ui.theme.glassTopBar
 import com.ipdial.util.SipLogger
@@ -53,6 +57,7 @@ fun ActivityLogScreen(
     val context = LocalContext.current
     val logs by SipLogger.logs.collectAsState()
     val listState = rememberLazyListState()
+    var showClearLogsDialog by remember { mutableStateOf(false) }
 
     // Auto-scroll to bottom when new logs arrive
     LaunchedEffect(logs.size) {
@@ -86,7 +91,11 @@ fun ActivityLogScreen(
                         Icon(Icons.Default.ContentCopy, contentDescription = "Copy logs")
                     }
                     IconButton(onClick = {
-                        SipLogger.clear()
+                        if (logs.isEmpty()) {
+                            Toast.makeText(context, "No logs to clear", Toast.LENGTH_SHORT).show()
+                        } else {
+                            showClearLogsDialog = true
+                        }
                     }) {
                         Icon(Icons.Default.Delete, contentDescription = "Clear logs")
                     }
@@ -154,5 +163,20 @@ fun ActivityLogScreen(
                 }
             }
         }
+    }
+
+    if (showClearLogsDialog) {
+        ConfirmDeleteDialog(
+            title = "Clear Activity Logs?",
+            message = "Remove all recorded diagnostic activity logs?",
+            confirmLabel = "Clear Logs",
+            confirmTestTag = "confirm_clear_activity_logs_button",
+            dismissTestTag = "cancel_clear_activity_logs_button",
+            onConfirm = {
+                SipLogger.clear()
+                showClearLogsDialog = false
+            },
+            onDismiss = { showClearLogsDialog = false }
+        )
     }
 }

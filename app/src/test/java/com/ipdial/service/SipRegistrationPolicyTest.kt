@@ -202,4 +202,12 @@ class SipRegistrationPolicyTest {
         assertTrue(SipRegistrationPolicy.isTransientTransportFailure(statusCode = 408, regLastErr = 0))
         assertFalse(SipRegistrationPolicy.isTransientTransportFailure(statusCode = 403, regLastErr = 0))
     }
+
+    @Test
+    fun shouldRefreshRegisteredOnResume_throttlesRecentSuccessAndRefreshesStale() {
+        assertTrue(SipRegistrationPolicy.shouldRefreshRegisteredOnResume(lastHealthyAtMs = null, nowMs = 50_000L))
+        assertTrue(SipRegistrationPolicy.shouldRefreshRegisteredOnResume(lastHealthyAtMs = 0L, nowMs = 50_000L))
+        assertFalse(SipRegistrationPolicy.shouldRefreshRegisteredOnResume(lastHealthyAtMs = 40_000L, nowMs = 54_999L))
+        assertTrue(SipRegistrationPolicy.shouldRefreshRegisteredOnResume(lastHealthyAtMs = 40_000L, nowMs = 55_000L))
+    }
 }

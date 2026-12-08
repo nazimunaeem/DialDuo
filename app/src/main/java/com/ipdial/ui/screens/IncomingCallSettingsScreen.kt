@@ -56,6 +56,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
@@ -74,6 +75,7 @@ import com.ipdial.ui.SipViewModel
 import com.ipdial.ui.components.ContactAvatar
 import com.ipdial.ui.screens.call.MinimalAnswerGreen
 import com.ipdial.ui.screens.call.MinimalAnswerPebbleShape
+import com.ipdial.ui.screens.call.createPebbleSwipeDeclineShape
 import com.ipdial.ui.screens.call.MinimalDarkAnswerGreen
 import com.ipdial.ui.screens.call.MinimalDarkBackground
 import com.ipdial.ui.screens.call.MinimalDarkDeclineRed
@@ -511,6 +513,7 @@ private fun PebblePreviewCard(swipeMode: Boolean = false) {
         modifier = Modifier
             .fillMaxWidth()
             .height(188.dp)
+            .clipToBounds()
             .then(
                 if (isGlass) Modifier else Modifier.background(
                     if (isDark) MinimalDarkBackground else Color.White
@@ -570,16 +573,21 @@ private fun PebblePreviewCard(swipeMode: Boolean = false) {
 
         // Flush bottom-left Hangup Pebble in preview
         val declineTint = if (isGlass) glassColoredButtonContentColor(EndRed) else Color.White
+        val previewUnseenDp = if (swipeMode) 17.dp else 0.dp
+        val previewUnseenPx = with(density) { previewUnseenDp.toPx() }
+        val previewDeclineShape = remember(swipeMode, previewUnseenPx) {
+            if (swipeMode) createPebbleSwipeDeclineShape(previewUnseenPx) else MinimalDeclineBlobShape
+        }
         Box(
             modifier = Modifier
                 .align(Alignment.BottomStart)
-                .width(96.dp)
-                .height(80.dp)
+                .width(96.dp + previewUnseenDp)
+                .height(80.dp + previewUnseenDp)
                 .graphicsLayer {
                     if (swipeMode) {
                         val step = with(density) { (previewBobDp * 0.4f).dp.toPx() }
-                        translationX = -step
-                        translationY = step
+                        translationX = -previewUnseenPx - step
+                        translationY = previewUnseenPx + step
                     }
                 },
             contentAlignment = Alignment.Center
@@ -587,7 +595,7 @@ private fun PebblePreviewCard(swipeMode: Boolean = false) {
             if (isGlass) {
                 GlassColoredButtonBackdrop(
                     color = EndRed,
-                    shape = MinimalDeclineBlobShape,
+                    shape = previewDeclineShape,
                     modifier = Modifier.matchParentSize().zIndex(0f)
                 )
             } else {
@@ -595,14 +603,19 @@ private fun PebblePreviewCard(swipeMode: Boolean = false) {
                     modifier = Modifier
                         .matchParentSize()
                         .zIndex(0f)
-                        .clip(MinimalDeclineBlobShape)
+                        .clip(previewDeclineShape)
                         .background(if (isDark) MinimalDarkDeclineRed else MinimalDeclineRed)
                 )
             }
             Column(
                 modifier = Modifier
                     .zIndex(1f)
-                    .padding(end = 4.dp, top = if (swipeMode) 2.dp else 6.dp),
+                    .padding(
+                        start = previewUnseenDp,
+                        end = 4.dp,
+                        top = if (swipeMode) 2.dp else 6.dp,
+                        bottom = previewUnseenDp
+                    ),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 if (swipeMode) {

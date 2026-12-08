@@ -114,6 +114,7 @@ import com.ipdial.data.scheduler.formatCountdownLabel
 import com.ipdial.service.MockIncomingCallManager
 import com.ipdial.service.sim.SimLine
 import com.ipdial.ui.SipViewModel
+import com.ipdial.ui.components.ConfirmDeleteDialog
 import com.ipdial.ui.components.ContactAvatar
 import com.ipdial.ui.theme.ConfigureGlassSheetWindow
 import com.ipdial.ui.theme.GlassAdaptiveButton
@@ -165,6 +166,7 @@ fun CallSchedulerScreen(
     var editingCall by remember { mutableStateOf<ScheduledCall?>(null) }
     var editorIsMockIncoming by remember { mutableStateOf(false) }
     var showInstantMockSheet by remember { mutableStateOf(false) }
+    var callPendingDelete by remember { mutableStateOf<ScheduledCall?>(null) }
     val resolvedSim1Label = remember(simLines) { MockIncomingCallManager.resolveSim1Label(simLines) }
 
     var canScheduleExact by remember { mutableStateOf(hasExactAlarmPermission(context)) }
@@ -578,7 +580,7 @@ fun CallSchedulerScreen(
                             editorIsMockIncoming = call.isMockIncoming
                             showEditorSheet = true
                         },
-                        onDelete = { vm.deleteScheduledCall(call.id) }
+                        onDelete = { callPendingDelete = call }
                     )
                 }
             }
@@ -617,7 +619,7 @@ fun CallSchedulerScreen(
                             editorIsMockIncoming = call.isMockIncoming
                             showEditorSheet = true
                         },
-                        onDelete = { vm.deleteScheduledCall(call.id) }
+                        onDelete = { callPendingDelete = call }
                     )
                 }
             }
@@ -664,6 +666,21 @@ fun CallSchedulerScreen(
                 )
                 showEditorSheet = false
             }
+        )
+    }
+
+    callPendingDelete?.let { target ->
+        ConfirmDeleteDialog(
+            title = "Delete Scheduled Call?",
+            message = "Remove the scheduled ${if (target.isMockIncoming) "mock incoming " else ""}call for ${target.displayTitle()}?",
+            confirmLabel = "Delete",
+            confirmTestTag = "confirm_delete_scheduled_call_button",
+            dismissTestTag = "cancel_delete_scheduled_call_button",
+            onConfirm = {
+                vm.deleteScheduledCall(target.id)
+                callPendingDelete = null
+            },
+            onDismiss = { callPendingDelete = null }
         )
     }
 }

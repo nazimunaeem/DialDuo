@@ -44,6 +44,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.ipdial.ui.components.ConfirmDeleteDialog
 import com.ipdial.ui.components.IPDialTopBar
 import com.ipdial.ui.SipViewModel
 import java.io.File
@@ -73,6 +74,7 @@ fun RecordingsScreen(
     }
 
     var playingFile by remember { mutableStateOf<File?>(null) }
+    var recordingPendingDelete by remember { mutableStateOf<File?>(null) }
     val mediaPlayer = remember { MediaPlayer() }
 
     DisposableEffect(Unit) {
@@ -158,19 +160,7 @@ fun RecordingsScreen(
                                     }
                                 }
                             },
-                            onDelete = {
-                                if (playingFile == file) {
-                                    try {
-                                        mediaPlayer.stop()
-                                        mediaPlayer.reset()
-                                    } catch (e: Exception) {}
-                                    playingFile = null
-                                }
-                                file.delete()
-                                val iList = if (internalDir.exists()) internalDir.listFiles()?.toList() ?: emptyList() else emptyList()
-                                val eList = if (externalDir.exists()) externalDir.listFiles()?.toList() ?: emptyList() else emptyList()
-                                recordings = (iList + eList).sortedByDescending { it.lastModified() }
-                            },
+                            onDelete = { recordingPendingDelete = file },
                             onShare = {
                                 try {
                                     val uri = androidx.core.content.FileProvider.getUriForFile(
@@ -193,6 +183,31 @@ fun RecordingsScreen(
                 }
             }
         }
+    }
+
+    recordingPendingDelete?.let { target ->
+        ConfirmDeleteDialog(
+            title = "Delete Recording?",
+            message = "Permanently delete ${target.name}? This cannot be undone.",
+            confirmLabel = "Delete",
+            confirmTestTag = "confirm_delete_recording_button",
+            dismissTestTag = "cancel_delete_recording_button",
+            onConfirm = {
+                if (playingFile == target) {
+                    try {
+                        mediaPlayer.stop()
+                        mediaPlayer.reset()
+                    } catch (_: Exception) {}
+                    playingFile = null
+                }
+                target.delete()
+                val iList = if (internalDir.exists()) internalDir.listFiles()?.toList() ?: emptyList() else emptyList()
+                val eList = if (externalDir.exists()) externalDir.listFiles()?.toList() ?: emptyList() else emptyList()
+                recordings = (iList + eList).sortedByDescending { it.lastModified() }
+                recordingPendingDelete = null
+            },
+            onDismiss = { recordingPendingDelete = null }
+        )
     }
 }
 

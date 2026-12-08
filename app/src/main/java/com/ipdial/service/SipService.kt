@@ -74,9 +74,14 @@ class SipService : Service() {
                 action = ACTION_CHECK_REGISTRATION
             }
             try {
-                context.startService(intent)
+                context.startForegroundService(intent)
             } catch (e: Exception) {
-                Log.d("SipService", "checkRegistration startService skipped: ${e.message}")
+                Log.d("SipService", "checkRegistration startForegroundService failed, trying startService: ${e.message}")
+                try {
+                    context.startService(intent)
+                } catch (fallbackError: Exception) {
+                    Log.d("SipService", "checkRegistration startService skipped: ${fallbackError.message}")
+                }
             }
         }
 
@@ -113,6 +118,8 @@ class SipService : Service() {
 
     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     private var deferForegroundJob: kotlinx.coroutines.Job? = null
+    private val engineReady = kotlinx.coroutines.CompletableDeferred<Unit>()
+    @Volatile private var engineGeneration: Long = 0L
     private lateinit var audioManager: AudioManager
     private lateinit var repo: AccountRepository
     private lateinit var contactsRepo: com.ipdial.data.repository.ContactsRepository
@@ -121,6 +128,7 @@ class SipService : Service() {
     private val retryAttempts = java.util.concurrent.ConcurrentHashMap<String, Int>()
     private val retryJobs = java.util.concurrent.ConcurrentHashMap<String, kotlinx.coroutines.Job>()
     private val registeringSinceMs = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    private val lastRegSuccessOrRefreshMs = java.util.concurrent.ConcurrentHashMap<String, Long>()
     private var isConnected = false
     @Volatile private var lastNetworkKey: String? = null
     @Volatile private var lastTransportSignature: String? = null
@@ -365,8 +373,10 @@ class SipService : Service() {
         }
 
         scope.launch {
-            withContext(Dispatchers.Main) {
-                SipEngine.init(applicationContext)
+            try {
+                engineGeneration = SipEngine.initAndAwait(applicationContext)
+            } finally {
+                engineReady.complete(Unit)
             }
 
             try {
@@ -691,6 +701,8 @@ class SipService : Service() {
                 }
             }
         } else {
+            deferForegroundJob?.cancel()
+            deferForegroundJob = null
             startServiceForeground()
         }
 
@@ -773,6 +785,7 @@ class SipService : Service() {
             }
             ACTION_CHECK_REGISTRATION -> {
                 scope.launch(Dispatchers.IO) {
+                    engineReady.await()
                     checkAndHealRegistrationsNow("resume check")
                 }
             }
@@ -780,6 +793,7 @@ class SipService : Service() {
                 val targetAccountId = intent.getStringExtra("accountId")
                 if (!targetAccountId.isNullOrBlank()) {
                     scope.launch(Dispatchers.IO) {
+                        engineReady.await()
                         retrySingleAccountNow(targetAccountId)
                     }
                 }
@@ -841,7 +855,7 @@ class SipService : Service() {
                         if (account.isEnabled) {
                             val active = activeConfigs[account.id]
                             val configChanged = SipRegistrationPolicy.hasAccountRegistrationConfigChanged(active, account)
-                            val missingInEngine = hasNet && !SipEngine.accountConfigs.containsKey(account.id)
+                            val missingInEngine = hasNet && !SipEngine.isAccountLive(account.id)
 
                             if (configChanged || (missingInEngine && account.id !in authFailedAccounts && account.regStatus != RegStatus.REGISTERING)) {
                                 authFailedAccounts.remove(account.id)
@@ -931,6 +945,7 @@ class SipService : Service() {
                     effectiveStatus == RegStatus.REGISTERED -> {
                         retryAttempts.remove(accountId)
                         registeringSinceMs.remove(accountId)
+                        lastRegSuccessOrRefreshMs[accountId] = System.currentTimeMillis()
                         if (authFailedAccounts.remove(accountId)) {
                             Log.i("SipService", "Account $accountId re-registered, removed from auth-failed watchlist")
                         }
@@ -941,12 +956,14 @@ class SipService : Service() {
                     }
                     effectiveStatus == RegStatus.ERROR && isPermanentAuthFailure(statusCode) -> {
                         registeringSinceMs.remove(accountId)
+                        lastRegSuccessOrRefreshMs.remove(accountId)
                         retryAttempts.remove(accountId)
                         authFailedAccounts.add(accountId)
                         Log.w("SipService", "Account $accountId permanent auth failure (code=$statusCode, reason=$reason). Pausing auto-retry until credentials change.")
                     }
                     effectiveStatus == RegStatus.UNREGISTERED || effectiveStatus == RegStatus.ERROR -> {
                         registeringSinceMs.remove(accountId)
+                        lastRegSuccessOrRefreshMs.remove(accountId)
                         authFailedAccounts.remove(accountId)
                         if (!hasNet) return@collect
                         val accounts = repo.accounts.first()
@@ -1122,11 +1139,19 @@ class SipService : Service() {
 
                 val isStuckRegistering = account.regStatus == RegStatus.REGISTERING &&
                     SipRegistrationPolicy.isRegisteringStuck(registeringSinceMs[account.id], now)
+                val isLiveInEngine = SipEngine.isAccountLive(account.id)
 
-                if (account.regStatus == RegStatus.REGISTERED && SipEngine.accountConfigs.containsKey(account.id)) {
+                if (account.regStatus == RegStatus.REGISTERED && isLiveInEngine) {
+                    if (source == "resume check" &&
+                        !hasActiveCall &&
+                        SipRegistrationPolicy.shouldRefreshRegisteredOnResume(lastRegSuccessOrRefreshMs[account.id], now)
+                    ) {
+                        lastRegSuccessOrRefreshMs[account.id] = now
+                        SipEngine.refreshExistingAccountIfIdle(account.id)
+                    }
                     continue
                 }
-                if (account.regStatus == RegStatus.REGISTERING && !isStuckRegistering && SipEngine.accountConfigs.containsKey(account.id)) {
+                if (account.regStatus == RegStatus.REGISTERING && !isStuckRegistering && isLiveInEngine) {
                     continue
                 }
                 if (retryJobs[account.id]?.isActive == true && !isStuckRegistering) {
@@ -1139,7 +1164,7 @@ class SipService : Service() {
 
                 Log.d(
                     "SipService",
-                    "$source: Recovering account ${account.id} (status=${account.regStatus}, stuck=$isStuckRegistering, inEngine=${SipEngine.accountConfigs.containsKey(account.id)})"
+                    "$source: Recovering account ${account.id} (status=${account.regStatus}, stuck=$isStuckRegistering, live=$isLiveInEngine)"
                 )
                 wakeLockManager.acquireRegistrationWakeLock()
                 registeringSinceMs[account.id] = now
@@ -1151,13 +1176,13 @@ class SipService : Service() {
                         lastNetworkKey = snap.fullKey
                         transportDirty = false
                     }
-                    if (!SipEngine.accountConfigs.containsKey(account.id)) {
+                    if (!SipEngine.isAccountLive(account.id)) {
                         SipEngine.addAccount(account)
                     }
                 } else {
                     SipEngine.reregisterAccount(
                         account,
-                        forceRecreate = isStuckRegistering || !SipEngine.accountConfigs.containsKey(account.id)
+                        forceRecreate = isStuckRegistering || !isLiveInEngine
                     )
                 }
             }
@@ -1567,9 +1592,10 @@ class SipService : Service() {
         if (::wakeLockManager.isInitialized) {
             wakeLockManager.releaseWakeLock()
         }
+        val destroyGen = engineGeneration
         kotlinx.coroutines.CoroutineScope(Dispatchers.IO).launch {
             try {
-                SipEngine.destroy()
+                SipEngine.destroy(expectedGeneration = destroyGen)
             } catch (_: Exception) {}
         }
         scope.cancel()

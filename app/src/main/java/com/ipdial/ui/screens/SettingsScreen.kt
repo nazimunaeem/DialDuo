@@ -40,6 +40,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import com.ipdial.R
 import com.ipdial.data.model.*
+import com.ipdial.ui.components.ConfirmDeleteDialog
 import com.ipdial.ui.components.IPDialTopBar
 import com.ipdial.ui.SipViewModel
 import com.ipdial.ui.theme.LocalGlassMode
@@ -109,6 +110,7 @@ fun SettingsScreen(
 
     var showRestartDialog by remember { mutableStateOf(false) }
     var showResetDialog by remember { mutableStateOf(false) }
+    var showClearHistoryDialog by remember { mutableStateOf(false) }
     var showCallAudioInfo by remember { mutableStateOf(false) }
     var showNatDialog by remember { mutableStateOf(false) }
 
@@ -169,6 +171,23 @@ fun SettingsScreen(
             dismissButton = {
                 TextButton(onClick = { showResetDialog = false }) { Text("Cancel") }
             }
+        )
+    }
+    if (showClearHistoryDialog) {
+        ConfirmDeleteDialog(
+            title = "Clear Call History?",
+            message = "Remove all locally saved call history entries? This cannot be undone.",
+            confirmLabel = "Clear All",
+            confirmTestTag = "confirm_clear_history_button",
+            dismissTestTag = "cancel_clear_history_button",
+            onConfirm = {
+                showClearHistoryDialog = false
+                scope.launch {
+                    vm.clearCallHistory()
+                    android.widget.Toast.makeText(context, "Call history cleared", android.widget.Toast.LENGTH_SHORT).show()
+                }
+            },
+            onDismiss = { showClearHistoryDialog = false }
         )
     }
     if (showNatDialog) {
@@ -788,12 +807,7 @@ fun SettingsScreen(
                     icon = Icons.Default.DeleteSweep,
                     title = "Clear Call History",
                     subtitle = "Remove all call log entries",
-                    onClick = {
-                        scope.launch {
-                            vm.clearCallHistory()
-                            android.widget.Toast.makeText(context, "Call history cleared", android.widget.Toast.LENGTH_SHORT).show()
-                        }
-                    }
+                    onClick = { showClearHistoryDialog = true }
                 )
             }
 

@@ -63,6 +63,7 @@ import com.ipdial.data.model.Contact
 import com.ipdial.data.model.SipAccount
 import com.ipdial.ui.SipViewModel
 import com.ipdial.ui.components.CallStatsDialog
+import com.ipdial.ui.components.ConfirmDeleteDialog
 import com.ipdial.ui.components.ContactItem
 import com.ipdial.ui.components.NumberPickerDialog
 import com.ipdial.ui.screens.cleanUri
@@ -81,6 +82,11 @@ private data class StatsModalRequest(
     val contact: Contact? = null,
     val isUniversal: Boolean
 )
+
+private sealed interface PendingHomeDelete {
+    data class SingleGroup(val entries: List<CallLogEntry>, val displayLabel: String) : PendingHomeDelete
+    data class AllForNumber(val remoteUri: String, val contact: Contact?, val displayLabel: String) : PendingHomeDelete
+}
 
 @Composable
 fun HomeScreen(
@@ -101,6 +107,7 @@ fun HomeScreen(
     var activeContactForNumberPicker by remember { mutableStateOf<Contact?>(null) }
     var activeHistoryEntryForDetail by remember { mutableStateOf<CallLogEntry?>(null) }
     var activeStatsRequest by remember { mutableStateOf<StatsModalRequest?>(null) }
+    var pendingDelete by remember { mutableStateOf<PendingHomeDelete?>(null) }
 
     val configLocales = LocalConfiguration.current.locales
     val locale = if (!configLocales.isEmpty) configLocales[0] else Locale.getDefault()
@@ -443,6 +450,12 @@ fun HomeScreen(
                             onShowNumberPicker = { activeContactForNumberPicker = it },
                             onEntryClick = { activeHistoryEntryForDetail = it },
                             onEditBeforeCall = onEditBeforeCall,
+                            onRequestDeleteGroup = { entries, label ->
+                                pendingDelete = PendingHomeDelete.SingleGroup(entries, label)
+                            },
+                            onRequestDeleteAllForNumber = { remoteUri, contact, label ->
+                                pendingDelete = PendingHomeDelete.AllForNumber(remoteUri, contact, label)
+                            },
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .widthIn(max = 640.dp)
@@ -465,6 +478,12 @@ fun HomeScreen(
                     onShowNumberPicker = { activeContactForNumberPicker = it },
                     onEntryClick = { activeHistoryEntryForDetail = it },
                     onEditBeforeCall = onEditBeforeCall,
+                    onRequestDeleteGroup = { entries, label ->
+                        pendingDelete = PendingHomeDelete.SingleGroup(entries, label)
+                    },
+                    onRequestDeleteAllForNumber = { remoteUri, contact, label ->
+                        pendingDelete = PendingHomeDelete.AllForNumber(remoteUri, contact, label)
+                    },
                     modifier = if (isWide) {
                         Modifier
                             .align(Alignment.TopCenter)
@@ -542,6 +561,40 @@ fun HomeScreen(
             onDismiss = { activeStatsRequest = null }
         )
     }
+
+    pendingDelete?.let { req ->
+        val (title, message, confirmLabel) = when (req) {
+            is PendingHomeDelete.SingleGroup -> Triple(
+                if (req.entries.size > 1) "Delete Call Entries?" else "Delete Call Entry?",
+                if (req.entries.size > 1) {
+                    "Delete ${req.entries.size} grouped call entries for ${req.displayLabel}? This cannot be undone."
+                } else {
+                    "Delete this call entry for ${req.displayLabel}? This cannot be undone."
+                },
+                "Delete"
+            )
+            is PendingHomeDelete.AllForNumber -> Triple(
+                "Delete Call History & Stats?",
+                "Remove all saved call history and statistics for ${req.displayLabel}? This cannot be undone.",
+                "Delete All"
+            )
+        }
+        ConfirmDeleteDialog(
+            title = title,
+            message = message,
+            confirmLabel = confirmLabel,
+            confirmTestTag = "confirm_home_delete_button",
+            dismissTestTag = "cancel_home_delete_button",
+            onConfirm = {
+                when (req) {
+                    is PendingHomeDelete.SingleGroup -> vm.deleteCallLogs(req.entries)
+                    is PendingHomeDelete.AllForNumber -> vm.deleteCallHistoryForNumber(req.remoteUri, req.contact)
+                }
+                pendingDelete = null
+            },
+            onDismiss = { pendingDelete = null }
+        )
+    }
 }
 
 @Composable
@@ -559,6 +612,8 @@ private fun HomeLogList(
     onShowNumberPicker: (Contact) -> Unit,
     onEntryClick: (CallLogEntry) -> Unit,
     onEditBeforeCall: (String) -> Unit,
+    onRequestDeleteGroup: (List<CallLogEntry>, String) -> Unit,
+    onRequestDeleteAllForNumber: (String, Contact?, String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -647,6 +702,8 @@ private fun HomeLogList(
                             ?: (10..13).mapNotNull { l -> if (l < cleanNumber.length) contactLookupMap[cleanNumber.takeLast(l)] else null }.firstOrNull()
                     }
                     val numberToCopy = cleanUri(entry.remoteUri).filter { it.isDigit() || it == '+' }
+                    val deleteLabel = contact?.name?.takeIf { it.isNotBlank() }
+                        ?: cleanUri(entry.remoteUri).ifBlank { "this entry" }
                     CallLogItem(
                         entry   = entry,
                         count   = group.count,
@@ -659,8 +716,8 @@ private fun HomeLogList(
                             Toast.makeText(context, "Number copied", Toast.LENGTH_SHORT).show()
                         },
                         onEdit = { onEditBeforeCall(numberToCopy) },
-                        onDelete = { vm.deleteCallLogs(group.allEntries) },
-                        onDeleteAllForNumber = { vm.deleteCallHistoryForNumber(entry.remoteUri, contact) }
+                        onDelete = { onRequestDeleteGroup(group.allEntries, deleteLabel) },
+                        onDeleteAllForNumber = { onRequestDeleteAllForNumber(entry.remoteUri, contact, deleteLabel) }
                     )
                     if (idx < entries.lastIndex) {
                         HorizontalDivider(

@@ -118,6 +118,30 @@ internal val MinimalDeclineBlobShape = GenericShape { size, _ ->
     close()
 }
 
+/**
+ * Pebble Swipe decline shape with crisp angular left-up and left-bottom corners.
+ * While ringing, [unseenPx] sits off-screen past the left and bottom edges so the
+ * bottom-left corner stays solidly filled red; swiping up-and-right brings the
+ * unseen angular corners into view.
+ */
+internal fun createPebbleSwipeDeclineShape(unseenPx: Float): GenericShape = GenericShape { size, _ ->
+    val w = size.width
+    val h = size.height
+    val u = unseenPx.coerceAtLeast(1f)
+    val leftUpY = (h * 0.20f).coerceAtLeast(u * 1.45f).coerceAtMost(h * 0.42f)
+    val topShoulderX = (w * 0.24f).coerceAtLeast(u * 1.45f).coerceAtMost(w * 0.42f)
+    val bottomShoulderX = (u * 1.40f).coerceAtLeast(w * 0.18f).coerceAtMost(w * 0.36f)
+    val leftBottomY = (h - u * 1.40f).coerceAtMost(h * 0.84f).coerceAtLeast(leftUpY + u * 0.55f)
+
+    moveTo(0f, leftUpY)
+    lineTo(topShoulderX, 0f)
+    cubicTo(w * 0.52f, h * 0.02f, w * 0.78f, h * 0.22f, w * 0.92f, h * 0.44f)
+    cubicTo(w * 1.00f, h * 0.58f, w * 0.98f, h * 0.82f, w * 0.82f, h * 0.95f)
+    cubicTo(w * 0.72f, h, w * 0.52f, h, bottomShoulderX, h)
+    lineTo(0f, leftBottomY)
+    close()
+}
+
 internal val MinimalAnswerPebbleShape = GenericShape { size, _ ->
     val w = size.width
     val h = size.height
@@ -404,15 +428,25 @@ internal fun MinimalIncomingCallContent(
             }
         }
 
+        val declineUnseenDp = if (swipeToAct) 42.dp else 0.dp
+        val declineUnseenPx = with(density) { declineUnseenDp.toPx() }
+        val declineShape = remember(swipeToAct, declineUnseenPx) {
+            if (swipeToAct) createPebbleSwipeDeclineShape(declineUnseenPx) else MinimalDeclineBlobShape
+        }
+
         // Flush bottom-left anchor silhouette when Decline pebble is lifted/swiped upward
         if (swipeToAct) {
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomStart)
-                    .width(declineWidth)
-                    .height(declineHeight)
+                    .width(declineWidth + declineUnseenDp)
+                    .height(declineHeight + declineUnseenDp)
                     .zIndex(1f)
-                    .clip(MinimalDeclineBlobShape)
+                    .graphicsLayer {
+                        translationX = -declineUnseenPx
+                        translationY = declineUnseenPx
+                    }
+                    .clip(declineShape)
                     .background(
                         (if (isDark) MinimalDarkDeclineRed else MinimalDeclineRed).copy(alpha = 0.22f)
                     )
@@ -429,13 +463,13 @@ internal fun MinimalIncomingCallContent(
         Box(
             modifier = Modifier
                 .align(Alignment.BottomStart)
-                .width(declineWidth)
-                .height(declineHeight)
+                .width(declineWidth + declineUnseenDp)
+                .height(declineHeight + declineUnseenDp)
                 .zIndex(2f)
                 .graphicsLayer {
                     val diagonalIdle = declineIdlePx * 0.7f
-                    translationX = if (swipeToAct) declineOffset.value.x - diagonalIdle else 0f
-                    translationY = if (swipeToAct) declineOffset.value.y + diagonalIdle else 0f
+                    translationX = if (swipeToAct) -declineUnseenPx + declineOffset.value.x - diagonalIdle else 0f
+                    translationY = if (swipeToAct) declineUnseenPx + declineOffset.value.y + diagonalIdle else 0f
                     val scale = 1f + declineDragProgress * 0.05f
                     scaleX = scale
                     scaleY = scale
@@ -445,7 +479,7 @@ internal fun MinimalIncomingCallContent(
             if (isGlass) {
                 GlassColoredButtonBackdrop(
                     color = EndRed,
-                    shape = MinimalDeclineBlobShape,
+                    shape = declineShape,
                     edgeBlurRadius = 10.dp,
                     modifier = Modifier.matchParentSize().zIndex(0f)
                 )
@@ -454,17 +488,17 @@ internal fun MinimalIncomingCallContent(
                     modifier = Modifier
                         .matchParentSize()
                         .zIndex(0f)
-                        .shadow(8.dp, MinimalDeclineBlobShape)
-                        .clip(MinimalDeclineBlobShape)
+                        .shadow(8.dp, declineShape)
+                        .clip(declineShape)
                         .background(if (isDark) MinimalDarkDeclineRed else MinimalDeclineRed)
-                        .border(1.5.dp, Color.White.copy(alpha = if (isDark) 0.24f else 0.34f), MinimalDeclineBlobShape)
+                        .border(1.5.dp, Color.White.copy(alpha = if (isDark) 0.24f else 0.34f), declineShape)
                 )
             }
             Box(
                 modifier = Modifier
                     .matchParentSize()
                     .zIndex(1f)
-                    .clip(MinimalDeclineBlobShape)
+                    .clip(declineShape)
                     .then(
                         if (swipeToAct) {
                             Modifier
@@ -550,7 +584,12 @@ internal fun MinimalIncomingCallContent(
                 contentAlignment = Alignment.Center
             ) {
                 Column(
-                    modifier = Modifier.padding(end = 10.dp, top = if (swipeToAct) 4.dp else 12.dp),
+                    modifier = Modifier.padding(
+                        start = declineUnseenDp,
+                        end = 10.dp,
+                        top = if (swipeToAct) 4.dp else 12.dp,
+                        bottom = declineUnseenDp
+                    ),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center
                 ) {

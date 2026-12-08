@@ -41,6 +41,10 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -68,6 +72,7 @@ import com.ipdial.data.robi.RobiLineUiState
 import com.ipdial.data.teletalk.TeletalkHtmlParser
 import com.ipdial.data.teletalk.TeletalkLineAccount
 import com.ipdial.data.teletalk.TeletalkLineUiState
+import com.ipdial.ui.components.ConfirmDeleteDialog
 import com.ipdial.ui.theme.ConfigureGlassSheetWindow
 import com.ipdial.ui.theme.GlassAdaptiveButton
 import com.ipdial.ui.theme.GlassMode
@@ -84,6 +89,13 @@ sealed interface BalanceDetailTarget {
     data class Grameenphone(val lineId: String) : BalanceDetailTarget
     data class Robi(val lineId: String) : BalanceDetailTarget
 }
+
+private data class PendingBalanceLineRemoval(
+    val title: String,
+    val message: String,
+    val confirmLabel: String,
+    val onConfirm: () -> Unit
+)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -123,6 +135,7 @@ fun BalanceLineDetailSheet(
     val isGlass = glassMode != GlassMode.None
     val sheetBgColor = glassMenuContainerColor(glassMode, BottomSheetDefaults.ContainerColor)
     val sheetScrimColor = glassMenuScrimColor(glassMode, BottomSheetDefaults.ScrimColor)
+    var pendingRemoval by remember { mutableStateOf<PendingBalanceLineRemoval?>(null) }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -227,8 +240,12 @@ fun BalanceLineDetailSheet(
                                 onReverifyCirkle(line.msisdn)
                             },
                             onRemove = {
-                                onRemoveCirkle(line.id)
-                                onDismiss()
+                                pendingRemoval = PendingBalanceLineRemoval(
+                                    title = "Remove Cirkle Line?",
+                                    message = "Remove ${line.label.ifBlank { displayNumber }} from balance tracking?",
+                                    confirmLabel = "Remove",
+                                    onConfirm = { onRemoveCirkle(line.id) }
+                                )
                             }
                         )
                     }
@@ -328,8 +345,12 @@ fun BalanceLineDetailSheet(
                             onReloginBanglalink(myBlSession.msisdn)
                         },
                         onRemove = {
-                            onLogoutBanglalink()
-                            onDismiss()
+                            pendingRemoval = PendingBalanceLineRemoval(
+                                title = "Sign Out of MyBL?",
+                                message = "Sign out of $displayNumber? You will need to log in again to check balance.",
+                                confirmLabel = "Sign Out",
+                                onConfirm = onLogoutBanglalink
+                            )
                         }
                     )
                 }
@@ -397,8 +418,12 @@ fun BalanceLineDetailSheet(
                                 onReloginTeletalk(line.msisdn)
                             },
                             onRemove = {
-                                onRemoveTeletalk(line.id)
-                                onDismiss()
+                                pendingRemoval = PendingBalanceLineRemoval(
+                                    title = "Remove Teletalk Line?",
+                                    message = "Remove $displayNumber from balance tracking?",
+                                    confirmLabel = "Remove",
+                                    onConfirm = { onRemoveTeletalk(line.id) }
+                                )
                             }
                         )
                     }
@@ -469,8 +494,12 @@ fun BalanceLineDetailSheet(
                                 onReverifyGp(line.msisdn)
                             },
                             onRemove = {
-                                onRemoveGp(line.id)
-                                onDismiss()
+                                pendingRemoval = PendingBalanceLineRemoval(
+                                    title = "Remove Grameenphone Line?",
+                                    message = "Remove ${line.label.ifBlank { displayNumber }} from balance tracking?",
+                                    confirmLabel = "Remove",
+                                    onConfirm = { onRemoveGp(line.id) }
+                                )
                             }
                         )
                     }
@@ -557,14 +586,34 @@ fun BalanceLineDetailSheet(
                                 onReverifyRobi(line.msisdn)
                             },
                             onRemove = {
-                                onRemoveRobi(line.id)
-                                onDismiss()
+                                pendingRemoval = PendingBalanceLineRemoval(
+                                    title = "Remove Robi Line?",
+                                    message = "Remove ${line.label.ifBlank { displayNumber }} from balance tracking?",
+                                    confirmLabel = "Remove",
+                                    onConfirm = { onRemoveRobi(line.id) }
+                                )
                             }
                         )
                     }
                 }
             }
         }
+    }
+
+    pendingRemoval?.let { removal ->
+        ConfirmDeleteDialog(
+            title = removal.title,
+            message = removal.message,
+            confirmLabel = removal.confirmLabel,
+            confirmTestTag = "confirm_remove_balance_line_button",
+            dismissTestTag = "cancel_remove_balance_line_button",
+            onConfirm = {
+                removal.onConfirm()
+                pendingRemoval = null
+                onDismiss()
+            },
+            onDismiss = { pendingRemoval = null }
+        )
     }
 }
 

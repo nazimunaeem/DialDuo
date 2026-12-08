@@ -123,17 +123,6 @@ kotlin {
     }
 }
 
-configurations.configureEach {
-    resolutionStrategy {
-        eachDependency { details ->
-            if (details.requested.group == 'com.google.android.gms' && details.requested.name == 'play-services-basement' && details.requested.version == '18.8.0') {
-                details.useVersion '18.5.0'
-                details.because 'Version 18.8.0 is not published on Google Maven Repository'
-            }
-        }
-    }
-}
-
 dependencies {
     // Compose BOM
     implementation platform('androidx.compose:compose-bom:2026.06.00')

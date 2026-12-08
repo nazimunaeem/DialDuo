@@ -70,6 +70,7 @@ import androidx.compose.foundation.verticalScroll
 import com.ipdial.data.model.RegStatus
 import com.ipdial.data.model.SipAccount
 import com.ipdial.data.model.Transport
+import com.ipdial.ui.components.ConfirmDeleteDialog
 import com.ipdial.ui.components.IPDialTopBar
 import com.ipdial.ui.components.RegStatusIndicator
 import com.ipdial.ui.SipViewModel
@@ -94,6 +95,7 @@ fun AccountsScreen(
     val defaultDomain by vm.defaultDomain.collectAsState()
     var editingAccount by remember { mutableStateOf<SipAccount?>(null) }
     var showEditSheet by remember { mutableStateOf(false) }
+    var accountPendingDelete by remember { mutableStateOf<SipAccount?>(null) }
     val context = LocalContext.current
 
     Scaffold(
@@ -134,7 +136,7 @@ fun AccountsScreen(
                     account = account,
                     vm = vm,
                     onEdit = { editingAccount = account; showEditSheet = true },
-                    onDelete = { vm.deleteAccount(account.id) },
+                    onDelete = { accountPendingDelete = account },
                     onSetDefault = { vm.setDefaultAccount(account.id) },
                     onToggleEnabled = { vm.saveAccount(account.copy(isEnabled = !account.isEnabled)) }
                 )
@@ -156,6 +158,21 @@ fun AccountsScreen(
                     // dismisses itself once the account registers successfully.
                 },
                 onDismiss = { showEditSheet = false }
+            )
+        }
+
+        accountPendingDelete?.let { account ->
+            ConfirmDeleteDialog(
+                title = "Delete SIP Account?",
+                message = "Remove ${account.displayName} (${account.username}@${account.domain})? You will need to enter its credentials again to reconnect.",
+                confirmLabel = "Delete Account",
+                confirmTestTag = "confirm_delete_account_button",
+                dismissTestTag = "cancel_delete_account_button",
+                onConfirm = {
+                    vm.deleteAccount(account.id)
+                    accountPendingDelete = null
+                },
+                onDismiss = { accountPendingDelete = null }
             )
         }
     }

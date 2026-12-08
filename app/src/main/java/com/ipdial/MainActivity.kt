@@ -735,6 +735,9 @@ class MainActivity : ComponentActivity() {
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED) {
             vm.syncContacts()
         }
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+            startSipServiceIfPermitted()
+        }
         if (missing.isNotEmpty()) {
             permissionsLauncher.launch(missing.toTypedArray())
         } else {

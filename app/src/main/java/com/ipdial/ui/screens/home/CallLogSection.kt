@@ -70,6 +70,7 @@ import com.ipdial.data.model.CallLogEntry
 import com.ipdial.data.model.CallTransport
 import com.ipdial.data.model.Contact
 import com.ipdial.data.model.SipAccount
+import com.ipdial.ui.components.ConfirmDeleteDialog
 import com.ipdial.ui.components.ContactAvatar
 import com.ipdial.ui.components.filterHistoryForTarget
 import com.ipdial.ui.screens.cleanDisplayName
@@ -405,6 +406,11 @@ fun formatTime(ms: Long): String {
 
 private enum class HistoryDialogFilter { ALL, MISSED, INCOMING, OUTGOING }
 
+private sealed interface PendingHistoryDialogDelete {
+    data class SingleEntry(val entry: CallLogEntry) : PendingHistoryDialogDelete
+    data object AllForNumber : PendingHistoryDialogDelete
+}
+
 @Composable
 fun CallHistoryDetailDialog(
     selectedEntry: CallLogEntry,
@@ -434,6 +440,7 @@ fun CallHistoryDetailDialog(
     }
 
     var deletedFromDialog by remember { mutableStateOf(false) }
+    var pendingDelete by remember { mutableStateOf<PendingHistoryDialogDelete?>(null) }
     LaunchedEffect(deletedFromDialog, matchingHistory.size) {
         if (deletedFromDialog && matchingHistory.isEmpty()) {
             onDismiss()
@@ -540,10 +547,7 @@ fun CallHistoryDetailDialog(
                     }
                     if (onDeleteAllForNumber != null && matchingHistory.isNotEmpty()) {
                         IconButton(
-                            onClick = {
-                                deletedFromDialog = true
-                                onDeleteAllForNumber()
-                            },
+                            onClick = { pendingDelete = PendingHistoryDialogDelete.AllForNumber },
                             modifier = Modifier
                                 .size(48.dp)
                                 .testTag("history_dialog_delete_all_button")
@@ -683,10 +687,7 @@ fun CallHistoryDetailDialog(
                                     }
                                     if (onDeleteEntry != null) {
                                         IconButton(
-                                            onClick = {
-                                                deletedFromDialog = true
-                                                onDeleteEntry(entry)
-                                            },
+                                            onClick = { pendingDelete = PendingHistoryDialogDelete.SingleEntry(entry) },
                                             modifier = Modifier
                                                 .size(48.dp)
                                                 .testTag("history_detail_delete_$idx")
@@ -823,6 +824,30 @@ fun CallHistoryDetailDialog(
                 }
             }
         }
+    }
+
+    pendingDelete?.let { target ->
+        val isAll = target is PendingHistoryDialogDelete.AllForNumber
+        ConfirmDeleteDialog(
+            title = if (isAll) "Delete Call History & Stats?" else "Delete Call Entry?",
+            message = if (isAll) {
+                "Remove all saved call history and statistics for $displayName? This cannot be undone."
+            } else {
+                "Delete this call entry from history? This cannot be undone."
+            },
+            confirmLabel = if (isAll) "Delete All" else "Delete",
+            confirmTestTag = "confirm_history_dialog_delete_button",
+            dismissTestTag = "cancel_history_dialog_delete_button",
+            onConfirm = {
+                deletedFromDialog = true
+                when (target) {
+                    is PendingHistoryDialogDelete.SingleEntry -> onDeleteEntry?.invoke(target.entry)
+                    PendingHistoryDialogDelete.AllForNumber -> onDeleteAllForNumber?.invoke()
+                }
+                pendingDelete = null
+            },
+            onDismiss = { pendingDelete = null }
+        )
     }
 }
 

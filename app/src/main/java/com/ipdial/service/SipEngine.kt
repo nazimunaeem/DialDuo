@@ -54,6 +54,8 @@ object SipEngine {
     // ------------------------------------------------------------------
     private var pjsipThread: HandlerThread? = null
     private var pjsipHandler: Handler? = null
+    private val threadLock = Any()
+    @Volatile private var engineGeneration: Long = 0L
     private val pjsipOps = java.util.concurrent.atomic.AtomicLong(0)
 
     /**
@@ -124,26 +126,30 @@ object SipEngine {
     }
 
     private fun ensurePjsipThread() {
-        if (pjsipThread != null && pjsipThread?.isAlive == true && pjsipHandler != null) return
-        val t = HandlerThread("PjsipThread").apply { start() }
-        pjsipThread = t
-        pjsipHandler = Handler(t.looper)
-        // Post registration so the constant thread the worker sees is this one.
-        Handler(t.looper).post {
-            registerCurrentThreadEx()
-            log("PJSIP app thread ready: ${Thread.currentThread().name}", false)
+        synchronized(threadLock) {
+            if (pjsipThread != null && pjsipThread?.isAlive == true && pjsipHandler != null) return
+            val t = HandlerThread("PjsipThread").apply { start() }
+            pjsipThread = t
+            pjsipHandler = Handler(t.looper)
+            // Post registration so the constant thread the worker sees is this one.
+            Handler(t.looper).post {
+                registerCurrentThreadEx()
+                log("PJSIP app thread ready: ${Thread.currentThread().name}", false)
+            }
         }
     }
 
     private fun stopPjsipThread() {
-        try {
-            pjsipHandler?.removeCallbacksAndMessages(null)
-        } catch (_: Throwable) {}
-        try {
-            pjsipThread?.quitSafely()
-        } catch (_: Throwable) {}
-        pjsipThread = null
-        pjsipHandler = null
+        synchronized(threadLock) {
+            try {
+                pjsipHandler?.removeCallbacksAndMessages(null)
+            } catch (_: Throwable) {}
+            try {
+                pjsipThread?.quitSafely()
+            } catch (_: Throwable) {}
+            pjsipThread = null
+            pjsipHandler = null
+        }
     }
 
     @Volatile
@@ -425,26 +431,78 @@ object SipEngine {
 
     private fun registerCurrentThread() = registerCurrentThreadEx()
 
-    fun init(context: Context) {
+    fun init(context: Context): Long {
+        val gen = synchronized(threadLock) { ++engineGeneration }
         initCallCount++
         appContext = context.applicationContext
         val callId = initCallCount
         @Suppress("DEPRECATION")
         val threadInfo = "${Thread.currentThread().name}[${Thread.currentThread().id}]"
-        log("init() called (#$callId from $threadInfo)")
+        log("init() called (#$callId gen=$gen from $threadInfo)")
 
         if (endpoint != null) {
             log("init() skipped (#$callId) — endpoint already set")
-            return
+            return gen
         }
 
         // The whole PJSIP endpoint lifecycle belongs on the dedicated PJSIP thread:
         // create + libCreate + libInit + libStart all run there so no other thread
         // can race the native init.
         ensurePjsipThread()
-        val h = pjsipHandler ?: return
+        val h = pjsipHandler ?: return gen
         h.post {
             doInitLocked(context, callId)
+        }
+        return gen
+    }
+
+    /** Initializes PJSIP on the dedicated PJSIP thread and waits for libStart() completion. */
+    fun initAndAwait(context: Context): Long {
+        val gen = synchronized(threadLock) { ++engineGeneration }
+        initCallCount++
+        appContext = context.applicationContext
+        val callId = initCallCount
+        @Suppress("DEPRECATION")
+        val threadInfo = "${Thread.currentThread().name}[${Thread.currentThread().id}]"
+        log("initAndAwait() called (#$callId gen=$gen from $threadInfo)")
+
+        if (endpoint != null) {
+            log("initAndAwait() skipped (#$callId) — endpoint already set")
+            return gen
+        }
+
+        ensurePjsipThread()
+        runOnPjsipThreadAndWait {
+            doInitLocked(context, callId)
+        }
+        return gen
+    }
+
+    fun isAccountLive(accountId: String): Boolean =
+        endpoint != null && accountMap.containsKey(accountId) && accountConfigs.containsKey(accountId)
+
+    /**
+     * Triggers a single non-destructive SIP REGISTER refresh on an already-added account
+     * without tearing down transports or clearing UI status unless the refresh fails.
+     */
+    fun refreshExistingAccountIfIdle(accountId: String) {
+        if (endpoint == null) return
+        ensurePjsipThread()
+        runOnPjsipThread {
+            registerCurrentThreadEx()
+            val acc = accountMap[accountId] ?: return@runOnPjsipThread
+            try {
+                acc.setRegistration(true)
+            } catch (e: Throwable) {
+                val isBusy = e.message?.contains("PJSIP_EBUSY", ignoreCase = true) == true ||
+                    e.message?.contains("Object is busy", ignoreCase = true) == true
+                if (!isBusy) {
+                    log("refreshExistingAccountIfIdle failed for $accountId: ${e.message}", true)
+                    _registrationEvents.tryEmit(
+                        RegistrationEvent(accountId, RegStatus.ERROR, 0, e.message ?: "Refresh failed")
+                    )
+                }
+            }
         }
     }
 
@@ -486,8 +544,6 @@ object SipEngine {
                     log("#$callId: CRITICAL: PJSIP libCreate() failed: ${e.message}", true)
                     return
                 }
-
-                endpoint = ep
 
                 log("#$callId: Thread already registered (pj_init in Endpoint constructor)")
 
@@ -610,6 +666,7 @@ object SipEngine {
                     endpoint = ep
                 }
             } catch (e: Throwable) {
+                endpoint = null
                 log("#$callId: PJSIP init failed: ${e.message}", true)
             }
         }
@@ -2296,15 +2353,27 @@ object SipEngine {
         }
     }
 
-    fun destroy() {
-        val threadToStop = pjsipThread
+    fun destroy(expectedGeneration: Long? = null) {
+        synchronized(threadLock) {
+            if (expectedGeneration != null && expectedGeneration != engineGeneration) {
+                log("destroy() skipped — superseded ($expectedGeneration vs $engineGeneration)", false)
+                return
+            }
+        }
         runOnPjsipThread {
+            synchronized(threadLock) {
+                if (expectedGeneration != null && expectedGeneration != engineGeneration) {
+                    log("destroy() skipped on thread — superseded ($expectedGeneration vs $engineGeneration)", false)
+                    return@runOnPjsipThread
+                }
+            }
             registerCurrentThreadEx()
             try {
                 callMap.values.forEach { it.delete() }
                 callMap.clear()
                 accountMap.values.forEach { deleteAccountNative(it) }
                 accountMap.clear()
+                accountConfigs.clear()
 
                 recorder?.delete()
                 recorder = null
@@ -2331,8 +2400,12 @@ object SipEngine {
             } catch (e: Throwable) {
                 log("destroy failed: ${e.message}", true)
             } finally {
-                // Teardown complete; stop the worker thread so the process can exit.
-                stopPjsipThread()
+                val shouldStopThread = synchronized(threadLock) {
+                    expectedGeneration == null || expectedGeneration == engineGeneration
+                }
+                if (shouldStopThread) {
+                    stopPjsipThread()
+                }
             }
         }
     }
