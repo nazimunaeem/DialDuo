@@ -103,6 +103,8 @@ fun HomeScreen(
     val contactsState by vm.contacts.collectAsState()
     val favoriteContacts by vm.favoriteContacts.collectAsState()
     val groupSubsequentCalls by vm.groupSubsequentCalls.collectAsState()
+    val trueNameCacheIndex by vm.trueNameCacheIndex.collectAsState()
+    val trueNameSession by vm.trueNameSession.collectAsState()
     
     var activeContactForNumberPicker by remember { mutableStateOf<Contact?>(null) }
     var activeHistoryEntryForDetail by remember { mutableStateOf<CallLogEntry?>(null) }
@@ -132,11 +134,15 @@ fun HomeScreen(
         map
     }
 
-    val filteredLog = remember(callLog, searchQuery) {
+    val filteredLog = remember(callLog, searchQuery, trueNameCacheIndex, trueNameSession) {
         val digitsQuery = searchQuery.filter { it.isDigit() }
         callLog.filter { entry ->
-            val matchesSearch = searchQuery.isBlank() || 
-                entry.remoteDisplayName.contains(searchQuery, ignoreCase = true) || 
+            val tnName = if (searchQuery.isNotBlank()) {
+                vm.resolveTrueNameCached(entry.remoteUri)?.callerName.orEmpty()
+            } else ""
+            val matchesSearch = searchQuery.isBlank() ||
+                entry.remoteDisplayName.contains(searchQuery, ignoreCase = true) ||
+                tnName.contains(searchQuery, ignoreCase = true) ||
                 entry.remoteUri.contains(searchQuery, ignoreCase = true) ||
                 (digitsQuery.isNotEmpty() && cleanUri(entry.remoteUri).filter { it.isDigit() }.contains(digitsQuery))
             matchesSearch
@@ -446,6 +452,8 @@ fun HomeScreen(
                             showSearchContactsInHistory = showSearchContactsInHistory,
                             contactLookupMap = contactLookupMap,
                             accounts = accounts,
+                            trueNameCacheIndex = trueNameCacheIndex,
+                            trueNameCountryIso = trueNameSession.countryIso,
                             showFavoritesInline = false,
                             onShowNumberPicker = { activeContactForNumberPicker = it },
                             onEntryClick = { activeHistoryEntryForDetail = it },
@@ -474,6 +482,8 @@ fun HomeScreen(
                     showSearchContactsInHistory = showSearchContactsInHistory,
                     contactLookupMap = contactLookupMap,
                     accounts = accounts,
+                    trueNameCacheIndex = trueNameCacheIndex,
+                    trueNameCountryIso = trueNameSession.countryIso,
                     showFavoritesInline = true,
                     onShowNumberPicker = { activeContactForNumberPicker = it },
                     onEntryClick = { activeHistoryEntryForDetail = it },
@@ -511,10 +521,14 @@ fun HomeScreen(
             else contactLookupMap[cleanNumber]
                 ?: (10..13).mapNotNull { l -> if (l < cleanNumber.length) contactLookupMap[cleanNumber.takeLast(l)] else null }.firstOrNull()
         }
+        val detailTrueName = remember(entry.remoteUri, contact, trueNameCacheIndex, trueNameSession) {
+            if (contact == null) vm.resolveTrueNameCached(entry.remoteUri) else null
+        }
         CallHistoryDetailDialog(
             selectedEntry = entry,
             allEntries = callLog,
             contact = contact,
+            trueNameEntry = detailTrueName,
             onCall = { vm.callBack(entry) },
             onDeleteEntry = { target -> vm.deleteCallLogs(listOf(target)) },
             onDeleteAllForNumber = { vm.deleteCallHistoryForNumber(entry.remoteUri, contact) },
@@ -608,6 +622,8 @@ private fun HomeLogList(
     showSearchContactsInHistory: Boolean,
     contactLookupMap: Map<String, Contact>,
     accounts: List<SipAccount>,
+    trueNameCacheIndex: Map<String, com.ipdial.data.truename.TrueNameEntry> = emptyMap(),
+    trueNameCountryIso: String = "BD",
     showFavoritesInline: Boolean,
     onShowNumberPicker: (Contact) -> Unit,
     onEntryClick: (CallLogEntry) -> Unit,
@@ -701,14 +717,19 @@ private fun HomeLogList(
                         else contactLookupMap[cleanNumber]
                             ?: (10..13).mapNotNull { l -> if (l < cleanNumber.length) contactLookupMap[cleanNumber.takeLast(l)] else null }.firstOrNull()
                     }
+                    val resolvedTrueName = remember(entry.remoteUri, contact, trueNameCacheIndex, trueNameCountryIso) {
+                        if (contact == null) vm.resolveTrueNameCached(entry.remoteUri) else null
+                    }
                     val numberToCopy = cleanUri(entry.remoteUri).filter { it.isDigit() || it == '+' }
                     val deleteLabel = contact?.name?.takeIf { it.isNotBlank() }
+                        ?: resolvedTrueName?.callerName?.takeIf { it.isNotBlank() }
                         ?: cleanUri(entry.remoteUri).ifBlank { "this entry" }
                     CallLogItem(
                         entry   = entry,
                         count   = group.count,
                         account = accounts.firstOrNull { it.id == entry.accountId },
                         contact = contact,
+                        trueNameEntry = resolvedTrueName,
                         onClick = { onEntryClick(entry) },
                         onCall  = { vm.callBack(entry) },
                         onCopy = {

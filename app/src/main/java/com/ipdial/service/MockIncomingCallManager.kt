@@ -208,6 +208,14 @@ object MockIncomingCallManager {
         }
     }
 
+    fun selectAudioDevice(mode: AudioDeviceMode) {
+        val next = if (mode == AudioDeviceMode.SPEAKER) AudioDeviceMode.SPEAKER else AudioDeviceMode.EARPIECE
+        _audioDeviceMode.value = next
+        _callSession.update { current ->
+            current?.copy(isSpeaker = next == AudioDeviceMode.SPEAKER)
+        }
+    }
+
     fun cycleAudioDevice() {
         toggleSpeaker()
     }

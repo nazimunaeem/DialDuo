@@ -102,8 +102,10 @@ import com.ipdial.data.repository.ContactPhoneNumber
 import com.ipdial.data.repository.ExternalAppAction
 import com.ipdial.ui.SipViewModel
 import com.ipdial.ui.components.CallStatsDialog
+import com.ipdial.ui.components.CallerNameWithTrueNameFlag
 import com.ipdial.ui.components.ContactAvatar
 import com.ipdial.ui.components.NumberPickerDialog
+import com.ipdial.ui.components.TrueNameSpamBadge
 import com.ipdial.ui.components.filterHistoryForTarget
 import com.ipdial.ui.components.matchesContactNumbers
 import com.ipdial.ui.components.phoneNumbersMatch
@@ -145,6 +147,8 @@ fun ContactDetailsScreen(
 ) {
     val context = LocalContext.current
     val contacts by vm.contacts.collectAsState()
+    val trueNameCacheIndex by vm.trueNameCacheIndex.collectAsState()
+    val trueNameSession by vm.trueNameSession.collectAsState()
     val cleanedUnknownNumber = remember(unknownNumber) {
         resolveCallbackTarget(unknownNumber) ?: cleanUri(unknownNumber).trim()
     }
@@ -156,6 +160,11 @@ fun ContactDetailsScreen(
             }
             else -> null
         }
+    }
+    val cachedTrueName = remember(cleanedUnknownNumber, contact, trueNameCacheIndex, trueNameSession) {
+        if (contact == null && cleanedUnknownNumber.isNotBlank()) {
+            vm.resolveTrueNameCached(cleanedUnknownNumber)
+        } else null
     }
     val hasUnknownTarget = contact == null && cleanedUnknownNumber.isNotBlank()
     val isGlass = LocalGlassMode.current != GlassMode.None
@@ -229,6 +238,7 @@ fun ContactDetailsScreen(
                                     context = context,
                                     rawNumber = cleanedUnknownNumber,
                                     suggestedName = resolveSuggestedContactName(unknownDisplayName, cleanedUnknownNumber)
+                                        ?: cachedTrueName?.callerName?.takeIf { it.isNotBlank() }
                                 )
                             },
                             modifier = Modifier
@@ -323,9 +333,16 @@ fun ContactDetailsContent(
         resolveCallbackTarget(unknownNumber) ?: cleanUri(unknownNumber).trim()
     }
     val isUnsaved = contact == null && cleanUnknown.isNotBlank()
-    val suggestedContactName = remember(unknownDisplayName, cleanUnknown) {
-        resolveSuggestedContactName(unknownDisplayName, cleanUnknown)
+    val trueNameCacheIndex by vm.trueNameCacheIndex.collectAsState()
+    val trueNameSession by vm.trueNameSession.collectAsState()
+    val cachedTrueName = remember(cleanUnknown, contact, trueNameCacheIndex, trueNameSession) {
+        if (contact == null && cleanUnknown.isNotBlank()) vm.resolveTrueNameCached(cleanUnknown) else null
     }
+    val suggestedContactName = remember(unknownDisplayName, cleanUnknown, cachedTrueName) {
+        resolveSuggestedContactName(unknownDisplayName, cleanUnknown)
+            ?: cachedTrueName?.callerName?.takeIf { it.isNotBlank() }
+    }
+    val isTrueNameHero = contact == null && cachedTrueName?.callerName?.isNotBlank() == true
     val heroTitle = contact?.name?.takeIf { it.isNotBlank() }
         ?: suggestedContactName
         ?: cleanUnknown
@@ -333,6 +350,10 @@ fun ContactDetailsContent(
         cleanUnknown
     } else {
         null
+    }
+    val heroPhotoUri = remember(contact?.photoUri, cachedTrueName?.imageUrl) {
+        contact?.photoUri
+            ?: cachedTrueName?.imageUrl?.takeIf { it.isNotBlank() }?.let { runCatching { Uri.parse(it) }.getOrNull() }
     }
     val stateKey = contact?.id ?: cleanUnknown
 
@@ -491,16 +512,18 @@ fun ContactDetailsContent(
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         ContactAvatar(
                             name = heroTitle,
-                            photoUri = contact?.photoUri,
+                            photoUri = heroPhotoUri,
                             size = 96.dp
                         )
                         Spacer(Modifier.height(16.dp))
-                        Text(
-                            text = heroTitle,
+                        CallerNameWithTrueNameFlag(
+                            name = heroTitle,
+                            isTrueName = isTrueNameHero,
                             style = MaterialTheme.typography.headlineSmall,
-                            fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onSurface,
-                            textAlign = TextAlign.Center
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 2,
+                            compactBadge = false
                         )
                         if (!heroSubtitle.isNullOrBlank()) {
                             Spacer(Modifier.height(4.dp))
@@ -510,6 +533,19 @@ fun ContactDetailsContent(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 textAlign = TextAlign.Center
                             )
+                        }
+                        if (isTrueNameHero && !cachedTrueName?.address.isNullOrBlank()) {
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                text = cachedTrueName!!.address,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center
+                            )
+                        }
+                        if (isTrueNameHero && cachedTrueName?.isSpam == true) {
+                            Spacer(Modifier.height(6.dp))
+                            TrueNameSpamBadge(spamScore = cachedTrueName!!.spamScore)
                         }
                         if (contact?.isFavorite == true) {
                             Spacer(Modifier.height(8.dp))

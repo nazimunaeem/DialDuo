@@ -9,6 +9,7 @@ name: Export Signed APK
 #   STORE_PASSWORD    keystore password
 #   KEY_ALIAS         signing key alias
 #   KEY_PASSWORD      signing key password
+#   TRUECALLER_CLIENT_SECRET  (optional) Truecaller client secret for TrueName lookup
 
 on:
   workflow_dispatch:
@@ -118,7 +119,13 @@ jobs:
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-        run: ./gradlew :app:assembleRelease --stacktrace
+          TRUECALLER_CLIENT_SECRET: ${{ secrets.TRUECALLER_CLIENT_SECRET }}
+        run: |
+          if [ -n "$TRUECALLER_CLIENT_SECRET" ]; then
+            printf 'TRUECALLER_CLIENT_SECRET=%s\n' "$TRUECALLER_CLIENT_SECRET" > .env
+          fi
+          ./gradlew :app:assembleRelease --stacktrace
+          rm -f .env
 
       - name: Verify APK signature
         run: |

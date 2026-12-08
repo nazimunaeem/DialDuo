@@ -1,7 +1,8 @@
 package com.ipdial.ui.screens
 
-import androidx.compose.animation.core.*
+import android.net.Uri
 import android.util.Log
+import androidx.compose.animation.core.*
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.Orientation
@@ -45,6 +46,8 @@ import com.ipdial.data.model.CallState
 import com.ipdial.data.model.IncomingCallMode
 import com.ipdial.data.model.ThemeMode
 import com.ipdial.ui.SipViewModel
+import com.ipdial.ui.components.CallerNameWithTrueNameFlag
+import com.ipdial.ui.components.TrueNameSpamBadge
 import com.ipdial.ui.screens.call.HdAudioBadge
 import com.ipdial.ui.screens.call.PulsingStateLabel
 import com.ipdial.ui.screens.call.resolveFullScreenPhotoHeaderSpec
@@ -127,7 +130,22 @@ fun IncomingCallScreen(
         }
     }
     val resolvedContact = contact ?: fallbackContact
-    val displayName = resolvedContact?.name ?: vm.cleanDisplayName(session.remoteDisplayName, session.remoteUri)
+    val trueNameCacheIndex by vm.trueNameCacheIndex.collectAsState()
+    val trueNameSession by vm.trueNameSession.collectAsState()
+    val callerDisplay = remember(
+        effectiveSession.remoteUri,
+        effectiveSession.remoteDisplayName,
+        resolvedContact,
+        trueNameCacheIndex,
+        trueNameSession
+    ) {
+        vm.resolveCallerDisplay(effectiveSession.remoteUri, effectiveSession.remoteDisplayName, resolvedContact)
+    }
+    val displayName = callerDisplay.name
+    val resolvedPhotoUri = remember(resolvedContact?.photoUri, callerDisplay.imageUrl) {
+        resolvedContact?.photoUri
+            ?: callerDisplay.imageUrl.takeIf { it.isNotBlank() }?.let { runCatching { Uri.parse(it) }.getOrNull() }
+    }
 
     // Fallback avatar color derived from the caller's name — same palette as the dialing screen.
     val avatarColors = listOf(
@@ -153,11 +171,16 @@ fun IncomingCallScreen(
     }
 
     if (incomingCallMode == IncomingCallMode.MinimalWhite || incomingCallMode == IncomingCallMode.PebbleSwipe) {
+        val cleanCallerNumber = vm.cleanUri(effectiveSession.remoteUri)
         com.ipdial.ui.screens.call.MinimalIncomingCallContent(
             primaryLabel = displayName,
+            secondaryNumber = if (incomingCallMode == IncomingCallMode.PebbleSwipe) cleanCallerNumber else "",
             lineDetails = viaLine,
-            photoUri = resolvedContact?.photoUri,
+            photoUri = resolvedPhotoUri,
             swipeToAct = incomingCallMode == IncomingCallMode.PebbleSwipe,
+            isTrueName = callerDisplay.isTrueName,
+            isSpam = callerDisplay.isSpam,
+            spamScore = callerDisplay.spamScore,
             onAnswer = { vm.answerCall() },
             onDecline = { vm.hangup() }
         )
@@ -260,18 +283,22 @@ fun IncomingCallScreen(
 
                 Spacer(Modifier.height(6.dp))
 
-                Text(
-                    text = headerSpec.primaryText,
+                CallerNameWithTrueNameFlag(
+                    name = headerSpec.primaryText,
+                    isTrueName = callerDisplay.isTrueName,
                     style = MaterialTheme.typography.headlineSmall.copy(
                         fontWeight = FontWeight.SemiBold,
                         shadow = textShadow
                     ),
-                    textAlign = TextAlign.Center,
                     color = textColor,
-                    modifier = Modifier.padding(horizontal = 24.dp),
-                    maxLines = 1,
-                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                    photoMode = true,
+                    compactBadge = false,
+                    modifier = Modifier.padding(horizontal = 24.dp)
                 )
+                if (callerDisplay.isSpam) {
+                    Spacer(Modifier.height(4.dp))
+                    TrueNameSpamBadge(spamScore = callerDisplay.spamScore, photoMode = true)
+                }
 
                 Spacer(Modifier.height(8.dp))
 
@@ -309,18 +336,18 @@ fun IncomingCallScreen(
 
                 Spacer(Modifier.height(40.dp))
 
-                Text(
-                    text = displayName,
+                CallerNameWithTrueNameFlag(
+                    name = displayName,
+                    isTrueName = callerDisplay.isTrueName,
                     style = MaterialTheme.typography.displayMedium.copy(
                         fontWeight = FontWeight.SemiBold,
                         fontSize = if (displayName.length > 12) 30.sp else 40.sp,
                         shadow = textShadow
                     ),
-                    textAlign = TextAlign.Center,
                     color = textColor,
-                    modifier = Modifier.padding(horizontal = 24.dp),
-                    maxLines = 1,
-                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                    photoMode = false,
+                    compactBadge = false,
+                    modifier = Modifier.padding(horizontal = 24.dp)
                 )
 
                 if (headerSpec.showSecondaryNumber) {
@@ -330,6 +357,10 @@ fun IncomingCallScreen(
                         style = MaterialTheme.typography.titleLarge.copy(shadow = textShadow),
                         color = subtitleColor
                     )
+                }
+                if (callerDisplay.isSpam) {
+                    Spacer(Modifier.height(8.dp))
+                    TrueNameSpamBadge(spamScore = callerDisplay.spamScore, photoMode = false)
                 }
 
                 Spacer(Modifier.height(48.dp))
@@ -341,7 +372,7 @@ fun IncomingCallScreen(
                     IncomingRippleRings()
                     com.ipdial.ui.components.ContactAvatar(
                         name = displayName,
-                        photoUri = resolvedContact?.photoUri,
+                        photoUri = resolvedPhotoUri,
                         size = 148.dp,
                         backgroundColor = avatarColor,
                         contentColor = Color.White,

@@ -27,6 +27,7 @@
 -keep class com.ipdial.data.mybl.** { *; }
 -keep class com.ipdial.data.robi.** { *; }
 -keep class com.ipdial.data.teletalk.** { *; }
+-keep class com.ipdial.data.truename.** { *; }
 
 # Room
 -keep class androidx.room.** { *; }

@@ -79,7 +79,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import androidx.core.view.WindowCompat
+import com.ipdial.ui.components.CallerNameWithTrueNameFlag
 import com.ipdial.ui.components.ContactAvatar
+import com.ipdial.ui.components.TrueNameSpamBadge
 import com.ipdial.ui.theme.EndRed
 import com.ipdial.ui.theme.ForestGreen
 import com.ipdial.ui.theme.GlassBlurredButtonBackdrop
@@ -196,9 +198,13 @@ internal fun shouldTriggerPebbleSwipe(
 @Composable
 internal fun MinimalIncomingCallContent(
     primaryLabel: String,
+    secondaryNumber: String = "",
     lineDetails: String,
     photoUri: Uri?,
     swipeToAct: Boolean = false,
+    isTrueName: Boolean = false,
+    isSpam: Boolean = false,
+    spamScore: Int = 0,
     onAnswer: () -> Unit,
     onDecline: () -> Unit
 ) {
@@ -400,17 +406,34 @@ internal fun MinimalIncomingCallContent(
 
             Spacer(Modifier.height(if (isCompactHeight) 16.dp else 28.dp))
 
-            Text(
-                text = primaryLabel,
+            CallerNameWithTrueNameFlag(
+                name = primaryLabel,
+                isTrueName = isTrueName,
                 style = MaterialTheme.typography.headlineMedium.copy(
                     fontWeight = FontWeight.Medium,
                     fontSize = if (primaryLabel.length > 16) 24.sp else 28.sp
                 ),
                 color = primaryTextColor,
-                textAlign = TextAlign.Center,
                 maxLines = 2,
-                overflow = TextOverflow.Ellipsis
+                photoMode = false,
+                compactBadge = false
             )
+
+            if (swipeToAct && secondaryNumber.isNotBlank() && secondaryNumber != primaryLabel) {
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = secondaryNumber,
+                    style = MaterialTheme.typography.bodyLarge.copy(
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Medium
+                    ),
+                    color = secondaryTextColor,
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.testTag("pebble_caller_number")
+                )
+            }
 
             if (lineDetails.isNotBlank()) {
                 Spacer(Modifier.height(6.dp))
@@ -425,6 +448,10 @@ internal fun MinimalIncomingCallContent(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
+            }
+            if (isSpam) {
+                Spacer(Modifier.height(6.dp))
+                TrueNameSpamBadge(spamScore = spamScore, photoMode = false)
             }
         }
 

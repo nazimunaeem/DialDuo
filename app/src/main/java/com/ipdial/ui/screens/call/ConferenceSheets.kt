@@ -1,5 +1,6 @@
 package com.ipdial.ui.screens.call
 
+import android.net.Uri
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -75,7 +76,10 @@ import com.ipdial.data.model.CallTransport
 import com.ipdial.data.model.ConferenceUiState
 import com.ipdial.data.model.Contact
 import com.ipdial.data.model.SipAccount
+import com.ipdial.data.truename.TrueNameEntry
+import com.ipdial.data.truename.TrueNameUtils
 import com.ipdial.service.CallConferencePolicy
+import com.ipdial.ui.components.CallerNameWithTrueNameFlag
 import com.ipdial.ui.components.ContactAvatar
 import com.ipdial.ui.theme.EndRed
 import com.ipdial.ui.theme.ForestGreen
@@ -90,6 +94,8 @@ fun SecondaryHeldCallPill(
     cleanUri: (String) -> String,
     cleanDisplayName: (String, String) -> String,
     photoMode: Boolean,
+    contacts: List<Contact> = emptyList(),
+    resolveTrueName: (String) -> TrueNameEntry? = { null },
     onSwap: () -> Unit,
     onMerge: () -> Unit,
     modifier: Modifier = Modifier
@@ -97,13 +103,43 @@ fun SecondaryHeldCallPill(
     val heldLeg = conferenceState.secondaryHeldLeg ?: return
     val isGlass = LocalGlassMode.current != GlassMode.None
     val heldConferenceSummary = conferenceState.isInConference && conferenceState.primaryLeg?.inConference == false
+    val heldCleaned = cleanUri(heldLeg.remoteUri)
+    val heldDigits = heldCleaned.filter { it.isDigit() }
+    val heldContact = remember(heldCleaned, contacts, heldConferenceSummary) {
+        if (heldConferenceSummary || heldDigits.length < 3) null else {
+            contacts.firstOrNull { c ->
+                c.numbers.any { num ->
+                    val d = num.filter { it.isDigit() }
+                    d.isNotBlank() && (d.endsWith(heldDigits) || heldDigits.endsWith(d))
+                }
+            }
+        }
+    }
+    val heldTrueName = if (!heldConferenceSummary && heldContact == null) resolveTrueName(heldLeg.remoteUri) else null
     val title = if (heldConferenceSummary) {
         CallConferencePolicy.formatConferenceTitle(conferenceState.conferenceParticipants)
     } else {
-        cleanDisplayName(heldLeg.remoteDisplayName, heldLeg.remoteUri).ifBlank { cleanUri(heldLeg.remoteUri) }
+        heldContact?.name
+            ?: heldTrueName?.callerName
+            ?: cleanDisplayName(heldLeg.remoteDisplayName, heldLeg.remoteUri).ifBlank { heldCleaned }
     }
     val statusText = if (heldConferenceSummary) {
-        val participantsSummary = CallConferencePolicy.formatParticipantNamesSummary(conferenceState.conferenceParticipants)
+        val participantsSummary = conferenceState.conferenceParticipants.joinToString(", ") { p ->
+            val pCleaned = cleanUri(p.remoteUri)
+            val pDigits = pCleaned.filter { it.isDigit() }
+            val pContact = if (pDigits.length >= 3) {
+                contacts.firstOrNull { c ->
+                    c.numbers.any { num ->
+                        val d = num.filter { it.isDigit() }
+                        d.isNotBlank() && (d.endsWith(pDigits) || pDigits.endsWith(d))
+                    }
+                }
+            } else null
+            val pTn = if (pContact == null) resolveTrueName(p.remoteUri) else null
+            pContact?.name
+                ?: pTn?.let { TrueNameUtils.formatTrueNameDisplay(it.callerName) }
+                ?: cleanDisplayName(p.remoteDisplayName, p.remoteUri).ifBlank { pCleaned }
+        }
         if (participantsSummary.isNotBlank()) "$participantsSummary • On Hold" else "On Hold"
     } else {
         if (heldLeg.lineLabel.isNotBlank()) "${heldLeg.lineLabel} • On Hold" else "On Hold"
@@ -156,13 +192,13 @@ fun SecondaryHeldCallPill(
                     modifier = Modifier.size(18.dp)
                 )
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = title,
+                    CallerNameWithTrueNameFlag(
+                        name = title,
+                        isTrueName = !heldConferenceSummary && heldContact == null && heldTrueName != null,
                         style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.Bold,
                         color = contentInk,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        fontWeight = FontWeight.Bold,
+                        photoMode = photoMode
                     )
                     Text(
                         text = statusText,
@@ -260,14 +296,30 @@ fun CallWaitingBanner(
     cleanUri: (String) -> String,
     cleanDisplayName: (String, String) -> String,
     photoMode: Boolean,
+    contacts: List<Contact> = emptyList(),
+    resolveTrueName: (String) -> TrueNameEntry? = { null },
     onHoldAndAnswer: () -> Unit,
     onEndAndAnswer: () -> Unit,
     onDecline: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val isGlass = LocalGlassMode.current != GlassMode.None
-    val callerName = cleanDisplayName(waitingLeg.remoteDisplayName, waitingLeg.remoteUri)
     val callerNum = cleanUri(waitingLeg.remoteUri)
+    val waitingDigits = callerNum.filter { it.isDigit() }
+    val waitingContact = remember(callerNum, contacts) {
+        if (waitingDigits.length < 3) null else {
+            contacts.firstOrNull { c ->
+                c.numbers.any { num ->
+                    val d = num.filter { it.isDigit() }
+                    d.isNotBlank() && (d.endsWith(waitingDigits) || waitingDigits.endsWith(d))
+                }
+            }
+        }
+    }
+    val waitingTrueName = if (waitingContact == null) resolveTrueName(waitingLeg.remoteUri) else null
+    val callerName = waitingContact?.name
+        ?: waitingTrueName?.callerName
+        ?: cleanDisplayName(waitingLeg.remoteDisplayName, waitingLeg.remoteUri)
     val subtitle = buildString {
         if (waitingLeg.lineLabel.isNotBlank()) {
             append(waitingLeg.lineLabel)
@@ -337,13 +389,13 @@ fun CallWaitingBanner(
                         )
                     }
                     Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = callerName,
+                        CallerNameWithTrueNameFlag(
+                            name = callerName,
+                            isTrueName = waitingContact == null && waitingTrueName != null,
                             style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold,
                             color = inkColor,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            fontWeight = FontWeight.SemiBold,
+                            photoMode = photoMode
                         )
                         Text(
                             text = subtitle,
@@ -430,6 +482,7 @@ fun ConferenceParticipantsSheet(
     contacts: List<Contact>,
     cleanUri: (String) -> String,
     cleanDisplayName: (String, String) -> String,
+    resolveTrueName: (String) -> TrueNameEntry? = { null },
     onSplitParticipant: (Int) -> Unit,
     onDropParticipant: (Int) -> Unit,
     onEndConference: () -> Unit,
@@ -533,8 +586,12 @@ fun ConferenceParticipantsSheet(
                                 }
                             }
                         }
+                        val matchedTrueName = if (matchedContact == null) resolveTrueName(leg.remoteUri) else null
                         val displayTitle = matchedContact?.name
+                            ?: matchedTrueName?.callerName
                             ?: cleanDisplayName(leg.remoteDisplayName, leg.remoteUri).ifBlank { cleaned }
+                        val participantPhoto = matchedContact?.photoUri
+                            ?: matchedTrueName?.imageUrl?.takeIf { it.isNotBlank() }?.let { runCatching { Uri.parse(it) }.getOrNull() }
                         val meta = buildList {
                             if (cleaned.isNotBlank() && cleaned != displayTitle) add(cleaned)
                             if (leg.lineLabel.isNotBlank()) add(leg.lineLabel)
@@ -557,7 +614,7 @@ fun ConferenceParticipantsSheet(
                             ) {
                                 ContactAvatar(
                                     name = displayTitle,
-                                    photoUri = matchedContact?.photoUri,
+                                    photoUri = participantPhoto,
                                     size = 40.dp
                                 )
                                 Column(modifier = Modifier.weight(1f)) {
@@ -565,12 +622,12 @@ fun ConferenceParticipantsSheet(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                                     ) {
-                                        Text(
-                                            text = displayTitle,
+                                        CallerNameWithTrueNameFlag(
+                                            name = displayTitle,
+                                            isTrueName = matchedContact == null && matchedTrueName != null,
                                             style = MaterialTheme.typography.bodyLarge,
+                                            color = MaterialTheme.colorScheme.onSurface,
                                             fontWeight = FontWeight.Bold,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
                                             modifier = Modifier.weight(1f, fill = false)
                                         )
                                         if (leg.isHdAudio) {

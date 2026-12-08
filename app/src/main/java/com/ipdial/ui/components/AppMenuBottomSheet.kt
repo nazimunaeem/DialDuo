@@ -23,7 +23,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForwardIos
 import androidx.compose.material.icons.automirrored.filled.ExitToApp
 import androidx.compose.material.icons.filled.AccountBalance
-import androidx.compose.material.icons.filled.Audiotrack
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.Dialpad
 import androidx.compose.material.icons.filled.DisplaySettings
@@ -31,6 +30,7 @@ import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.Button
@@ -111,6 +111,8 @@ fun AppMenuBottomSheet(
     val accounts by vm.accounts.collectAsState()
     val activeAccount by vm.activeAccount.collectAsState()
     val scheduledCalls by vm.scheduledCalls.collectAsState()
+    val trueNameSession by vm.trueNameSession.collectAsState()
+    val trueNameEntries by vm.trueNameEntries.collectAsState()
     val glassMode = LocalGlassMode.current
     val isGlass = glassMode != GlassMode.None
     val isQuartz = glassMode == GlassMode.Quartz
@@ -241,14 +243,14 @@ fun AppMenuBottomSheet(
                 MenuGridItem(
                     modifier = Modifier
                         .weight(1f)
-                        .testTag("menu_codecs"),
-                    icon = Icons.Default.Audiotrack,
-                    title = "Codecs",
-                    subtitle = "Audio setup",
-                    tint = if (isQuartz) Color(0xFFB45309) else Color(0xFFFBBF24),
+                        .testTag("menu_truename"),
+                    icon = Icons.Default.VerifiedUser,
+                    title = "TrueName",
+                    subtitle = if (trueNameSession.isLoggedIn) "${trueNameEntries.size} stored" else "Caller ID",
+                    tint = if (isQuartz) Color(0xFF0A66C2) else Color(0xFF38BDF8),
                     onClick = {
                         onDismissRequest()
-                        onNavigate(NavDest.AudioCodecs.route)
+                        onNavigate(NavDest.TrueName.route)
                     }
                 )
                 MenuGridItem(

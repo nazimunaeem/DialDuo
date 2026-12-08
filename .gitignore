@@ -60,6 +60,7 @@ signing_credentials.md
 *.b64
 .env
 .env.*
+!.env.example
 keystore/
 
 # Heap dumps / crash artifacts

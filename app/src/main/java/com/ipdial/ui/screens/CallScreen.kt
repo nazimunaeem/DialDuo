@@ -1,5 +1,6 @@
 package com.ipdial.ui.screens
 
+import android.net.Uri
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
@@ -74,8 +75,11 @@ import com.ipdial.data.model.CallTransport
 import com.ipdial.data.model.InCallStyle
 import com.ipdial.service.CallConferencePolicy
 import com.ipdial.ui.SipViewModel
+import com.ipdial.ui.components.CallerNameWithTrueNameFlag
 import com.ipdial.ui.components.ContactAvatar
+import com.ipdial.ui.components.TrueNameSpamBadge
 import com.ipdial.ui.screens.call.AddCallerSheet
+import com.ipdial.ui.screens.call.AudioRoutePickerSheet
 import com.ipdial.ui.screens.call.CallBottomActionRow
 import com.ipdial.ui.screens.call.CallControls
 import com.ipdial.ui.screens.call.CallWaitingBanner
@@ -138,6 +142,8 @@ fun CallScreen(
     val contacts by vm.contacts.collectAsState()
     val audioDeviceMode by vm.audioDeviceMode.collectAsState()
     val hasBluetoothDevice by vm.hasBluetoothDevice.collectAsState()
+    val bluetoothDeviceName by vm.bluetoothDeviceName.collectAsState()
+    val hasWiredHeadset by vm.hasWiredHeadset.collectAsState()
     val inCallStyle by vm.inCallStyle.collectAsState()
     val fullScreenPhotoEnabled by vm.fullScreenContactPhoto.collectAsState()
     val conferenceState by vm.conferenceState.collectAsState()
@@ -182,18 +188,40 @@ fun CallScreen(
         }
     }
     val resolvedContact = if (isForegroundConference) null else (contact ?: fallbackContact)
-    val displayName = if (isForegroundConference) {
-        CallConferencePolicy.formatConferenceTitle(conferenceState.conferenceParticipants)
-    } else {
-        resolvedContact?.name ?: vm.cleanDisplayName(activeSession.remoteDisplayName, activeSession.remoteUri)
+    val trueNameCacheIndex by vm.trueNameCacheIndex.collectAsState()
+    val trueNameSession by vm.trueNameSession.collectAsState()
+    val callerDisplay = remember(
+        activeSession.remoteUri,
+        activeSession.remoteDisplayName,
+        resolvedContact,
+        isForegroundConference,
+        trueNameCacheIndex,
+        trueNameSession
+    ) {
+        if (isForegroundConference) {
+            com.ipdial.data.truename.ResolvedCallerDisplay(
+                name = CallConferencePolicy.formatConferenceTitle(conferenceState.conferenceParticipants),
+                isTrueName = false
+            )
+        } else {
+            vm.resolveCallerDisplay(activeSession.remoteUri, activeSession.remoteDisplayName, resolvedContact)
+        }
     }
+    val resolvedPhotoUri = remember(resolvedContact?.photoUri, callerDisplay.imageUrl, isForegroundConference) {
+        if (isForegroundConference) null
+        else resolvedContact?.photoUri
+            ?: callerDisplay.imageUrl.takeIf { it.isNotBlank() }?.let { runCatching { Uri.parse(it) }.getOrNull() }
+    }
+    val displayName = callerDisplay.name
     val headerSubtitle = if (isForegroundConference) {
         val participantLabels = conferenceState.conferenceParticipants.map { leg ->
             val cleanedNum = vm.cleanUri(leg.remoteUri)
             val matched = if (cleanedNum.count { it.isDigit() } >= 3) {
                 vm.findContactByNumber(cleanedNum, contacts)
             } else null
+            val tn = if (matched == null) vm.resolveTrueNameCached(leg.remoteUri) else null
             matched?.name
+                ?: tn?.let { com.ipdial.data.truename.TrueNameUtils.formatTrueNameDisplay(it.callerName) }
                 ?: vm.cleanDisplayName(leg.remoteDisplayName, leg.remoteUri).ifBlank { cleanedNum }
                     .ifBlank { "Participant" }
         }
@@ -227,6 +255,20 @@ fun CallScreen(
     var showDialpad by remember(activeSession.callId) { mutableStateOf(initialShowDialpad) }
     var showAddCallerSheet by remember(activeSession.callId) { mutableStateOf(false) }
     var showParticipantsSheet by remember(activeSession.callId) { mutableStateOf(false) }
+    var showAudioRouteSheet by remember(activeSession.callId) { mutableStateOf(false) }
+    LaunchedEffect(hasBluetoothDevice) {
+        if (!hasBluetoothDevice) {
+            showAudioRouteSheet = false
+        }
+    }
+    val onAudioControlClick: () -> Unit = {
+        vm.updateBluetoothAvailability()
+        if (hasBluetoothDevice) {
+            showAudioRouteSheet = true
+        } else {
+            vm.toggleSpeaker()
+        }
+    }
     LaunchedEffect(conferenceState.conferenceParticipants.size) {
         if (conferenceState.conferenceParticipants.isEmpty()) {
             showParticipantsSheet = false
@@ -381,8 +423,12 @@ fun CallScreen(
                         state = activeSession.state,
                         elapsedSeconds = elapsedSeconds,
                         audioDeviceMode = audioDeviceMode,
-                        contactPhotoUri = resolvedContact?.photoUri,
+                        hasWiredHeadset = hasWiredHeadset,
+                        contactPhotoUri = resolvedPhotoUri,
                         avatarName = displayName,
+                        isTrueName = !isForegroundConference && callerDisplay.isTrueName,
+                        isSpam = !isForegroundConference && callerDisplay.isSpam,
+                        spamScore = callerDisplay.spamScore,
                         textColor = textColor,
                         subtitleColor = subtitleColor,
                         photoMode = showFullScreenPhoto,
@@ -395,6 +441,8 @@ fun CallScreen(
                             cleanUri = { vm.cleanUri(it) },
                             cleanDisplayName = { n, u -> vm.cleanDisplayName(n, u) },
                             photoMode = showFullScreenPhoto,
+                            contacts = contacts,
+                            resolveTrueName = { vm.resolveTrueNameCached(it) },
                             onSwap = { vm.swapCalls() },
                             onMerge = { vm.mergeCalls() }
                         )
@@ -406,6 +454,8 @@ fun CallScreen(
                             cleanUri = { vm.cleanUri(it) },
                             cleanDisplayName = { n, u -> vm.cleanDisplayName(n, u) },
                             photoMode = showFullScreenPhoto,
+                            contacts = contacts,
+                            resolveTrueName = { vm.resolveTrueNameCached(it) },
                             onHoldAndAnswer = { vm.answerWaitingHoldCurrent() },
                             onEndAndAnswer = { vm.answerWaitingEndCurrent() },
                             onDecline = { vm.declineWaitingCall() }
@@ -433,9 +483,10 @@ fun CallScreen(
                                 showDialpad = showDialpad,
                                 audioDeviceMode = audioDeviceMode,
                                 hasBluetoothDevice = hasBluetoothDevice,
+                                hasWiredHeadset = hasWiredHeadset,
                                 photoMode = showFullScreenPhoto,
                                 conferenceState = conferenceState,
-                                onSpeaker = { vm.cycleAudioDevice() },
+                                onSpeaker = onAudioControlClick,
                                 onHold = { vm.toggleHold() },
                                 onToggleDialpad = { showDialpad = !showDialpad },
                                 onMute = { vm.toggleMute() },
@@ -446,10 +497,11 @@ fun CallScreen(
                             CallControls(
                                 session = activeSession,
                                 isActive = isActive,
-                                onSpeaker = { vm.cycleAudioDevice() },
+                                onSpeaker = onAudioControlClick,
                                 onHold = { vm.toggleHold() },
                                 audioDeviceMode = audioDeviceMode,
                                 hasBluetoothDevice = hasBluetoothDevice,
+                                hasWiredHeadset = hasWiredHeadset,
                                 photoMode = showFullScreenPhoto,
                                 conferenceState = conferenceState,
                                 onAddCall = { showAddCallerSheet = true },
@@ -507,8 +559,12 @@ fun CallScreen(
                     state = activeSession.state,
                     elapsedSeconds = elapsedSeconds,
                     audioDeviceMode = audioDeviceMode,
-                    contactPhotoUri = resolvedContact?.photoUri,
+                    hasWiredHeadset = hasWiredHeadset,
+                    contactPhotoUri = resolvedPhotoUri,
                     avatarName = displayName,
+                    isTrueName = !isForegroundConference && callerDisplay.isTrueName,
+                    isSpam = !isForegroundConference && callerDisplay.isSpam,
+                    spamScore = callerDisplay.spamScore,
                     textColor = textColor,
                     subtitleColor = subtitleColor,
                     photoMode = showFullScreenPhoto,
@@ -521,6 +577,8 @@ fun CallScreen(
                         cleanUri = { vm.cleanUri(it) },
                         cleanDisplayName = { n, u -> vm.cleanDisplayName(n, u) },
                         photoMode = showFullScreenPhoto,
+                        contacts = contacts,
+                        resolveTrueName = { vm.resolveTrueNameCached(it) },
                         onSwap = { vm.swapCalls() },
                         onMerge = { vm.mergeCalls() }
                     )
@@ -533,6 +591,8 @@ fun CallScreen(
                         cleanUri = { vm.cleanUri(it) },
                         cleanDisplayName = { n, u -> vm.cleanDisplayName(n, u) },
                         photoMode = showFullScreenPhoto,
+                        contacts = contacts,
+                        resolveTrueName = { vm.resolveTrueNameCached(it) },
                         onHoldAndAnswer = { vm.answerWaitingHoldCurrent() },
                         onEndAndAnswer = { vm.answerWaitingEndCurrent() },
                         onDecline = { vm.declineWaitingCall() }
@@ -554,9 +614,10 @@ fun CallScreen(
                             showDialpad = showDialpad,
                             audioDeviceMode = audioDeviceMode,
                             hasBluetoothDevice = hasBluetoothDevice,
+                            hasWiredHeadset = hasWiredHeadset,
                             photoMode = showFullScreenPhoto,
                             conferenceState = conferenceState,
-                            onSpeaker = { vm.cycleAudioDevice() },
+                            onSpeaker = onAudioControlClick,
                             onHold = { vm.toggleHold() },
                             onToggleDialpad = { showDialpad = !showDialpad },
                             onMute = { vm.toggleMute() },
@@ -567,10 +628,11 @@ fun CallScreen(
                         CallControls(
                             session = activeSession,
                             isActive = isActive,
-                            onSpeaker = { vm.cycleAudioDevice() },
+                            onSpeaker = onAudioControlClick,
                             onHold = { vm.toggleHold() },
                             audioDeviceMode = audioDeviceMode,
                             hasBluetoothDevice = hasBluetoothDevice,
+                            hasWiredHeadset = hasWiredHeadset,
                             photoMode = showFullScreenPhoto,
                             conferenceState = conferenceState,
                             onAddCall = { showAddCallerSheet = true },
@@ -630,10 +692,21 @@ fun CallScreen(
                 contacts = contacts,
                 cleanUri = { vm.cleanUri(it) },
                 cleanDisplayName = { n, u -> vm.cleanDisplayName(n, u) },
+                resolveTrueName = { vm.resolveTrueNameCached(it) },
                 onSplitParticipant = { callId -> vm.splitParticipant(callId) },
                 onDropParticipant = { callId -> vm.dropParticipant(callId) },
                 onEndConference = { vm.endConference() },
                 onDismiss = { showParticipantsSheet = false }
+            )
+        }
+
+        if (showAudioRouteSheet && hasBluetoothDevice) {
+            AudioRoutePickerSheet(
+                currentMode = audioDeviceMode,
+                bluetoothDeviceName = bluetoothDeviceName,
+                hasWiredHeadset = hasWiredHeadset,
+                onSelectRoute = { mode -> vm.selectAudioDevice(mode) },
+                onDismiss = { showAudioRouteSheet = false }
             )
         }
     }
@@ -657,8 +730,12 @@ private fun CallHeader(
     state: CallState,
     elapsedSeconds: Long,
     audioDeviceMode: AudioDeviceMode,
+    hasWiredHeadset: Boolean = false,
     contactPhotoUri: android.net.Uri?,
     avatarName: String,
+    isTrueName: Boolean = false,
+    isSpam: Boolean = false,
+    spamScore: Int = 0,
     textColor: Color,
     subtitleColor: Color,
     photoMode: Boolean = false,
@@ -683,7 +760,7 @@ private fun CallHeader(
     val routeLabel = when (audioDeviceMode) {
         AudioDeviceMode.SPEAKER -> "Speaker"
         AudioDeviceMode.BLUETOOTH -> "Bluetooth"
-        AudioDeviceMode.EARPIECE -> "Earpiece"
+        AudioDeviceMode.EARPIECE -> if (hasWiredHeadset) "Wired headset" else "Earpiece"
     }
 
     // In full-screen photo mode, the circular avatar is hidden to avoid redundancy
@@ -775,17 +852,21 @@ private fun CallHeader(
                 Spacer(Modifier.height(if (compact) 6.dp else 10.dp))
             }
 
-            Text(
-                text = headerSpec.primaryText,
+            CallerNameWithTrueNameFlag(
+                name = headerSpec.primaryText,
+                isTrueName = isTrueName && !isConference,
                 style = MaterialTheme.typography.headlineSmall.copy(
                     fontWeight = if (isConference) FontWeight.Bold else FontWeight.SemiBold,
                     shadow = textShadow
                 ),
                 color = textColor,
-                textAlign = TextAlign.Center,
-                maxLines = 1,
-                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                photoMode = photoMode,
+                compactBadge = false
             )
+            if (isSpam && !isConference) {
+                Spacer(Modifier.height(4.dp))
+                TrueNameSpamBadge(spamScore = spamScore, photoMode = photoMode)
+            }
             if (headerSpec.showSecondaryNumber) {
                 Text(
                     number,

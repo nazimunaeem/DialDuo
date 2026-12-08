@@ -122,6 +122,12 @@ object SimCallManager {
     private val _hasBluetoothDevice = MutableStateFlow(false)
     val hasBluetoothDevice: StateFlow<Boolean> = _hasBluetoothDevice.asStateFlow()
 
+    private val _bluetoothDeviceName = MutableStateFlow<String?>(null)
+    val bluetoothDeviceName: StateFlow<String?> = _bluetoothDeviceName.asStateFlow()
+
+    private val _hasWiredHeadset = MutableStateFlow(false)
+    val hasWiredHeadset: StateFlow<Boolean> = _hasWiredHeadset.asStateFlow()
+
     fun hasActiveCall(): Boolean {
         val session = _callSession.value
         val hasTrackedLive = trackedCalls.keys.any(::isCallLive)
@@ -777,9 +783,13 @@ object SimCallManager {
     fun onAvailableCallEndpointsChanged(endpoints: List<CallEndpoint>) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return
         availableEndpoints = endpoints.toList()
-        val hasBt = availableEndpoints.any { it.endpointType == CallEndpoint.TYPE_BLUETOOTH } ||
+        val btEndpoint = availableEndpoints.firstOrNull { it.endpointType == CallEndpoint.TYPE_BLUETOOTH }
+        val hasBt = btEndpoint != null ||
             ((supportedRouteMask and CallAudioState.ROUTE_BLUETOOTH) != 0)
         _hasBluetoothDevice.value = hasBt
+        _bluetoothDeviceName.value = btEndpoint?.endpointName?.toString()?.trim()?.takeIf { it.isNotBlank() }
+        _hasWiredHeadset.value = availableEndpoints.any { it.endpointType == CallEndpoint.TYPE_WIRED_HEADSET } ||
+            ((supportedRouteMask and CallAudioState.ROUTE_WIRED_HEADSET) != 0)
         if (!hasBt && _audioDeviceMode.value == AudioDeviceMode.BLUETOOTH) {
             val wiredOrEarpiece = if (availableEndpoints.any { it.endpointType == CallEndpoint.TYPE_SPEAKER } &&
                 currentCallEndpoint?.endpointType == CallEndpoint.TYPE_SPEAKER
@@ -795,6 +805,10 @@ object SimCallManager {
     fun onCallEndpointChanged(endpoint: CallEndpoint) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return
         currentCallEndpoint = endpoint
+        if (endpoint.endpointType == CallEndpoint.TYPE_BLUETOOTH) {
+            _bluetoothDeviceName.value = endpoint.endpointName?.toString()?.trim()?.takeIf { it.isNotBlank() }
+                ?: _bluetoothDeviceName.value
+        }
         val mode = when (endpoint.endpointType) {
             CallEndpoint.TYPE_BLUETOOTH -> AudioDeviceMode.BLUETOOTH
             CallEndpoint.TYPE_SPEAKER -> AudioDeviceMode.SPEAKER
@@ -813,10 +827,18 @@ object SimCallManager {
     fun onCallAudioStateChanged(audioState: CallAudioState?) {
         if (audioState == null) return
         supportedRouteMask = audioState.supportedRouteMask
-        val btFromEndpoints = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            availableEndpoints.any { it.endpointType == CallEndpoint.TYPE_BLUETOOTH }
-        } else false
-        _hasBluetoothDevice.value = btFromEndpoints || ((supportedRouteMask and CallAudioState.ROUTE_BLUETOOTH) != 0)
+        val btEndpoint = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            availableEndpoints.firstOrNull { it.endpointType == CallEndpoint.TYPE_BLUETOOTH }
+        } else null
+        _hasBluetoothDevice.value = btEndpoint != null || ((supportedRouteMask and CallAudioState.ROUTE_BLUETOOTH) != 0)
+        if (btEndpoint != null) {
+            _bluetoothDeviceName.value = btEndpoint.endpointName?.toString()?.trim()?.takeIf { it.isNotBlank() }
+        } else if (!_hasBluetoothDevice.value) {
+            _bluetoothDeviceName.value = null
+        }
+        _hasWiredHeadset.value = ((supportedRouteMask and CallAudioState.ROUTE_WIRED_HEADSET) != 0) ||
+            (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE &&
+                availableEndpoints.any { it.endpointType == CallEndpoint.TYPE_WIRED_HEADSET })
         lastAudioMuted = audioState.isMuted
 
         val mode = when {
@@ -845,6 +867,8 @@ object SimCallManager {
         availableEndpoints = emptyList()
         currentCallEndpoint = null
         _hasBluetoothDevice.value = false
+        _bluetoothDeviceName.value = null
+        _hasWiredHeadset.value = false
         _audioDeviceMode.value = AudioDeviceMode.EARPIECE
     }
 
@@ -1287,6 +1311,24 @@ object SimCallManager {
         setTelecomAudioRoute(targetRoute, targetMode)
     }
 
+    fun selectAudioDevice(mode: AudioDeviceMode) {
+        val btSupported = _hasBluetoothDevice.value ||
+            ((supportedRouteMask and CallAudioState.ROUTE_BLUETOOTH) != 0) ||
+            (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE &&
+                availableEndpoints.any { it.endpointType == CallEndpoint.TYPE_BLUETOOTH })
+        val finalMode = if (mode == AudioDeviceMode.BLUETOOTH && !btSupported) {
+            AudioDeviceMode.EARPIECE
+        } else {
+            mode
+        }
+        val targetRoute = when (finalMode) {
+            AudioDeviceMode.SPEAKER -> CallAudioState.ROUTE_SPEAKER
+            AudioDeviceMode.BLUETOOTH -> CallAudioState.ROUTE_BLUETOOTH
+            AudioDeviceMode.EARPIECE -> CallAudioState.ROUTE_WIRED_OR_EARPIECE
+        }
+        setTelecomAudioRoute(targetRoute, finalMode)
+    }
+
     fun cycleAudioDevice() {
         val btSupported = _hasBluetoothDevice.value ||
             ((supportedRouteMask and CallAudioState.ROUTE_BLUETOOTH) != 0) ||
@@ -1298,12 +1340,7 @@ object SimCallManager {
             AudioDeviceMode.SPEAKER -> if (btSupported) AudioDeviceMode.BLUETOOTH else AudioDeviceMode.EARPIECE
             AudioDeviceMode.BLUETOOTH -> AudioDeviceMode.EARPIECE
         }
-        val targetRoute = when (next) {
-            AudioDeviceMode.SPEAKER -> CallAudioState.ROUTE_SPEAKER
-            AudioDeviceMode.BLUETOOTH -> CallAudioState.ROUTE_BLUETOOTH
-            AudioDeviceMode.EARPIECE -> CallAudioState.ROUTE_WIRED_OR_EARPIECE
-        }
-        setTelecomAudioRoute(targetRoute, next)
+        selectAudioDevice(next)
     }
 
     private fun setTelecomAudioRoute(route: Int, mode: AudioDeviceMode) {

@@ -1,0 +1,748 @@
+1. Required Permissions & Dependencies
+AndroidManifest.xml
+Xml
+<uses-permission android:name="android.permission.INTERNET" />
+<uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+app/build.gradle.kts
+Kotlin
+plugins {
+    id("com.google.android.libraries.mapsplatform.secrets-gradle-plugin") version "2.0.1"
+}
+
+android {
+    buildFeatures {
+        buildConfig = true
+    }
+}
+
+secrets {
+    propertiesFileName = ".env"
+    defaultPropertiesFileName = ".env.example"
+}
+
+dependencies {
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    implementation("com.googlecode.libphonenumber:libphonenumber:8.13.45")
+}
+.env.example (put your real value in .env, kept out of git, or in CI/Secrets panel):
+Env
+TRUECALLER_CLIENT_SECRET=your_truecaller_client_secret_here
+res/values/strings.xml
+Xml
+<string name="truecaller_user_agent">Truecaller/14.16.6 (Android;14)</string>
+2. Minimal Utilities (CustomMethods.java)
+Java
+package com.yourapp.dialduo.callerid;
+
+import android.annotation.SuppressLint;
+import android.content.Context;
+import android.net.ConnectivityManager;
+import android.net.NetworkCapabilities;
+import android.provider.Settings;
+
+import java.io.ByteArrayInputStream;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.util.Locale;
+import java.util.zip.GZIPInputStream;
+
+public class CustomMethods {
+
+    public static boolean isValidPhoneNumber(String phoneNumber) {
+        String digits = phoneNumber.replaceAll("\\D", "");
+        return digits.matches("\\d{7,13}");
+    }
+
+    public static boolean isValidOTP(String otp) {
+        if (otp != null && otp.length() >= 4 && otp.length() <= 10) {
+            return otp.matches("\\d+");
+        }
+        return false;
+    }
+
+    @SuppressLint("HardwareIds")
+    public static String getDeviceId(Context context) {
+        return Settings.Secure.getString(context.getContentResolver(), Settings.Secure.ANDROID_ID);
+    }
+
+    public static boolean isGzipEncoded(byte[] bytes) {
+        return bytes != null && bytes.length > 1
+                && bytes[0] == (byte) 0x1f && bytes[1] == (byte) 0x8b;
+    }
+
+    public static String decompressGzip(byte[] compressed) throws IOException {
+        try (GZIPInputStream gis = new GZIPInputStream(new ByteArrayInputStream(compressed))) {
+            StringBuilder out = new StringBuilder();
+            byte[] buffer = new byte[1024];
+            int len;
+            while ((len = gis.read(buffer)) != -1) {
+                out.append(new String(buffer, 0, len, StandardCharsets.UTF_8));
+            }
+            return out.toString();
+        }
+    }
+
+    public static boolean isInternetAvailable(Context context) {
+        ConnectivityManager cm = (ConnectivityManager) context.getSystemService(Context.CONNECTIVITY_SERVICE);
+        if (cm == null) return false;
+        NetworkCapabilities caps = cm.getNetworkCapabilities(cm.getActiveNetwork());
+        return caps != null
+                && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                && (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+                || caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)
+                || caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET));
+    }
+
+    public static String getCountryNameByCountryNameCode(String isoCode) {
+        return new Locale("", isoCode).getDisplayCountry();
+    }
+
+    /** Helpful for DialDuo SIP URIs like "sip:+8801712345678@sip.example.com" -> "+8801712345678" */
+    public static String extractNumberFromSipOrSim(String rawHandle) {
+        if (rawHandle == null) return "";
+        String cleaned = rawHandle.trim();
+        if (cleaned.toLowerCase(Locale.US).startsWith("sip:")) {
+            cleaned = cleaned.substring(4);
+        }
+        int atIdx = cleaned.indexOf('@');
+        if (atIdx >= 0) {
+            cleaned = cleaned.substring(0, atIdx);
+        }
+        return cleaned.replaceAll("[^+\\d]", "");
+    }
+}
+3. Session & OTP State Storage (LoginSaverPrefHelper.java)
+Java
+package com.yourapp.dialduo.callerid;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+
+public class LoginSaverPrefHelper {
+
+    private final SharedPreferences preferences;
+
+    public LoginSaverPrefHelper(Context context) {
+        preferences = context.getApplicationContext()
+                .getSharedPreferences("login_data", Context.MODE_PRIVATE);
+    }
+
+    public void saveApiKey(String apiKey) {
+        preferences.edit()
+                .putString("api_key", apiKey)
+                .putBoolean("is_logged_in", apiKey != null && !apiKey.isEmpty())
+                .apply();
+    }
+
+    public String getApiKey() {
+        return preferences.getString("api_key", "");
+    }
+
+    public void clearSession() {
+        preferences.edit()
+                .remove("api_key")
+                .putBoolean("is_logged_in", false)
+                .remove("otp_request_id")
+                .apply();
+    }
+
+    public void saveCountryNameCode(String iso) {
+        preferences.edit().putString("country_name_code", iso).apply();
+    }
+
+    public String getCountryNameCode() {
+        return preferences.getString("country_name_code", "BD");
+    }
+
+    public void saveNumber(String number) {
+        preferences.edit().putString("number", number).apply();
+    }
+
+    public String getNumber() {
+        return preferences.getString("number", "");
+    }
+
+    public void saveDialingCode(int dialingCode) {
+        preferences.edit().putInt("dialing_code", dialingCode).apply();
+    }
+
+    public int getDialingCode() {
+        return preferences.getInt("dialing_code", 880);
+    }
+
+    public void saveOTPRequestId(String requestId) {
+        preferences.edit().putString("otp_request_id", requestId).apply();
+    }
+
+    public String getOTPRequestId() {
+        return preferences.getString("otp_request_id", "");
+    }
+}
+4. Send OTP (SendOTPHelper.java)
+Sends the onboarding OTP request (POST https://account-asia-south1.truecaller.com/v2/sendOnboardingOtp). Check method in the response JSON to see whether the server dispatched via SMS, WhatsApp, or call.
+Java
+package com.yourapp.dialduo.callerid;
+
+import android.content.Context;
+import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
+
+import androidx.annotation.NonNull;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+
+import okhttp3.Call;
+import okhttp3.Callback;
+import okhttp3.MediaType;
+import okhttp3.OkHttpClient;
+import okhttp3.Request;
+import okhttp3.RequestBody;
+import okhttp3.Response;
+import okhttp3.ResponseBody;
+import com.yourapp.dialduo.BuildConfig;
+
+public class SendOTPHelper {
+    private static final String CLIENT_SECRET_PLACEHOLDER = "your_truecaller_client_secret_here";
+    private static final String POST_URL = "https://account-asia-south1.truecaller.com/v2/sendOnboardingOtp";
+    private static final OkHttpClient CLIENT = new OkHttpClient();
+
+    private final Context context;
+    private final String phoneNumber; // national digits without leading 0 or +code
+    private final String countryCode; // e.g., "BD"
+    private final int dialingCode;    // e.g., 880
+
+    public interface OnDataRetrievedListener {
+        void onSuccess(String response);
+        void onFailure(String errorMessage);
+    }
+
+    public SendOTPHelper(Context context, String phoneNumber, String countryCode, int dialingCode) {
+        this.context = context.getApplicationContext();
+        this.phoneNumber = phoneNumber;
+        this.countryCode = countryCode;
+        this.dialingCode = dialingCode;
+    }
+
+    public void sendOTP(OnDataRetrievedListener listener) {
+        Handler main = new Handler(Looper.getMainLooper());
+        String clientSecret = BuildConfig.TRUECALLER_CLIENT_SECRET;
+        if (clientSecret == null || clientSecret.trim().isEmpty()
+                || CLIENT_SECRET_PLACEHOLDER.equals(clientSecret.trim())) {
+            main.post(() -> listener.onFailure("TRUECALLER_CLIENT_SECRET is not set."));
+            return;
+        }
+
+        try {
+            JSONObject app = new JSONObject()
+                    .put("buildVersion", 5)
+                    .put("majorVersion", 11)
+                    .put("minorVersion", 7)
+                    .put("store", "GOOGLE_PLAY");
+
+            JSONObject device = new JSONObject()
+                    .put("deviceId", CustomMethods.getDeviceId(context))
+                    .put("language", "en")
+                    .put("manufacturer", Build.MANUFACTURER)
+                    .put("model", Build.MODEL)
+                    .put("osName", "Android")
+                    .put("osVersion", "10")
+                    .put("mobileServices", new JSONArray().put("GMS"));
+
+            JSONObject installationDetails = new JSONObject()
+                    .put("app", app)
+                    .put("device", device)
+                    .put("language", "en");
+
+            JSONObject data = new JSONObject()
+                    .put("countryCode", countryCode)
+                    .put("dialingCode", dialingCode)
+                    .put("installationDetails", installationDetails)
+                    .put("phoneNumber", phoneNumber)
+                    .put("region", "region-2")
+                    .put("sequenceNo", 2);
+
+            RequestBody body = RequestBody.create(
+                    data.toString(),
+                    MediaType.get("application/json; charset=UTF-8")
+            );
+
+            Request request = new Request.Builder()
+                    .url(POST_URL)
+                    .post(body)
+                    .addHeader("content-type", "application/json; charset=UTF-8")
+                    .addHeader("accept-encoding", "gzip")
+                    .addHeader("user-agent", "Truecaller/11.75.5 (Android;10)")
+                    .addHeader("clientsecret", clientSecret.trim())
+                    .build();
+
+            CLIENT.newCall(request).enqueue(new Callback() {
+                @Override
+                public void onResponse(@NonNull Call call, @NonNull Response response) {
+                    try (ResponseBody responseBody = response.body()) {
+                        byte[] bytes = responseBody != null ? responseBody.bytes() : null;
+                        String text = bytes == null
+                                ? "No response body"
+                                : (CustomMethods.isGzipEncoded(bytes)
+                                ? CustomMethods.decompressGzip(bytes)
+                                : new String(bytes, StandardCharsets.UTF_8));
+
+                        if (!response.isSuccessful()) {
+                            main.post(() -> listener.onFailure("HTTP " + response.code() + " - " + text));
+                        } else if (bytes == null) {
+                            main.post(() -> listener.onFailure("No response body"));
+                        } else {
+                            main.post(() -> listener.onSuccess(text));
+                        }
+                    } catch (Exception e) {
+                        main.post(() -> listener.onFailure(e.getMessage()));
+                    }
+                }
+
+                @Override
+                public void onFailure(@NonNull Call call, @NonNull IOException e) {
+                    main.post(() -> listener.onFailure(e.getMessage()));
+                }
+            });
+        } catch (Exception e) {
+            main.post(() -> listener.onFailure(e.getMessage()));
+        }
+    }
+}
+5. Verify OTP & Complete Onboarding (VerifyOTPHelper.java)
+Handles v1/verifyOnboardingOtp and v1/completeOnboarding (when status 17 is returned for new signups).
+Java
+package com.yourapp.dialduo.callerid;
+
+import android.os.Handler;
+import android.os.Looper;
+
+import androidx.annotation.NonNull;
+
+import org.json.JSONObject;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+
+import okhttp3.Call;
+import okhttp3.Callback;
+import okhttp3.MediaType;
+import okhttp3.OkHttpClient;
+import okhttp3.Request;
+import okhttp3.RequestBody;
+import okhttp3.Response;
+import okhttp3.ResponseBody;
+import com.yourapp.dialduo.BuildConfig;
+
+public class VerifyOTPHelper {
+    private static final String CLIENT_SECRET_PLACEHOLDER = "your_truecaller_client_secret_here";
+    private static final String VERIFY_URL = "https://account-asia-south1.truecaller.com/v1/verifyOnboardingOtp";
+    private static final String COMPLETE_URL = "https://account-noneu.truecaller.com/v1/completeOnboarding";
+    private static final OkHttpClient CLIENT = new OkHttpClient();
+
+    private final JSONObject data;
+
+    public interface OnDataRetrievedListener {
+        void onSuccess(String response);
+        void onFailure(String errorMessage);
+    }
+
+    public VerifyOTPHelper(JSONObject data) {
+        this.data = data;
+    }
+
+    public void verifyOTP(OnDataRetrievedListener listener) {
+        postJson(VERIFY_URL, data, listener);
+    }
+
+    public void completeOnboarding(JSONObject payload, OnDataRetrievedListener listener) {
+        postJson(COMPLETE_URL, payload, listener);
+    }
+
+    private void postJson(String url, JSONObject payload, OnDataRetrievedListener listener) {
+        Handler main = new Handler(Looper.getMainLooper());
+        String clientSecret = BuildConfig.TRUECALLER_CLIENT_SECRET;
+        if (clientSecret == null || clientSecret.trim().isEmpty()
+                || CLIENT_SECRET_PLACEHOLDER.equals(clientSecret.trim())) {
+            main.post(() -> listener.onFailure("TRUECALLER_CLIENT_SECRET is not set."));
+            return;
+        }
+
+        try {
+            RequestBody body = RequestBody.create(
+                    payload.toString(),
+                    MediaType.get("application/json; charset=UTF-8")
+            );
+
+            Request request = new Request.Builder()
+                    .url(url)
+                    .post(body)
+                    .addHeader("content-type", "application/json; charset=UTF-8")
+                    .addHeader("accept-encoding", "gzip")
+                    .addHeader("user-agent", "Truecaller/11.75.5 (Android;10)")
+                    .addHeader("clientsecret", clientSecret.trim())
+                    .build();
+
+            CLIENT.newCall(request).enqueue(new Callback() {
+                @Override
+                public void onResponse(@NonNull Call call, @NonNull Response response) {
+                    try (ResponseBody responseBody = response.body()) {
+                        byte[] bytes = responseBody != null ? responseBody.bytes() : null;
+                        String text = bytes == null
+                                ? "No response body"
+                                : (CustomMethods.isGzipEncoded(bytes)
+                                ? CustomMethods.decompressGzip(bytes)
+                                : new String(bytes, StandardCharsets.UTF_8));
+
+                        if (!response.isSuccessful()) {
+                            main.post(() -> listener.onFailure("HTTP " + response.code() + " - " + text));
+                        } else if (bytes == null) {
+                            main.post(() -> listener.onFailure("No response body"));
+                        } else {
+                            main.post(() -> listener.onSuccess(text));
+                        }
+                    } catch (Exception e) {
+                        main.post(() -> listener.onFailure(e.getMessage()));
+                    }
+                }
+
+                @Override
+                public void onFailure(@NonNull Call call, @NonNull IOException e) {
+                    main.post(() -> listener.onFailure(e.getMessage()));
+                }
+            });
+        } catch (Exception e) {
+            main.post(() -> listener.onFailure(e.getMessage()));
+        }
+    }
+}
+6. OTP Status Orchestrator (LoginHelper.java)
+Parses Truecaller status codes (1/9 = OTP sent, 3 = already logged in with installationId, 5/6 = rate limited, 2 = verified, 11/40101 = invalid OTP, 7 = retries exceeded, 17 = complete onboarding).
+Java
+package com.yourapp.dialduo.callerid;
+
+import android.content.Context;
+
+import org.json.JSONException;
+import org.json.JSONObject;
+
+public class LoginHelper {
+    private final Context context;
+
+    public interface OnOTPSentListener {
+        void onSuccess(JSONObject data);
+        void onFailure(String errorMessage);
+    }
+
+    public interface OnOTPVerifiedListener {
+        void onComplete(boolean isVerified, String installationIdOrError);
+    }
+
+    public LoginHelper(Context context) {
+        this.context = context.getApplicationContext();
+    }
+
+    public void requestOtp(String justNumber, int dialingCode, String countryNameCode, OnOTPSentListener listener) {
+        new SendOTPHelper(context, justNumber, countryNameCode, dialingCode)
+                .sendOTP(new SendOTPHelper.OnDataRetrievedListener() {
+                    @Override
+                    public void onSuccess(String response) {
+                        try {
+                            JSONObject res = new JSONObject(response);
+                            if (!res.has("status")) {
+                                listener.onFailure("Unexpected response: " + res);
+                                return;
+                            }
+                            int status = res.getInt("status");
+                            if (status == 1 || status == 9) {
+                                JSONObject data = new JSONObject()
+                                        .put("countryCode", countryNameCode)
+                                        .put("dialingCode", dialingCode)
+                                        .put("phoneNumber", justNumber)
+                                        .put("requestId", res.getString("requestId"))
+                                        .put("status", status)
+                                        .put("method", res.optString("method", "")) // e.g., sms / whatsapp / call
+                                        .put("message", res.optString("message", ""))
+                                        .put("parsedPhoneNumber", res.optString("parsedPhoneNumber", ""));
+                                listener.onSuccess(data);
+                            } else if (status == 3 && res.has("installationId")) {
+                                new LoginSaverPrefHelper(context).saveApiKey(res.getString("installationId"));
+                                listener.onSuccess(new JSONObject().put("alreadyLoggedIn", true));
+                            } else if (status == 5 || status == 6) {
+                                listener.onFailure(res.optString("message", "Too many requests. Try again in 1 hour."));
+                            } else {
+                                listener.onFailure(res.optString("message", res.toString()));
+                            }
+                        } catch (JSONException e) {
+                            listener.onFailure(e.getMessage());
+                        }
+                    }
+
+                    @Override
+                    public void onFailure(String errorMessage) {
+                        listener.onFailure(errorMessage != null && !errorMessage.isEmpty()
+                                ? errorMessage : "Failed to send OTP.");
+                    }
+                });
+    }
+
+    public void verifyOtp(JSONObject data, OnOTPVerifiedListener listener) {
+        VerifyOTPHelper helper = new VerifyOTPHelper(data);
+        helper.verifyOTP(new VerifyOTPHelper.OnDataRetrievedListener() {
+            @Override
+            public void onSuccess(String response) {
+                try {
+                    JSONObject res = new JSONObject(response);
+                    if (!res.has("status")) {
+                        listener.onComplete(false, "Unexpected response: " + res);
+                        return;
+                    }
+                    int status = res.getInt("status");
+                    if (status == 2) {
+                        if (res.optBoolean("suspended", false)) {
+                            listener.onComplete(false, "Your account has been suspended.");
+                        } else if (res.has("installationId")) {
+                            listener.onComplete(true, res.getString("installationId"));
+                        } else {
+                            listener.onComplete(false, "Installation ID missing: " + res);
+                        }
+                    } else if (status == 11 || status == 40101) {
+                        listener.onComplete(false, "Invalid OTP");
+                    } else if (status == 7) {
+                        listener.onComplete(false, "Retries limit exceeded");
+                    } else if (status == 17) {
+                        helper.completeOnboarding(data, new VerifyOTPHelper.OnDataRetrievedListener() {
+                            @Override
+                            public void onSuccess(String completeRes) {
+                                try {
+                                    JSONObject obj = new JSONObject(completeRes);
+                                    if (obj.has("installationId")) {
+                                        listener.onComplete(true, obj.getString("installationId"));
+                                    } else {
+                                        listener.onComplete(false, "Failed completing signup: " + obj);
+                                    }
+                                } catch (JSONException e) {
+                                    listener.onComplete(false, e.getMessage());
+                                }
+                            }
+
+                            @Override
+                            public void onFailure(String err) {
+                                listener.onComplete(false, err);
+                            }
+                        });
+                    } else {
+                        listener.onComplete(false, "Verification failed: " + res);
+                    }
+                } catch (JSONException e) {
+                    listener.onComplete(false, e.getMessage());
+                }
+            }
+
+            @Override
+            public void onFailure(String errorMessage) {
+                listener.onComplete(false, errorMessage);
+            }
+        });
+    }
+}
+7. Number Lookup (GetPhoneNumberInfo.java + parsed result)
+Queries https://search5-noneu.truecaller.com/v2/search with Bearer <installationId> and returns name, image, city/country, and spam details.
+Java
+package com.yourapp.dialduo.callerid;
+
+import android.content.Context;
+import android.net.Uri;
+import android.os.Handler;
+import android.os.Looper;
+
+import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
+
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+
+import okhttp3.Call;
+import okhttp3.Callback;
+import okhttp3.OkHttpClient;
+import okhttp3.Request;
+import okhttp3.Response;
+import okhttp3.ResponseBody;
+import com.yourapp.dialduo.R;
+
+public class GetPhoneNumberInfo {
+    private static final OkHttpClient CLIENT = new OkHttpClient();
+
+    public static class CallerResult {
+        public final String callerName;
+        public final String phoneNumber;
+        public final String imageUrl;
+        public final String address;
+        public final boolean isSpam;
+        public final String spamType;
+        public final int spamScore;
+
+        public CallerResult(String callerName, String phoneNumber, String imageUrl,
+                            String address, boolean isSpam, String spamType, int spamScore) {
+            this.callerName = callerName;
+            this.phoneNumber = phoneNumber;
+            this.imageUrl = imageUrl;
+            this.address = address;
+            this.isSpam = isSpam;
+            this.spamType = spamType;
+            this.spamScore = spamScore;
+        }
+    }
+
+    public interface OnCallerLookupListener {
+        void onResult(boolean success, String message, @Nullable CallerResult result);
+    }
+
+    public static void lookup(Context context, String rawPhoneOrSip, String countryIso, OnCallerLookupListener listener) {
+        Context appCtx = context.getApplicationContext();
+        Handler main = new Handler(Looper.getMainLooper());
+        LoginSaverPrefHelper prefs = new LoginSaverPrefHelper(appCtx);
+        String apiKey = prefs.getApiKey();
+        String phoneNumber = CustomMethods.extractNumberFromSipOrSim(rawPhoneOrSip);
+
+        if (apiKey.isEmpty() || phoneNumber.isEmpty() || !CustomMethods.isInternetAvailable(appCtx)) {
+            main.post(() -> listener.onResult(false, "Missing session, number, or internet", null));
+            return;
+        }
+
+        String url = "https://search5-noneu.truecaller.com/v2/search?q=" + Uri.encode(phoneNumber)
+                + "&countryCode=" + Uri.encode(countryIso)
+                + "&type=4&locAddr=&encoding=json";
+
+        Request request = new Request.Builder()
+                .url(url)
+                .addHeader("accept", "application/json")
+                .addHeader("authorization", "Bearer " + apiKey)
+                .addHeader("accept-encoding", "gzip")
+                .addHeader("user-agent", appCtx.getString(R.string.truecaller_user_agent))
+                .build();
+
+        CLIENT.newCall(request).enqueue(new Callback() {
+            @Override
+            public void onFailure(@NonNull Call call, @NonNull IOException e) {
+                main.post(() -> listener.onResult(false, e.getMessage(), null));
+            }
+
+            @Override
+            public void onResponse(@NonNull Call call, @NonNull Response response) {
+                if (!response.isSuccessful()) {
+                    if (response.code() == 401) {
+                        prefs.saveApiKey(""); // session expired -> prompt OTP login again
+                        main.post(() -> listener.onResult(false, "Unauthorized", null));
+                    } else if (response.code() == 429) {
+                        main.post(() -> listener.onResult(false, "Too many requests", null));
+                    } else {
+                        main.post(() -> listener.onResult(false, "HTTP " + response.code(), null));
+                    }
+                    response.close();
+                    return;
+                }
+
+                try (ResponseBody body = response.body()) {
+                    if (body == null) {
+                        main.post(() -> listener.onResult(false, "Empty response", null));
+                        return;
+                    }
+                    byte[] bytes = body.bytes();
+                    String jsonStr = CustomMethods.isGzipEncoded(bytes)
+                            ? CustomMethods.decompressGzip(bytes)
+                            : new String(bytes, StandardCharsets.UTF_8);
+
+                    CallerResult parsed = parseCallerJson(new JSONObject(jsonStr), phoneNumber);
+                    main.post(() -> listener.onResult(true, "Success", parsed));
+                } catch (Exception e) {
+                    main.post(() -> listener.onResult(false, e.getMessage(), null));
+                }
+            }
+        });
+    }
+
+    private static CallerResult parseCallerJson(JSONObject numberInfo, String phoneNumber) throws JSONException {
+        JSONArray data = numberInfo.getJSONArray("data");
+        JSONObject first = data.getJSONObject(0);
+
+        String name = first.optString("name", "").trim();
+        if (name.isEmpty()) name = phoneNumber;
+
+        String image = first.optString("image", "");
+        String address = "";
+        JSONArray addresses = first.optJSONArray("addresses");
+        if (addresses != null && addresses.length() > 0) {
+            JSONObject addr = addresses.getJSONObject(0);
+            String city = addr.optString("city", "");
+            String cc = addr.optString("countryCode", "");
+            if (!city.isEmpty()) {
+                address = cc.isEmpty() ? city : city + ", " + CustomMethods.getCountryNameByCountryNameCode(cc);
+            }
+        }
+
+        boolean isSpam = first.has("spamInfo");
+        int spamScore = 0;
+        String spamType = "";
+        if (isSpam) {
+            JSONObject spam = first.getJSONObject("spamInfo");
+            spamScore = spam.optInt("spamScore", 0);
+            spamType = spam.optString("spamType", "");
+        }
+
+        return new CallerResult(name, phoneNumber, image, address, isSpam, spamType, spamScore);
+    }
+}
+8. Quick Usage in DialDuo (OTP + SIM/SIP Lookup)
+Java
+LoginSaverPrefHelper prefs = new LoginSaverPrefHelper(context);
+LoginHelper loginHelper = new LoginHelper(context);
+
+// 1) Normalize & Request OTP (strips leading 0 for numbers like 01712345678)
+String digits = rawInput.replaceAll("\\D", "");
+if (digits.startsWith("0") && digits.length() > 7) digits = digits.substring(1);
+
+loginHelper.requestOtp(digits, 880, "BD", new LoginHelper.OnOTPSentListener() {
+    @Override
+    public void onSuccess(JSONObject data) {
+        if (data.optBoolean("alreadyLoggedIn")) return; // token already saved
+        prefs.saveOTPRequestId(data.optString("requestId"));
+        prefs.saveNumber(digits);
+        prefs.saveDialingCode(880);
+        prefs.saveCountryNameCode("BD");
+        String channel = data.optString("method"); // "sms", "whatsapp", "call", etc.
+    }
+
+    @Override
+    public void onFailure(String error) { /* show error */ }
+});
+
+// 2) Verify OTP
+JSONObject verifyPayload = new JSONObject();
+verifyPayload.put("token", enteredOtp);
+verifyPayload.put("requestId", prefs.getOTPRequestId());
+verifyPayload.put("phoneNumber", prefs.getNumber());
+verifyPayload.put("dialingCode", prefs.getDialingCode());
+verifyPayload.put("countryCode", prefs.getCountryNameCode());
+
+loginHelper.verifyOtp(verifyPayload, (isVerified, resultOrError) -> {
+    if (isVerified) {
+        prefs.saveApiKey(resultOrError); // saves installationId for Bearer lookup
+    }
+});
+
+// 3) Lookup for either SIM ("+8801712345678") or SIP ("sip:+8801712345678@pbx.example.com")
+GetPhoneNumberInfo.lookup(context, incomingHandle, prefs.getCountryNameCode(), (ok, msg, caller) -> {
+    if (ok && caller != null) {
+        String displayName = caller.callerName;
+        boolean spam = caller.isSpam;
+    }
+});

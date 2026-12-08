@@ -8,11 +8,16 @@ import androidx.room.TypeConverters
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
-@Database(entities = [ContactEntity::class, CallLogEntity::class], version = 5, exportSchema = false)
+@Database(
+    entities = [ContactEntity::class, CallLogEntity::class, TrueNameCacheEntity::class],
+    version = 6,
+    exportSchema = false
+)
 @TypeConverters(Converters::class)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun contactDao(): ContactDao
     abstract fun callLogDao(): CallLogDao
+    abstract fun trueNameCacheDao(): TrueNameCacheDao
 
     companion object {
         @Volatile
@@ -31,6 +36,27 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `true_name_cache` (
+                        `normalizedKey` TEXT NOT NULL,
+                        `displayNumber` TEXT NOT NULL,
+                        `callerName` TEXT NOT NULL,
+                        `imageUrl` TEXT NOT NULL DEFAULT '',
+                        `address` TEXT NOT NULL DEFAULT '',
+                        `isSpam` INTEGER NOT NULL DEFAULT 0,
+                        `spamType` TEXT NOT NULL DEFAULT '',
+                        `spamScore` INTEGER NOT NULL DEFAULT 0,
+                        `updatedAtMs` INTEGER NOT NULL DEFAULT 0,
+                        PRIMARY KEY(`normalizedKey`)
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
         fun getDatabase(context: Context): AppDatabase {
             return INSTANCE ?: synchronized(this) {
                 val instance = Room.databaseBuilder(
@@ -38,7 +64,7 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     "ipdial_database"
                 )
-                .addMigrations(MIGRATION_3_4, MIGRATION_4_5)
+                .addMigrations(MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
                 .fallbackToDestructiveMigration(dropAllTables = true)
                 .build()
                 INSTANCE = instance

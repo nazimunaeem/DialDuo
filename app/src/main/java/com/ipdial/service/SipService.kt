@@ -1199,6 +1199,14 @@ class SipService : Service() {
             }
         }
         scope.launch {
+            SipEngine.confirmedAudioRoute.collect {
+                val current = SipEngine.callSession.value
+                if (current != null && current.state != CallState.DISCONNECTED && current.state != CallState.IDLE) {
+                    updateSipProximityWakeLock(current)
+                }
+            }
+        }
+        scope.launch {
             SipEngine.callSession.collect { session ->
                 if (session == null) {
                     val sessionToLog = lastSession
@@ -1319,7 +1327,7 @@ class SipService : Service() {
                             startCallWakeLockRenewal()
                             syncForegroundNotificationAndType(session)
                             if (speakerChanged) {
-                                audioRouter.routeAudioToSpeaker(session.isSpeaker)
+                                audioRouter.routeAudioToDefault()
                             }
                         } else {
                             applyActiveCallProgress(session, stateChanged, speakerChanged)

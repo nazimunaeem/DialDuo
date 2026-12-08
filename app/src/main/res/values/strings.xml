@@ -15,4 +15,5 @@
     <string name="registered">Registered</string>
     <string name="unregistered">Unregistered</string>
     <string name="sip_service_running">SIP service running</string>
+    <string name="truecaller_user_agent">Truecaller/14.16.6 (Android;14)</string>
 </resources>

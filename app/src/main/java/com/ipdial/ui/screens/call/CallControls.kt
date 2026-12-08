@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -30,19 +31,25 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Bluetooth
 import androidx.compose.material.icons.filled.CallEnd
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Dialpad
+import androidx.compose.material.icons.filled.Headset
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MicOff
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.PhoneInTalk
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -71,43 +78,68 @@ import com.ipdial.ui.theme.GlassMode
 import com.ipdial.ui.theme.LocalGlassMode
 import com.ipdial.ui.theme.glassColoredButtonContentColor
 
-internal data class AudioButtonTargetSpec(
-    val nextMode: AudioDeviceMode,
+internal data class AudioButtonDisplaySpec(
     val label: String,
-    val contentDescription: String
+    val contentDescription: String,
+    val isActive: Boolean,
+    val isBluetoothActive: Boolean,
+    val showRouteSelectorHint: Boolean,
+    val displayMode: AudioDeviceMode
 )
 
-internal fun resolveNextAudioButtonTarget(
+internal fun resolveAudioButtonSpec(
     currentMode: AudioDeviceMode,
-    hasBluetoothDevice: Boolean
-): AudioButtonTargetSpec {
-    val nextMode = when (currentMode) {
-        AudioDeviceMode.EARPIECE -> AudioDeviceMode.SPEAKER
-        AudioDeviceMode.SPEAKER -> if (hasBluetoothDevice) AudioDeviceMode.BLUETOOTH else AudioDeviceMode.EARPIECE
-        AudioDeviceMode.BLUETOOTH -> AudioDeviceMode.EARPIECE
+    hasBluetoothDevice: Boolean,
+    hasWiredHeadset: Boolean = false
+): AudioButtonDisplaySpec {
+    if (!hasBluetoothDevice) {
+        val speakerOn = currentMode == AudioDeviceMode.SPEAKER
+        return AudioButtonDisplaySpec(
+            label = "Speaker",
+            contentDescription = if (speakerOn) "Speaker on, tap to turn off" else "Speaker off, tap to turn on",
+            isActive = speakerOn,
+            isBluetoothActive = false,
+            showRouteSelectorHint = false,
+            displayMode = AudioDeviceMode.SPEAKER
+        )
     }
-    val nextLabel = when (nextMode) {
-        AudioDeviceMode.SPEAKER -> "Speaker"
-        AudioDeviceMode.BLUETOOTH -> "Bluetooth"
-        AudioDeviceMode.EARPIECE -> "Earpiece"
+    return when (currentMode) {
+        AudioDeviceMode.BLUETOOTH -> AudioButtonDisplaySpec(
+            label = "Bluetooth",
+            contentDescription = "Audio on Bluetooth, tap to choose audio output",
+            isActive = true,
+            isBluetoothActive = true,
+            showRouteSelectorHint = true,
+            displayMode = AudioDeviceMode.BLUETOOTH
+        )
+        AudioDeviceMode.SPEAKER -> AudioButtonDisplaySpec(
+            label = "Speaker",
+            contentDescription = "Audio on Speaker, tap to choose audio output",
+            isActive = true,
+            isBluetoothActive = false,
+            showRouteSelectorHint = true,
+            displayMode = AudioDeviceMode.SPEAKER
+        )
+        AudioDeviceMode.EARPIECE -> AudioButtonDisplaySpec(
+            label = if (hasWiredHeadset) "Headset" else "Earpiece",
+            contentDescription = if (hasWiredHeadset) {
+                "Audio on wired headset, tap to choose audio output"
+            } else {
+                "Audio on phone earpiece, tap to choose audio output"
+            },
+            isActive = false,
+            isBluetoothActive = false,
+            showRouteSelectorHint = true,
+            displayMode = AudioDeviceMode.EARPIECE
+        )
     }
-    val currentLabel = when (currentMode) {
-        AudioDeviceMode.SPEAKER -> "Speaker"
-        AudioDeviceMode.BLUETOOTH -> "Bluetooth"
-        AudioDeviceMode.EARPIECE -> "Earpiece"
-    }
-    return AudioButtonTargetSpec(
-        nextMode = nextMode,
-        label = nextLabel,
-        contentDescription = "Switch audio to $nextLabel (currently $currentLabel)"
-    )
 }
 
-private fun resolveAudioIcon(mode: AudioDeviceMode): ImageVector =
+private fun resolveAudioIcon(mode: AudioDeviceMode, hasWiredHeadset: Boolean = false): ImageVector =
     when (mode) {
         AudioDeviceMode.SPEAKER -> Icons.AutoMirrored.Filled.VolumeUp
         AudioDeviceMode.BLUETOOTH -> Icons.Default.Bluetooth
-        AudioDeviceMode.EARPIECE -> Icons.Default.PhoneInTalk
+        AudioDeviceMode.EARPIECE -> if (hasWiredHeadset) Icons.Default.Headset else Icons.Default.PhoneInTalk
     }
 
 @Composable
@@ -118,6 +150,7 @@ fun CallControls(
     onHold: () -> Unit = {},
     audioDeviceMode: AudioDeviceMode = AudioDeviceMode.EARPIECE,
     hasBluetoothDevice: Boolean = false,
+    hasWiredHeadset: Boolean = false,
     photoMode: Boolean = false,
     conferenceState: ConferenceUiState = ConferenceUiState(),
     onAddCall: () -> Unit = {},
@@ -130,8 +163,8 @@ fun CallControls(
     val iconSize = if (compact) 28.dp else 34.dp
     val colSpacing = if (compact) 8.dp else 10.dp
 
-    val audioTarget = resolveNextAudioButtonTarget(audioDeviceMode, hasBluetoothDevice)
-    val audioIcon = resolveAudioIcon(audioTarget.nextMode)
+    val audioSpec = resolveAudioButtonSpec(audioDeviceMode, hasBluetoothDevice, hasWiredHeadset)
+    val audioIcon = resolveAudioIcon(audioSpec.displayMode, hasWiredHeadset)
 
     Column(
         modifier = Modifier
@@ -148,10 +181,11 @@ fun CallControls(
         ) {
             CallControlButton(
                 icon = audioIcon,
-                label = audioTarget.label,
-                contentDesc = audioTarget.contentDescription,
-                active = audioDeviceMode != AudioDeviceMode.EARPIECE,
-                activeColor = if (audioDeviceMode == AudioDeviceMode.BLUETOOTH) activeBlue else activeGreen,
+                label = audioSpec.label,
+                contentDesc = audioSpec.contentDescription,
+                active = audioSpec.isActive,
+                activeColor = if (audioSpec.isBluetoothActive) activeBlue else activeGreen,
+                trailingDropdown = audioSpec.showRouteSelectorHint,
                 modifier = Modifier.weight(1f),
                 photoMode = photoMode,
                 buttonSize = buttonSize,
@@ -195,6 +229,7 @@ fun RedPillEightControls(
     showDialpad: Boolean,
     audioDeviceMode: AudioDeviceMode = AudioDeviceMode.EARPIECE,
     hasBluetoothDevice: Boolean = false,
+    hasWiredHeadset: Boolean = false,
     photoMode: Boolean = false,
     conferenceState: ConferenceUiState = ConferenceUiState(),
     onSpeaker: () -> Unit,
@@ -213,8 +248,8 @@ fun RedPillEightControls(
     val glassMode = LocalGlassMode.current
     val isGlass = glassMode != GlassMode.None
 
-    val audioTarget = resolveNextAudioButtonTarget(audioDeviceMode, hasBluetoothDevice)
-    val audioIcon = resolveAudioIcon(audioTarget.nextMode)
+    val audioSpec = resolveAudioButtonSpec(audioDeviceMode, hasBluetoothDevice, hasWiredHeadset)
+    val audioIcon = resolveAudioIcon(audioSpec.displayMode, hasWiredHeadset)
 
     Column(
         modifier = Modifier
@@ -275,10 +310,11 @@ fun RedPillEightControls(
         ) {
             CallControlButton(
                 icon = audioIcon,
-                label = audioTarget.label,
-                contentDesc = audioTarget.contentDescription,
-                active = audioDeviceMode != AudioDeviceMode.EARPIECE,
-                activeColor = if (audioDeviceMode == AudioDeviceMode.BLUETOOTH) activeBlue else activeGreen,
+                label = audioSpec.label,
+                contentDesc = audioSpec.contentDescription,
+                active = audioSpec.isActive,
+                activeColor = if (audioSpec.isBluetoothActive) activeBlue else activeGreen,
+                trailingDropdown = audioSpec.showRouteSelectorHint,
                 modifier = Modifier.weight(1f),
                 photoMode = photoMode,
                 buttonSize = buttonSize,
@@ -563,6 +599,7 @@ fun CallControlButton(
     active: Boolean = false,
     enabled: Boolean = true,
     activeColor: Color = MaterialTheme.colorScheme.primary,
+    trailingDropdown: Boolean = false,
     modifier: Modifier = Modifier,
     photoMode: Boolean = false,
     buttonSize: Dp = 86.dp,
@@ -591,6 +628,12 @@ fun CallControlButton(
         animationSpec = spring(stiffness = Spring.StiffnessMedium),
         label = "call_ctrl_scale"
     )
+    val labelColor = when {
+        photoMode -> Color.White.copy(alpha = if (enabled) 0.94f else 0.45f)
+        isGlass -> MaterialTheme.colorScheme.onSurface.copy(alpha = if (enabled) 0.92f else 0.40f)
+        enabled -> MaterialTheme.colorScheme.onSurfaceVariant
+        else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.42f)
+    }
     Column(
         modifier = modifier,
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -666,20 +709,176 @@ fun CallControlButton(
             }
         }
         Spacer(Modifier.height(6.dp))
-        Text(
-            text = label,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            style = (if (buttonSize >= 68.dp) MaterialTheme.typography.labelMedium else MaterialTheme.typography.labelSmall).copy(
-                fontWeight = FontWeight.Medium,
-                letterSpacing = 0.2.sp
-            ),
-            color = when {
-                photoMode -> Color.White.copy(alpha = if (enabled) 0.94f else 0.45f)
-                isGlass -> MaterialTheme.colorScheme.onSurface.copy(alpha = if (enabled) 0.92f else 0.40f)
-                enabled -> MaterialTheme.colorScheme.onSurfaceVariant
-                else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.42f)
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center
+        ) {
+            Text(
+                text = label,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                style = (if (buttonSize >= 68.dp) MaterialTheme.typography.labelMedium else MaterialTheme.typography.labelSmall).copy(
+                    fontWeight = FontWeight.Medium,
+                    letterSpacing = 0.2.sp
+                ),
+                color = labelColor
+            )
+            if (trailingDropdown) {
+                Icon(
+                    imageVector = Icons.Default.ArrowDropDown,
+                    contentDescription = null,
+                    tint = labelColor,
+                    modifier = Modifier.size(16.dp)
+                )
             }
-        )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun AudioRoutePickerSheet(
+    currentMode: AudioDeviceMode,
+    bluetoothDeviceName: String?,
+    hasWiredHeadset: Boolean,
+    onSelectRoute: (AudioDeviceMode) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 20.dp)
+                .testTag("audio_route_picker_sheet"),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Text(
+                text = "Audio output",
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.padding(bottom = 4.dp)
+            )
+
+            AudioRoutePickerOption(
+                icon = Icons.Default.Bluetooth,
+                title = bluetoothDeviceName?.takeIf { it.isNotBlank() } ?: "Bluetooth",
+                subtitle = if (!bluetoothDeviceName.isNullOrBlank()) "Bluetooth audio" else "Connected wireless headset",
+                selected = currentMode == AudioDeviceMode.BLUETOOTH,
+                accentColor = Color(0xFF2563EB),
+                testTag = "audio_route_option_bluetooth",
+                onClick = {
+                    onSelectRoute(AudioDeviceMode.BLUETOOTH)
+                    onDismiss()
+                }
+            )
+
+            AudioRoutePickerOption(
+                icon = if (hasWiredHeadset) Icons.Default.Headset else Icons.Default.PhoneInTalk,
+                title = if (hasWiredHeadset) "Wired headset" else "Phone earpiece",
+                subtitle = if (hasWiredHeadset) "Connected headset" else "Hold phone to ear",
+                selected = currentMode == AudioDeviceMode.EARPIECE,
+                accentColor = MaterialTheme.colorScheme.primary,
+                testTag = "audio_route_option_earpiece",
+                onClick = {
+                    onSelectRoute(AudioDeviceMode.EARPIECE)
+                    onDismiss()
+                }
+            )
+
+            AudioRoutePickerOption(
+                icon = Icons.AutoMirrored.Filled.VolumeUp,
+                title = "Speaker",
+                subtitle = "Phone speakerphone",
+                selected = currentMode == AudioDeviceMode.SPEAKER,
+                accentColor = Color(0xFF15803D),
+                testTag = "audio_route_option_speaker",
+                onClick = {
+                    onSelectRoute(AudioDeviceMode.SPEAKER)
+                    onDismiss()
+                }
+            )
+        }
+    }
+}
+
+@Composable
+private fun AudioRoutePickerOption(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    selected: Boolean,
+    accentColor: Color,
+    testTag: String,
+    onClick: () -> Unit
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(16.dp),
+        color = if (selected) accentColor.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+        border = BorderStroke(
+            width = if (selected) 1.5.dp else 1.dp,
+            color = if (selected) accentColor.copy(alpha = 0.65f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.18f)
+        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 58.dp)
+            .testTag(testTag)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .background(
+                        if (selected) accentColor.copy(alpha = 0.20f)
+                        else MaterialTheme.colorScheme.surface.copy(alpha = 0.72f)
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = title,
+                    tint = if (selected) accentColor else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(22.dp)
+                )
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            if (selected) {
+                Icon(
+                    imageVector = Icons.Default.Check,
+                    contentDescription = "Selected",
+                    tint = accentColor,
+                    modifier = Modifier.size(22.dp)
+                )
+            }
+        }
     }
 }

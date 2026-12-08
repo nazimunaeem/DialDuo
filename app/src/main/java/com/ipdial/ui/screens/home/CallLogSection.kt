@@ -1,6 +1,7 @@
 package com.ipdial.ui.screens.home
 
 import android.content.Intent
+import android.net.Uri
 import android.provider.ContactsContract
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -70,8 +71,11 @@ import com.ipdial.data.model.CallLogEntry
 import com.ipdial.data.model.CallTransport
 import com.ipdial.data.model.Contact
 import com.ipdial.data.model.SipAccount
+import com.ipdial.data.truename.TrueNameEntry
 import com.ipdial.ui.components.ConfirmDeleteDialog
 import com.ipdial.ui.components.ContactAvatar
+import com.ipdial.ui.components.TrueNameAvatarCornerBadge
+import com.ipdial.ui.components.TrueNameSpamBadge
 import com.ipdial.ui.components.filterHistoryForTarget
 import com.ipdial.ui.screens.cleanDisplayName
 import com.ipdial.ui.screens.cleanUri
@@ -187,6 +191,7 @@ fun CallLogItem(
     count: Int = 1,
     account: SipAccount?,
     contact: Contact?,
+    trueNameEntry: TrueNameEntry? = null,
     onClick: () -> Unit,
     onCall: () -> Unit,
     onCopy: () -> Unit,
@@ -201,7 +206,15 @@ fun CallLogItem(
         account?.label?.ifBlank { account.domain }
             ?: if (entry.transport == com.ipdial.data.model.CallTransport.SIM) "SIM" else "SIP"
     }
-    val callerName = contact?.name ?: cleanDisplayName(entry.remoteDisplayName, entry.remoteUri)
+    val resolvedTrueName = if (contact == null) trueNameEntry else null
+    val callerName = contact?.name
+        ?: resolvedTrueName?.callerName?.takeIf { it.isNotBlank() }
+        ?: cleanDisplayName(entry.remoteDisplayName, entry.remoteUri)
+    val isTrueName = contact == null && resolvedTrueName?.callerName?.isNotBlank() == true
+    val avatarPhotoUri = remember(contact?.photoUri, resolvedTrueName?.imageUrl) {
+        contact?.photoUri
+            ?: resolvedTrueName?.imageUrl?.takeIf { it.isNotBlank() }?.let { runCatching { Uri.parse(it) }.getOrNull() }
+    }
     val displayNameWithCount = if (count > 1) "$callerName ($count)" else callerName
     val timeStr   = formatTime(entry.timestampMs)
     val isGlass = LocalGlassMode.current != GlassMode.None
@@ -224,21 +237,27 @@ fun CallLogItem(
                 .padding(horizontal = 8.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            ContactAvatar(
-                name = callerName,
-                photoUri = contact?.photoUri,
-                size = 44.dp,
-                backgroundColor = MaterialTheme.colorScheme.secondaryContainer,
-                contentColor = MaterialTheme.colorScheme.onSecondaryContainer
-            )
+            Box(modifier = Modifier.size(44.dp)) {
+                ContactAvatar(
+                    name = callerName,
+                    photoUri = avatarPhotoUri,
+                    size = 44.dp,
+                    backgroundColor = MaterialTheme.colorScheme.secondaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                )
+                if (isTrueName) {
+                    TrueNameAvatarCornerBadge(
+                        modifier = Modifier.align(Alignment.BottomEnd)
+                    )
+                }
+            }
 
             Spacer(Modifier.width(14.dp))
 
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = displayNameWithCount,
-                    style = MaterialTheme.typography.bodyLarge,
-                    fontWeight = FontWeight.Medium,
+                    style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
                     color = if (entry.missed)
                         MaterialTheme.colorScheme.error
                     else
@@ -416,6 +435,7 @@ fun CallHistoryDetailDialog(
     selectedEntry: CallLogEntry,
     allEntries: List<CallLogEntry>,
     contact: Contact?,
+    trueNameEntry: TrueNameEntry? = null,
     onCall: () -> Unit,
     onDeleteEntry: ((CallLogEntry) -> Unit)? = null,
     onDeleteAllForNumber: (() -> Unit)? = null,
@@ -431,8 +451,15 @@ fun CallHistoryDetailDialog(
     val dialableNumber = remember(selectedEntry.remoteUri) {
         resolveCallbackTarget(selectedEntry.remoteUri).orEmpty()
     }
+    val resolvedTrueName = if (contact == null) trueNameEntry else null
     val displayName = contact?.name?.takeIf { it.isNotBlank() }
+        ?: resolvedTrueName?.callerName?.takeIf { it.isNotBlank() }
         ?: cleanDisplayName(selectedEntry.remoteDisplayName, selectedEntry.remoteUri).ifBlank { cleanNumber }
+    val isTrueName = contact == null && resolvedTrueName?.callerName?.isNotBlank() == true
+    val headerPhotoUri = remember(contact?.photoUri, resolvedTrueName?.imageUrl) {
+        contact?.photoUri
+            ?: resolvedTrueName?.imageUrl?.takeIf { it.isNotBlank() }?.let { runCatching { Uri.parse(it) }.getOrNull() }
+    }
     val canOpenDetails = contact != null || dialableNumber.isNotBlank()
 
     val matchingHistory = remember(allEntries, selectedEntry, contact) {
@@ -512,18 +539,24 @@ fun CallHistoryDetailDialog(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    ContactAvatar(
-                        name = displayName,
-                        photoUri = contact?.photoUri,
-                        size = 44.dp,
-                        backgroundColor = MaterialTheme.colorScheme.secondaryContainer,
-                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer
-                    )
+                    Box(modifier = Modifier.size(44.dp)) {
+                        ContactAvatar(
+                            name = displayName,
+                            photoUri = headerPhotoUri,
+                            size = 44.dp,
+                            backgroundColor = MaterialTheme.colorScheme.secondaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                        )
+                        if (isTrueName) {
+                            TrueNameAvatarCornerBadge(
+                                modifier = Modifier.align(Alignment.BottomEnd)
+                            )
+                        }
+                    }
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = displayName,
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                             color = MaterialTheme.colorScheme.onSurface,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -536,6 +569,10 @@ fun CallHistoryDetailDialog(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
+                        }
+                        if (resolvedTrueName?.isSpam == true) {
+                            Spacer(Modifier.height(3.dp))
+                            TrueNameSpamBadge(spamScore = resolvedTrueName.spamScore)
                         }
                     }
                     if (canOpenDetails) {

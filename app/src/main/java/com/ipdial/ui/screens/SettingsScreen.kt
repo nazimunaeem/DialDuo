@@ -73,6 +73,7 @@ fun SettingsScreen(
     onNavigateToAbout: () -> Unit = {},
     onNavigateToServerInspector: () -> Unit = {},
     onNavigateToBackup: () -> Unit = {},
+    onNavigateToTrueName: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -562,6 +563,21 @@ fun SettingsScreen(
 
             // ── Calls ──
             stickyHeader { SettingsSection("Calls") }
+            item {
+                val trueNameSession by vm.trueNameSession.collectAsState()
+                val trueNameEntries by vm.trueNameEntries.collectAsState()
+                SettingsRow(
+                    icon = Icons.Default.VerifiedUser,
+                    title = "TrueName Caller ID",
+                    subtitle = if (trueNameSession.isLoggedIn) {
+                        val autoLabel = if (trueNameSession.autoLookupEnabled) "Auto-lookup ON" else "Manual only"
+                        "Connected • $autoLabel • ${trueNameEntries.size} stored"
+                    } else {
+                        "OTP sign-in, custom lookup & offline cache"
+                    },
+                    onClick = onNavigateToTrueName
+                )
+            }
             item {
                 if (isDefaultDialer) {
                     SettingsRow(

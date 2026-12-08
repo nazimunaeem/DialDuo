@@ -69,6 +69,7 @@ import androidx.compose.material.icons.filled.PrivacyTip
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SimCard
+import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.DrawerDefaults
@@ -170,6 +171,7 @@ import com.ipdial.ui.screens.ScheduledCallConfirmOverlay
 import com.ipdial.ui.screens.ServerInspectorScreen
 import com.ipdial.ui.screens.SettingsScreen
 import com.ipdial.ui.screens.ThemeSettingsScreen
+import com.ipdial.ui.screens.TrueNameScreen
 import com.ipdial.ui.theme.IPDialTheme
 import com.ipdial.ui.theme.glass
 import kotlinx.coroutines.launch
@@ -813,6 +815,7 @@ sealed class NavDest(val route: String, val label: String, val icon: ImageVector
     object IncomingCallStyle : NavDest("incoming_call_style", "Call Style", Icons.Default.Call)
     object DialpadStyle : NavDest("dialpad_style", "Dialpad Style", Icons.Default.Dialpad)
     object ServerInspector : NavDest("server_inspector", "Server Inspector", Icons.Default.NetworkCheck)
+    object TrueName : NavDest("truename", "TrueName", Icons.Default.VerifiedUser)
     object CallStats : NavDest("call_stats?contactId={contactId}&number={number}&title={title}", "Call Statistics", Icons.Default.BarChart) {
         fun route(contactId: String = "", number: String = "", title: String = ""): String =
             "call_stats?contactId=${android.net.Uri.encode(contactId)}&number=${android.net.Uri.encode(number)}&title=${android.net.Uri.encode(title)}"
@@ -1301,13 +1304,31 @@ fun AppMainContent(
         }
 
         if (showReturnToCallBanner && hasActiveCall && callSession != null && activeScheduledAlert == null) {
+            val contacts by vm.contacts.collectAsState()
+            val trueNameCacheIndex by vm.trueNameCacheIndex.collectAsState()
             val isForegroundConference = conferenceState.isInConference &&
                 (callSession.isConference || conferenceState.primaryLeg?.inConference == true)
             val label = if (isForegroundConference) {
                 com.ipdial.service.CallConferencePolicy.formatParticipantNamesSummary(conferenceState.conferenceParticipants)
                     .ifBlank { "Conference (${conferenceState.conferenceParticipants.size})" }
             } else {
-                vm.cleanDisplayName(callSession.remoteDisplayName, callSession.remoteUri)
+                val cleanNum = vm.cleanUri(callSession.remoteUri)
+                val matchedContact = if (cleanNum.count { it.isDigit() } >= 3) {
+                    vm.findContactByNumber(cleanNum, contacts)
+                } else null
+                val resolved = remember(
+                    callSession.remoteUri,
+                    callSession.remoteDisplayName,
+                    matchedContact,
+                    trueNameCacheIndex
+                ) {
+                    vm.resolveCallerDisplay(callSession.remoteUri, callSession.remoteDisplayName, matchedContact)
+                }
+                if (resolved.isTrueName) {
+                    com.ipdial.data.truename.TrueNameUtils.formatTrueNameDisplay(resolved.name)
+                } else {
+                    resolved.name
+                }
             }
             val statusLabel = when {
                 conferenceState.callWaitingLeg != null -> "Call waiting"
@@ -1482,8 +1503,15 @@ fun AppNavHost(
                 onNavigateToPrivacy = { navController.navigate(NavDest.Privacy.route) },
                 onNavigateToAbout = { navController.navigate(NavDest.About.route) },
                 onNavigateToServerInspector = { navController.navigate(NavDest.ServerInspector.route) },
-                onNavigateToBackup = { navController.navigate(NavDest.Backup.route) }
+                onNavigateToBackup = { navController.navigate(NavDest.Backup.route) },
+                onNavigateToTrueName = { navController.navigate(NavDest.TrueName.route) }
             ) 
+        }
+        composable(NavDest.TrueName.route) {
+            TrueNameScreen(
+                vm = vm,
+                onBack = { navController.popBackStack() }
+            )
         }
         composable(NavDest.Backup.route) {
             BackupScreen(

@@ -91,6 +91,15 @@ import com.ipdial.data.scheduler.ScheduledCallStatus
 import com.ipdial.data.sip.MizuBalanceEngine
 import com.ipdial.data.sip.MizuBalanceSource
 import com.ipdial.data.sip.MizuParsedBalance
+import com.ipdial.data.truename.ResolvedCallerDisplay
+import com.ipdial.data.truename.TrueNameEntry
+import com.ipdial.data.truename.TrueNameLookupState
+import com.ipdial.data.truename.TrueNameOtpSendResult
+import com.ipdial.data.truename.TrueNameOtpStage
+import com.ipdial.data.truename.TrueNameOtpVerifyResult
+import com.ipdial.data.truename.TrueNameRepository
+import com.ipdial.data.truename.TrueNameSessionState
+import com.ipdial.data.truename.TrueNameUtils
 import com.ipdial.service.MockIncomingCallManager
 import com.ipdial.service.SipAudioController
 import com.ipdial.service.SipEngine
@@ -136,6 +145,17 @@ class SipViewModel @JvmOverloads constructor(
     private val logRepo = CallLogRepository.getInstance(app)
     private val contactsRepo = ContactsRepository(app)
     private val scheduledCallRepo = ScheduledCallRepository(app)
+    private val trueNameRepo = TrueNameRepository.getInstance(app)
+
+    val trueNameSession: StateFlow<TrueNameSessionState> = trueNameRepo.sessionState
+    val trueNameEntries: StateFlow<List<TrueNameEntry>> = trueNameRepo.entries
+    val trueNameCacheIndex: StateFlow<Map<String, TrueNameEntry>> = trueNameRepo.cacheIndex
+
+    private val _trueNameOtpStage = MutableStateFlow<TrueNameOtpStage>(TrueNameOtpStage.Idle)
+    val trueNameOtpStage: StateFlow<TrueNameOtpStage> = _trueNameOtpStage.asStateFlow()
+
+    private val _trueNameLookupState = MutableStateFlow<TrueNameLookupState>(TrueNameLookupState.Idle)
+    val trueNameLookupState: StateFlow<TrueNameLookupState> = _trueNameLookupState.asStateFlow()
 
     private val _balances = MutableStateFlow<Map<String, String>>(emptyMap())
     val balances: StateFlow<Map<String, String>> = _balances.asStateFlow()
@@ -258,6 +278,8 @@ class SipViewModel @JvmOverloads constructor(
     // Audio device state (SIP side; combined with SimCallManager below)
     private val _sipAudioDeviceMode = MutableStateFlow(AudioDeviceMode.EARPIECE)
     private val _sipHasBluetoothDevice = MutableStateFlow(false)
+    private val _sipBluetoothDeviceName = MutableStateFlow<String?>(null)
+    private val _sipHasWiredHeadset = MutableStateFlow(false)
 
     private val _simLines = MutableStateFlow<List<SimLine>>(emptyList())
     val simLines: StateFlow<List<SimLine>> = _simLines.asStateFlow()
@@ -606,6 +628,8 @@ class SipViewModel @JvmOverloads constructor(
         val am = audioManagerRef ?: (getApplication<Application>().getSystemService(Context.AUDIO_SERVICE) as? AudioManager)
         if (am == null) {
             _sipHasBluetoothDevice.value = false
+            _sipBluetoothDeviceName.value = null
+            _sipHasWiredHeadset.value = false
             return
         }
         val hasBt = try {
@@ -621,7 +645,39 @@ class SipViewModel @JvmOverloads constructor(
         } catch (_: Throwable) {
             false
         }
+        val btName = if (hasBt) {
+            SipEngine.audioRouter?.getBluetoothDeviceName() ?: try {
+                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+                    am.availableCommunicationDevices.firstOrNull { isVoiceBluetoothDevice(it.type) }
+                        ?.productName?.toString()?.trim()?.takeIf { it.isNotBlank() }
+                } else {
+                    am.getDevices(AudioManager.GET_DEVICES_OUTPUTS).firstOrNull { isVoiceBluetoothDevice(it.type) }
+                        ?.productName?.toString()?.trim()?.takeIf { it.isNotBlank() }
+                }
+            } catch (_: Throwable) {
+                null
+            }
+        } else null
+        val wiredConnected = try {
+            SipEngine.audioRouter?.isWiredHeadsetConnected() ?: (
+                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+                    am.availableCommunicationDevices.any {
+                        it.type == AudioDeviceInfo.TYPE_WIRED_HEADSET || it.type == AudioDeviceInfo.TYPE_USB_HEADSET
+                    }
+                } else {
+                    am.getDevices(AudioManager.GET_DEVICES_OUTPUTS).any {
+                        it.type == AudioDeviceInfo.TYPE_WIRED_HEADSET ||
+                            it.type == AudioDeviceInfo.TYPE_WIRED_HEADPHONES ||
+                            it.type == AudioDeviceInfo.TYPE_USB_HEADSET
+                    }
+                }
+            )
+        } catch (_: Throwable) {
+            false
+        }
         _sipHasBluetoothDevice.value = hasBt
+        _sipBluetoothDeviceName.value = btName
+        _sipHasWiredHeadset.value = wiredConnected
         if (!hasBt && _sipAudioDeviceMode.value == AudioDeviceMode.BLUETOOTH) {
             val activeSipCall = callSession.value?.takeIf { it.transport == CallTransport.SIP }
             val fallbackMode = if (activeSipCall?.isSpeaker == true) AudioDeviceMode.SPEAKER else AudioDeviceMode.EARPIECE
@@ -665,6 +721,154 @@ class SipViewModel @JvmOverloads constructor(
         contactsRepo.findContactByNumber(number, fallbackContacts ?: _contacts.value)
     suspend fun lookupDeviceContact(number: String): Contact? =
         contactsRepo.lookupDeviceContactByNumber(number)
+
+    fun resolveTrueNameCached(rawUri: String?): TrueNameEntry? {
+        if (rawUri.isNullOrBlank()) return null
+        val index = trueNameCacheIndex.value
+        if (index.isEmpty()) return null
+        val iso = trueNameSession.value.countryIso
+        val keys = TrueNameUtils.lookupCandidateKeys(rawUri, iso)
+        for (key in keys) {
+            index[key]?.let { return it }
+        }
+        return null
+    }
+
+    fun resolveCallerDisplay(
+        rawUri: String,
+        fallbackDisplayName: String,
+        contact: Contact?
+    ): ResolvedCallerDisplay {
+        if (contact != null && contact.name.isNotBlank()) {
+            return ResolvedCallerDisplay(name = contact.name, isTrueName = false)
+        }
+        val trueName = resolveTrueNameCached(rawUri)
+        if (trueName != null && trueName.callerName.isNotBlank()) {
+            return ResolvedCallerDisplay(
+                name = trueName.callerName,
+                isTrueName = true,
+                isSpam = trueName.isSpam,
+                spamScore = trueName.spamScore,
+                spamType = trueName.spamType,
+                imageUrl = trueName.imageUrl,
+                address = trueName.address
+            )
+        }
+        val cleaned = cleanDisplayName(fallbackDisplayName, rawUri)
+        return ResolvedCallerDisplay(name = cleaned, isTrueName = false)
+    }
+
+    fun setTrueNameCountry(iso: String, dialingCode: Int) {
+        trueNameRepo.setCountrySelection(iso, dialingCode)
+    }
+
+    fun setTrueNameAutoLookup(enabled: Boolean) {
+        trueNameRepo.setAutoLookupEnabled(enabled)
+    }
+
+    fun sendTrueNameOtp(rawPhone: String, iso: String, dialingCode: Int) {
+        if (_trueNameOtpStage.value is TrueNameOtpStage.SendingOtp ||
+            _trueNameOtpStage.value is TrueNameOtpStage.VerifyingOtp
+        ) return
+        _trueNameOtpStage.value = TrueNameOtpStage.SendingOtp
+        viewModelScope.launch {
+            when (val res = trueNameRepo.requestOtp(rawPhone, iso, dialingCode)) {
+                is TrueNameOtpSendResult.Sent -> {
+                    _trueNameOtpStage.value = TrueNameOtpStage.OtpSent(
+                        method = res.method,
+                        parsedPhoneNumber = res.parsedPhoneNumber,
+                        message = res.message
+                    )
+                }
+                is TrueNameOtpSendResult.AlreadyLoggedIn -> {
+                    _trueNameOtpStage.value = TrueNameOtpStage.Idle
+                    Toast.makeText(getApplication(), "TrueName session restored", Toast.LENGTH_SHORT).show()
+                }
+                is TrueNameOtpSendResult.Failure -> {
+                    _trueNameOtpStage.value = TrueNameOtpStage.Error(res.message)
+                }
+            }
+        }
+    }
+
+    fun verifyTrueNameOtp(otp: String) {
+        if (_trueNameOtpStage.value is TrueNameOtpStage.VerifyingOtp) return
+        _trueNameOtpStage.value = TrueNameOtpStage.VerifyingOtp
+        viewModelScope.launch {
+            when (val res = trueNameRepo.verifyOtp(otp)) {
+                is TrueNameOtpVerifyResult.Verified -> {
+                    _trueNameOtpStage.value = TrueNameOtpStage.Idle
+                    Toast.makeText(getApplication(), "Signed in to TrueName", Toast.LENGTH_SHORT).show()
+                }
+                is TrueNameOtpVerifyResult.Failure -> {
+                    _trueNameOtpStage.value = TrueNameOtpStage.Error(res.message)
+                }
+            }
+        }
+    }
+
+    fun resetTrueNameOtpStage() {
+        _trueNameOtpStage.value = TrueNameOtpStage.Idle
+    }
+
+    fun signOutTrueName() {
+        trueNameRepo.signOut()
+        _trueNameOtpStage.value = TrueNameOtpStage.Idle
+        _trueNameLookupState.value = TrueNameLookupState.Idle
+    }
+
+    fun lookupTrueNameNumber(rawHandle: String, forceRefresh: Boolean = false) {
+        val trimmed = rawHandle.trim()
+        if (trimmed.isBlank()) {
+            _trueNameLookupState.value = TrueNameLookupState.Error("Enter a phone number or SIP URI.")
+            return
+        }
+        _trueNameLookupState.value = TrueNameLookupState.Loading(trimmed)
+        viewModelScope.launch {
+            when (val res = trueNameRepo.lookupWithCache(trimmed, forceRefresh = forceRefresh)) {
+                is TrueNameRepository.TrueNameLookupResult.Success -> {
+                    _trueNameLookupState.value = TrueNameLookupState.Result(res.entry, fromCache = res.fromCache)
+                }
+                is TrueNameRepository.TrueNameLookupResult.NotFound -> {
+                    _trueNameLookupState.value = TrueNameLookupState.NotFound(trimmed, res.message)
+                }
+                is TrueNameRepository.TrueNameLookupResult.Error -> {
+                    _trueNameLookupState.value = TrueNameLookupState.Error(res.message)
+                }
+            }
+        }
+    }
+
+    fun clearTrueNameLookupState() {
+        _trueNameLookupState.value = TrueNameLookupState.Idle
+    }
+
+    fun deleteTrueNameCacheEntry(normalizedKey: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            trueNameRepo.deleteCachedEntry(normalizedKey)
+        }
+    }
+
+    fun clearTrueNameCache() {
+        viewModelScope.launch(Dispatchers.IO) {
+            trueNameRepo.clearCache()
+            withContext(Dispatchers.Main) {
+                _trueNameLookupState.value = TrueNameLookupState.Idle
+                Toast.makeText(getApplication(), "TrueName cache cleared", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    private suspend fun triggerAutoTrueNameLookupIfUnknown(rawHandle: String) {
+        if (!TrueNameUtils.isLookupablePhoneNumber(rawHandle)) return
+        val sessionState = trueNameRepo.sessionState.value
+        if (!sessionState.isLoggedIn || !sessionState.autoLookupEnabled) return
+
+        val cleanNum = cleanUri(rawHandle)
+        if (findContactByNumber(cleanNum) != null) return
+        if (lookupDeviceContact(cleanNum) != null) return
+        trueNameRepo.lookupIfUnknownForCall(rawHandle)
+    }
 
     val recordingCounter: StateFlow<Int> = repo.recordingCounter
         .stateIn(viewModelScope, SharingStarted.Eagerly, 0)
@@ -798,6 +1002,30 @@ class SipViewModel @JvmOverloads constructor(
             MockIncomingCallManager.isMockCall(session) -> false
             session?.transport == CallTransport.SIM -> simBt
             else -> sipBt
+        }
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, false)
+
+    val bluetoothDeviceName: StateFlow<String?> = combine(
+        callSession,
+        _sipBluetoothDeviceName,
+        SimCallManager.bluetoothDeviceName
+    ) { session, sipName, simName ->
+        when {
+            MockIncomingCallManager.isMockCall(session) -> null
+            session?.transport == CallTransport.SIM -> simName
+            else -> sipName
+        }
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    val hasWiredHeadset: StateFlow<Boolean> = combine(
+        callSession,
+        _sipHasWiredHeadset,
+        SimCallManager.hasWiredHeadset
+    ) { session, sipWired, simWired ->
+        when {
+            MockIncomingCallManager.isMockCall(session) -> false
+            session?.transport == CallTransport.SIM -> simWired
+            else -> sipWired
         }
     }.stateIn(viewModelScope, SharingStarted.Eagerly, false)
 
@@ -1044,6 +1272,36 @@ class SipViewModel @JvmOverloads constructor(
                     updateBluetoothAvailability()
                 }
             }
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            callSession
+                .map { session ->
+                    if (session == null ||
+                        session.state == CallState.DISCONNECTED ||
+                        session.state == CallState.IDLE ||
+                        MockIncomingCallManager.isMockCall(session)
+                    ) {
+                        null
+                    } else {
+                        session.remoteUri
+                    }
+                }
+                .distinctUntilChanged()
+                .collect { remoteUri ->
+                    if (!remoteUri.isNullOrBlank()) {
+                        triggerAutoTrueNameLookupIfUnknown(remoteUri)
+                    }
+                }
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            conferenceState
+                .map { it.callWaitingLeg?.remoteUri }
+                .distinctUntilChanged()
+                .collect { waitingUri ->
+                    if (!waitingUri.isNullOrBlank()) {
+                        triggerAutoTrueNameLookupIfUnknown(waitingUri)
+                    }
+                }
         }
         if (!callUiOnly) {
             viewModelScope.launch {
@@ -1762,12 +2020,12 @@ class SipViewModel @JvmOverloads constructor(
     }
 
     fun toggleSpeaker() {
-        val session = callSession.value
-        when {
-            MockIncomingCallManager.isMockCall(session) -> MockIncomingCallManager.toggleSpeaker()
-            session?.transport == CallTransport.SIM -> SimCallManager.toggleSpeaker()
-            else -> SipAudioController.setSpeaker(!(session?.isSpeaker ?: false))
+        val next = if (audioDeviceMode.value == AudioDeviceMode.SPEAKER) {
+            AudioDeviceMode.EARPIECE
+        } else {
+            AudioDeviceMode.SPEAKER
         }
+        selectAudioDevice(next)
     }
 
     fun toggleHold() {
@@ -1776,6 +2034,55 @@ class SipViewModel @JvmOverloads constructor(
             MockIncomingCallManager.isMockCall(session) -> MockIncomingCallManager.toggleHold()
             session?.transport == CallTransport.SIM -> SimCallManager.toggleHold()
             else -> SipAudioController.holdCall(!(session?.isOnHold ?: false))
+        }
+    }
+
+    fun selectAudioDevice(mode: AudioDeviceMode) {
+        val session = callSession.value
+        if (MockIncomingCallManager.isMockCall(session)) {
+            MockIncomingCallManager.selectAudioDevice(mode)
+            return
+        }
+        if (session?.transport == CallTransport.SIM) {
+            SimCallManager.selectAudioDevice(mode)
+            return
+        }
+        updateBluetoothAvailability()
+        val current = _sipAudioDeviceMode.value
+        val target = if (mode == AudioDeviceMode.BLUETOOTH && !_sipHasBluetoothDevice.value) {
+            AudioDeviceMode.EARPIECE
+        } else {
+            mode
+        }
+        _sipAudioDeviceMode.value = target
+        SipEngine.setPreferredAudioRoute(target)
+        val router = SipEngine.audioRouter
+        val routedOk = when (target) {
+            AudioDeviceMode.SPEAKER -> router?.routeAudioToSpeaker(true) ?: true
+            AudioDeviceMode.BLUETOOTH -> router?.routeAudioToBluetooth() ?: false
+            AudioDeviceMode.EARPIECE -> router?.routeAudioToEarpiece() ?: true
+        }
+        val finalMode = if (target == AudioDeviceMode.BLUETOOTH && !routedOk) {
+            _sipAudioDeviceMode.value = AudioDeviceMode.EARPIECE
+            SipEngine.setPreferredAudioRoute(AudioDeviceMode.EARPIECE)
+            router?.routeAudioToEarpiece()
+            AudioDeviceMode.EARPIECE
+        } else {
+            target
+        }
+        val speakerChanged = (current == AudioDeviceMode.SPEAKER) != (finalMode == AudioDeviceMode.SPEAKER)
+        SipAudioController.setSpeaker(finalMode == AudioDeviceMode.SPEAKER)
+        // When switching between Bluetooth and Earpiece, session.isSpeaker stays false, so
+        // SipService's speakerChanged observer does not fire; reconnect the audio bridge after
+        // the OS settles on the new communication device.
+        if (!speakerChanged) {
+            val callId = SipEngine.callSession.value?.callId ?: -1
+            if (callId >= 0) {
+                viewModelScope.launch {
+                    delay(150)
+                    SipEngine.reconnectAudioPathForCall(callId)
+                }
+            }
         }
     }
 
@@ -1796,36 +2103,7 @@ class SipViewModel @JvmOverloads constructor(
             AudioDeviceMode.SPEAKER -> if (_sipHasBluetoothDevice.value) AudioDeviceMode.BLUETOOTH else AudioDeviceMode.EARPIECE
             AudioDeviceMode.BLUETOOTH -> AudioDeviceMode.EARPIECE
         }
-        _sipAudioDeviceMode.value = next
-        SipEngine.setPreferredAudioRoute(next)
-        val router = SipEngine.audioRouter
-        val routedOk = when (next) {
-            AudioDeviceMode.SPEAKER -> router?.routeAudioToSpeaker(true) ?: true
-            AudioDeviceMode.BLUETOOTH -> router?.routeAudioToBluetooth() ?: false
-            AudioDeviceMode.EARPIECE -> router?.routeAudioToEarpiece() ?: true
-        }
-        val finalMode = if (next == AudioDeviceMode.BLUETOOTH && !routedOk) {
-            _sipAudioDeviceMode.value = AudioDeviceMode.EARPIECE
-            SipEngine.setPreferredAudioRoute(AudioDeviceMode.EARPIECE)
-            router?.routeAudioToEarpiece()
-            AudioDeviceMode.EARPIECE
-        } else {
-            next
-        }
-        val speakerChanged = (current == AudioDeviceMode.SPEAKER) != (finalMode == AudioDeviceMode.SPEAKER)
-        SipAudioController.setSpeaker(finalMode == AudioDeviceMode.SPEAKER)
-        // When toggling between Bluetooth and Earpiece, session.isSpeaker stays false, so
-        // SipService's speakerChanged observer does not fire; reconnect the audio bridge after
-        // the OS settles on the new communication device.
-        if (!speakerChanged) {
-            val callId = SipEngine.callSession.value?.callId ?: -1
-            if (callId >= 0) {
-                viewModelScope.launch {
-                    delay(150)
-                    SipEngine.reconnectAudioPathForCall(callId)
-                }
-            }
-        }
+        selectAudioDevice(next)
     }
 
     fun saveAccount(account: SipAccount) = viewModelScope.launch(Dispatchers.IO) {

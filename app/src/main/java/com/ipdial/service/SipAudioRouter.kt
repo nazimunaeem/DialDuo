@@ -48,6 +48,51 @@ class SipAudioRouter(
         return false
     }
 
+    fun getBluetoothDeviceName(): String? {
+        return try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                val commName = audioManager.availableCommunicationDevices
+                    .firstOrNull { isVoiceBluetoothDevice(it.type) }
+                    ?.productName
+                    ?.toString()
+                    ?.trim()
+                    ?.takeIf { it.isNotBlank() }
+                if (commName != null) return commName
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+                    .firstOrNull { isVoiceBluetoothDevice(it.type) }
+                    ?.productName
+                    ?.toString()
+                    ?.trim()
+                    ?.takeIf { it.isNotBlank() }
+            } else null
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    fun isWiredHeadsetConnected(): Boolean {
+        return try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                val commMatch = audioManager.availableCommunicationDevices.any {
+                    it.type == android.media.AudioDeviceInfo.TYPE_WIRED_HEADSET ||
+                        it.type == android.media.AudioDeviceInfo.TYPE_USB_HEADSET
+                }
+                if (commMatch) return true
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS).any {
+                    it.type == android.media.AudioDeviceInfo.TYPE_WIRED_HEADSET ||
+                        it.type == android.media.AudioDeviceInfo.TYPE_WIRED_HEADPHONES ||
+                        it.type == android.media.AudioDeviceInfo.TYPE_USB_HEADSET
+                }
+            } else false
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
     private fun stopBluetoothScoIfNeeded() {
         try {
             @Suppress("DEPRECATION")
@@ -67,11 +112,12 @@ class SipAudioRouter(
         val session = SipEngine.callSession.value ?: return
         val preferred = SipEngine.preferredAudioRoute
         when {
-            session.isSpeaker || preferred == com.ipdial.data.model.AudioDeviceMode.SPEAKER -> routeAudioToSpeaker(true)
+            preferred == com.ipdial.data.model.AudioDeviceMode.SPEAKER -> routeAudioToSpeaker(true)
             preferred == com.ipdial.data.model.AudioDeviceMode.EARPIECE -> routeAudioToEarpiece()
             preferred == com.ipdial.data.model.AudioDeviceMode.BLUETOOTH && isBluetoothConnected() -> {
                 if (!routeAudioToBluetooth()) routeAudioToEarpiece()
             }
+            session.isSpeaker -> routeAudioToSpeaker(true)
             isBluetoothConnected() -> {
                 if (!routeAudioToBluetooth()) routeAudioToEarpiece()
             }

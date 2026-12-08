@@ -2,48 +2,73 @@ package com.ipdial.ui.screens.call
 
 import com.ipdial.data.model.AudioDeviceMode
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class CallControlsAudioTargetTest {
 
     @Test
-    fun twoStateToggle_withoutBluetooth_showsNextTargetLabel() {
-        val fromEarpiece = resolveNextAudioButtonTarget(
+    fun withoutBluetooth_alwaysDisplaysSpeakerAndReflectsActiveState() {
+        val earpieceSpec = resolveAudioButtonSpec(
             currentMode = AudioDeviceMode.EARPIECE,
             hasBluetoothDevice = false
         )
-        assertEquals(AudioDeviceMode.SPEAKER, fromEarpiece.nextMode)
-        assertEquals("Speaker", fromEarpiece.label)
+        assertEquals("Speaker", earpieceSpec.label)
+        assertFalse(earpieceSpec.isActive)
+        assertFalse(earpieceSpec.showRouteSelectorHint)
+        assertEquals(AudioDeviceMode.SPEAKER, earpieceSpec.displayMode)
 
-        val fromSpeaker = resolveNextAudioButtonTarget(
+        val speakerSpec = resolveAudioButtonSpec(
             currentMode = AudioDeviceMode.SPEAKER,
             hasBluetoothDevice = false
         )
-        assertEquals(AudioDeviceMode.EARPIECE, fromSpeaker.nextMode)
-        assertEquals("Earpiece", fromSpeaker.label)
+        assertEquals("Speaker", speakerSpec.label)
+        assertTrue(speakerSpec.isActive)
+        assertFalse(speakerSpec.showRouteSelectorHint)
+        assertEquals(AudioDeviceMode.SPEAKER, speakerSpec.displayMode)
     }
 
     @Test
-    fun threeStateCycle_withBluetooth_showsNextTargetLabelAtEachStep() {
-        val step1 = resolveNextAudioButtonTarget(
-            currentMode = AudioDeviceMode.EARPIECE,
-            hasBluetoothDevice = true
-        )
-        assertEquals(AudioDeviceMode.SPEAKER, step1.nextMode)
-        assertEquals("Speaker", step1.label)
-
-        val step2 = resolveNextAudioButtonTarget(
-            currentMode = AudioDeviceMode.SPEAKER,
-            hasBluetoothDevice = true
-        )
-        assertEquals(AudioDeviceMode.BLUETOOTH, step2.nextMode)
-        assertEquals("Bluetooth", step2.label)
-
-        val step3 = resolveNextAudioButtonTarget(
+    fun withBluetooth_displaysCurrentActiveRouteAndSelectorHint() {
+        val btSpec = resolveAudioButtonSpec(
             currentMode = AudioDeviceMode.BLUETOOTH,
             hasBluetoothDevice = true
         )
-        assertEquals(AudioDeviceMode.EARPIECE, step3.nextMode)
-        assertEquals("Earpiece", step3.label)
+        assertEquals("Bluetooth", btSpec.label)
+        assertTrue(btSpec.isActive)
+        assertTrue(btSpec.isBluetoothActive)
+        assertTrue(btSpec.showRouteSelectorHint)
+        assertEquals(AudioDeviceMode.BLUETOOTH, btSpec.displayMode)
+
+        val speakerSpec = resolveAudioButtonSpec(
+            currentMode = AudioDeviceMode.SPEAKER,
+            hasBluetoothDevice = true
+        )
+        assertEquals("Speaker", speakerSpec.label)
+        assertTrue(speakerSpec.isActive)
+        assertFalse(speakerSpec.isBluetoothActive)
+        assertTrue(speakerSpec.showRouteSelectorHint)
+        assertEquals(AudioDeviceMode.SPEAKER, speakerSpec.displayMode)
+
+        val earpieceSpec = resolveAudioButtonSpec(
+            currentMode = AudioDeviceMode.EARPIECE,
+            hasBluetoothDevice = true,
+            hasWiredHeadset = false
+        )
+        assertEquals("Earpiece", earpieceSpec.label)
+        assertFalse(earpieceSpec.isActive)
+        assertTrue(earpieceSpec.showRouteSelectorHint)
+        assertEquals(AudioDeviceMode.EARPIECE, earpieceSpec.displayMode)
+
+        val wiredSpec = resolveAudioButtonSpec(
+            currentMode = AudioDeviceMode.EARPIECE,
+            hasBluetoothDevice = true,
+            hasWiredHeadset = true
+        )
+        assertEquals("Headset", wiredSpec.label)
+        assertFalse(wiredSpec.isActive)
+        assertTrue(wiredSpec.showRouteSelectorHint)
+        assertEquals(AudioDeviceMode.EARPIECE, wiredSpec.displayMode)
     }
 }
