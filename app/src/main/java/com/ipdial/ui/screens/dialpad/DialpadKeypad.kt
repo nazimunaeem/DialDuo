@@ -57,6 +57,24 @@ import com.ipdial.ui.theme.GlassMode
 import com.ipdial.ui.theme.LocalGlassMode
 import com.ipdial.ui.theme.glassColoredButtonContentColor
 
+const val DEFAULT_DIALPAD_TRANSPARENCY = 0.25f
+const val MIN_DIALPAD_HEIGHT_SCALE = 0.75f
+const val MAX_DIALPAD_HEIGHT_SCALE = 1.25f
+const val DEFAULT_DIALPAD_HEIGHT_SCALE = 1.0f
+
+fun dialpadPanelAlpha(transparency: Float): Float =
+    (1f - transparency.coerceIn(0f, 1f)).coerceAtLeast(0.04f)
+
+fun dialpadKeyBackdropAlpha(transparency: Float, baseAlpha: Float): Float =
+    (baseAlpha * (1f - transparency.coerceIn(0f, 1f))).coerceAtLeast(0.08f)
+
+fun clampDialpadHeightScale(scale: Float): Float =
+    if (!scale.isFinite()) DEFAULT_DIALPAD_HEIGHT_SCALE
+    else scale.coerceIn(MIN_DIALPAD_HEIGHT_SCALE, MAX_DIALPAD_HEIGHT_SCALE)
+
+fun scaledDialpadDp(baseDp: Float, heightScale: Float): Float =
+    baseDp * clampDialpadHeightScale(heightScale)
+
 fun KeypadDesign.isOneHanded(): Boolean =
     this == KeypadDesign.OneHandLeft || this == KeypadDesign.OneHandRight
 

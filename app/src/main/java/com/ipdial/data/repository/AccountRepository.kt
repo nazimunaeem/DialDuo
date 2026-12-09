@@ -164,6 +164,12 @@ class AccountRepository(private val context: Context) {
 
     companion object {
         private val _liveRegStatus = MutableStateFlow<Map<String, Pair<RegStatus, String>>>(emptyMap())
+        val DEFAULT_THEME_MODE = ThemeMode.GlassAuto
+
+        fun parseThemeMode(raw: String?): ThemeMode {
+            if (raw.isNullOrBlank()) return DEFAULT_THEME_MODE
+            return runCatching { ThemeMode.valueOf(raw) }.getOrDefault(DEFAULT_THEME_MODE)
+        }
     }
 
     val accounts: Flow<List<SipAccount>> = combine(
@@ -198,7 +204,7 @@ class AccountRepository(private val context: Context) {
             context.packageName + "/" + R.raw.ipdial_ringtone
 
     val themeMode: Flow<ThemeMode> = context.dataStore.data.map { prefs ->
-        val mode = try { ThemeMode.valueOf(prefs[themeKey] ?: "System") } catch (_: Exception) { ThemeMode.System }
+        val mode = parseThemeMode(prefs[themeKey])
         mirrorStringSync("theme_mode", mode.name)
         mode
     }
@@ -233,11 +239,8 @@ class AccountRepository(private val context: Context) {
         style
     }
 
-    fun getThemeModeSync(): ThemeMode = try {
-        ThemeMode.valueOf(syncPrefs.getString("theme_mode", ThemeMode.System.name) ?: ThemeMode.System.name)
-    } catch (_: Exception) {
-        ThemeMode.System
-    }
+    fun getThemeModeSync(): ThemeMode =
+        parseThemeMode(syncPrefs.getString("theme_mode", DEFAULT_THEME_MODE.name))
 
     fun getFontSizeMultiplierSync(): Float =
         syncPrefs.getString("font_size_multiplier", "1.0")?.toFloatOrNull() ?: 1.0f
@@ -1010,7 +1013,7 @@ class AccountRepository(private val context: Context) {
     suspend fun exportAllSettingsJson(): JsonObject {
         val prefs = context.dataStore.data.first()
         return JsonObject().apply {
-            addProperty("themeMode", prefs[themeKey] ?: ThemeMode.System.name)
+            addProperty("themeMode", prefs[themeKey] ?: DEFAULT_THEME_MODE.name)
             addProperty("fontSizeMultiplier", prefs[fontSizeKey]?.toFloatOrNull()?.toDouble() ?: 1.0)
             addProperty("appIconAlias", prefs[appIconKey] ?: "Default")
             addProperty("keypadDesign", prefs[keypadDesignKey] ?: KeypadDesign.Rounded.name)

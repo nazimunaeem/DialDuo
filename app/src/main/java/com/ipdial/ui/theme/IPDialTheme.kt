@@ -1642,7 +1642,7 @@ fun glassTopBarColors(): TopAppBarColors {
 
 @Composable
 fun IPDialTheme(
-    themeMode: ThemeMode = ThemeMode.System,
+    themeMode: ThemeMode = ThemeMode.GlassAuto,
     fontMultiplier: Float = 1.0f,
     content: @Composable () -> Unit
 ) {

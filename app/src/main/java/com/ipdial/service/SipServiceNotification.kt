@@ -43,6 +43,7 @@ const val NOTIF_ID_SERVICE = 1001
 const val NOTIF_ID_INCOMING = 1002
 const val NOTIF_ID_MISSED = 1003
 private const val LEGACY_NOTIF_ID_SIM_MINIMIZED_BANNER = 1004
+const val NOTIF_ID_ONGOING_CALL = 1005
 
 const val ACTION_ANSWER = "com.ipdial.ANSWER"
 const val ACTION_DECLINE = "com.ipdial.DECLINE"
@@ -54,6 +55,7 @@ const val ACTION_SET_AUDIO_DEVICE = "com.ipdial.SET_AUDIO_DEVICE"
 const val ACTION_SILENCE_RINGER = "com.ipdial.SILENCE_RINGER"
 const val ACTION_CHECK_REGISTRATION = "com.ipdial.CHECK_REGISTRATION"
 const val ACTION_RETRY_ACCOUNT = "com.ipdial.RETRY_ACCOUNT"
+const val ACTION_KEEPALIVE_TICK = "com.ipdial.KEEPALIVE_TICK"
 
 @Volatile var activeCallStartTime: Long = 0L
 

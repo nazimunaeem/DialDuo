@@ -73,4 +73,14 @@ class IPDialThemeTest {
         assertEquals(0f, e2.x, 0.01f)
         assertEquals(0f, e2.y, 0.01f)
     }
+
+    @Test
+    fun defaultThemeMode_isAutoGlass() {
+        assertEquals(ThemeMode.GlassAuto, com.ipdial.data.repository.AccountRepository.DEFAULT_THEME_MODE)
+        assertEquals(ThemeMode.GlassAuto, com.ipdial.data.repository.AccountRepository.parseThemeMode(null))
+        assertEquals(ThemeMode.GlassAuto, com.ipdial.data.repository.AccountRepository.parseThemeMode(""))
+        assertEquals(ThemeMode.GlassAuto, com.ipdial.data.repository.AccountRepository.parseThemeMode("UnknownTheme"))
+        assertEquals(ThemeMode.Obsidian, com.ipdial.data.repository.AccountRepository.parseThemeMode("Obsidian"))
+        assertEquals(ThemeMode.System, com.ipdial.data.repository.AccountRepository.parseThemeMode("System"))
+    }
 }
