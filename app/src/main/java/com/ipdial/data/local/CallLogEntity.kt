@@ -6,13 +6,7 @@ import com.ipdial.data.model.CallDirection
 import com.ipdial.data.model.CallLogEntry
 import com.ipdial.data.model.CallTransport
 
-@Entity(
-    tableName = "call_logs",
-    indices = [
-        androidx.room.Index(value = ["timestampMs"]),
-        androidx.room.Index(value = ["remoteUri"])
-    ]
-)
+@Entity(tableName = "call_logs")
 data class CallLogEntity(
     @PrimaryKey val id: String,
     val accountId: String,
