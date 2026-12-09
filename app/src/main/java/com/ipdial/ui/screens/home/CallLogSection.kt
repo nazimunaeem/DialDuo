@@ -215,6 +215,12 @@ fun CompactLineBadge(
     }
 }
 
+@Composable
+fun trueNameAccentColor(): Color {
+    val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
+    return if (isDark) Color(0xFF38BDF8) else Color(0xFF0052CC)
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun CallLogItem(
@@ -250,9 +256,16 @@ fun CallLogItem(
     val displayNameWithCount = if (count > 1) "$callerName ($count)" else callerName
     val timeStr   = formatTime(entry.timestampMs)
     val isGlass = LocalGlassMode.current != GlassMode.None
+    val trueNameAccent = trueNameAccentColor()
 
     Surface(
-        color = Color.Transparent,
+        color = if (isTrueName) trueNameAccent.copy(alpha = 0.05f) else Color.Transparent,
+        shape = RoundedCornerShape(12.dp),
+        border = if (isTrueName) {
+            BorderStroke(1.5.dp, trueNameAccent.copy(alpha = 0.85f))
+        } else {
+            null
+        },
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 8.dp, vertical = 4.dp)
