@@ -3,7 +3,7 @@ package com.ipdial.ui.screens.dialpad
 import com.ipdial.data.model.Contact
 import com.ipdial.ui.screens.home.extractDigits
 
-internal data class DialpadContactSearchEntry(
+data class DialpadContactSearchEntry(
     val contact: Contact,
     val normalizedNumbers: List<String>,
     val t9NameKey: String

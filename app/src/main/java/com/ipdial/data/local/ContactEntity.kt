@@ -5,7 +5,12 @@ import androidx.room.PrimaryKey
 import com.ipdial.data.model.Contact
 import androidx.core.net.toUri
 
-@Entity(tableName = "contacts")
+@Entity(
+    tableName = "contacts",
+    indices = [
+        androidx.room.Index(value = ["name"])
+    ]
+)
 data class ContactEntity(
     @PrimaryKey val id: String,
     val name: String,

@@ -424,7 +424,7 @@ fun IncomingCallSettingsScreen(
                 Spacer(Modifier.height(6.dp))
 
                 IncomingStyleOptionCard(
-                    title = "Round",
+                    title = "Marble",
                     subtitle = "Keypad, End Call & Mute with Audio, Add Call & Hold above",
                     selected = inCallStyle == InCallStyle.Classic,
                     isGlass = isGlass,
@@ -433,7 +433,7 @@ fun IncomingCallSettingsScreen(
                 )
 
                 IncomingStyleOptionCard(
-                    title = "Pill",
+                    title = "Jasper",
                     subtitle = "Compact red hangup pill with Audio, Keypad, Mute & More",
                     selected = inCallStyle == InCallStyle.RedPillEight,
                     isGlass = isGlass,
