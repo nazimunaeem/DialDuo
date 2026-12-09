@@ -78,9 +78,9 @@ import com.ipdial.data.model.KeypadDesign
 import com.ipdial.ui.SipViewModel
 import com.ipdial.ui.screens.dialpad.DialpadKeypad
 import com.ipdial.ui.screens.dialpad.SuggestedContactRow
-import com.ipdial.ui.screens.dialpad.T9_MAP
 import com.ipdial.ui.screens.dialpad.isOneHanded
 import com.ipdial.ui.screens.dialpad.oneHandKeypadWidth
+import com.ipdial.ui.screens.dialpad.queryDialpadSuggestions
 import com.ipdial.ui.theme.ForestGreen
 import com.ipdial.ui.theme.GlassColoredButtonBackdrop
 import com.ipdial.ui.theme.GlassDropdownMenu
@@ -107,7 +107,7 @@ fun DialpadScreen(
     val dialTextFieldValue by vm.dialString.collectAsState()
     val dialString = dialTextFieldValue.text
     val lastDialedNumber by vm.lastDialedNumber.collectAsState()
-    val contacts by vm.contacts.collectAsState()
+    val dialpadSearchIndex by vm.dialpadSearchIndex.collectAsState()
     val mostCalled by vm.mostCalledContacts.collectAsState()
     val keypadDesign by vm.keypadDesign.collectAsState()
     val customSheetTransparency by vm.dialpadSheetTransparency.collectAsState()
@@ -161,16 +161,8 @@ fun DialpadScreen(
         vm.dialPad(char)
     }
 
-    val suggestedContacts = remember(dialString, contacts) {
-        if (dialString.isBlank()) emptyList()
-        else {
-            val digitsOnly = dialString.filter { it.isDigit() }
-            contacts.asSequence().filter { contact ->
-                contact.name.contains(dialString, ignoreCase = true) ||
-                contact.numbers.any { it.filter { it.isDigit() }.contains(dialString) } ||
-                (digitsOnly.isNotBlank() && contact.name.lowercase().mapNotNull { T9_MAP[it] }.joinToString("").contains(digitsOnly))
-            }.take(5).toList()
-        }
+    val suggestedContacts = remember(dialString, dialpadSearchIndex) {
+        queryDialpadSuggestions(dialpadSearchIndex, dialString)
     }
 
     val glassMode = LocalGlassMode.current

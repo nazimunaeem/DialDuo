@@ -95,7 +95,9 @@ import java.util.Locale
 data class LogGroup(
     val mainEntry: CallLogEntry,
     val count: Int,
-    val allEntries: List<CallLogEntry>
+    val allEntries: List<CallLogEntry>,
+    val resolvedContact: Contact? = null,
+    val numberToCopy: String = ""
 )
 
 internal data class HistorySchedulePrefill(

@@ -23,29 +23,22 @@ class IPDialApplication : Application() {
             android.util.Log.e("IPDialApp", "SipService early start failed", e)
         }
 
-        // Load PJSIP library on Main thread to ensure proper registration
-        try {
-            System.loadLibrary("pjsua2")
-        } catch (e: Throwable) {
-            android.util.Log.e("IPDialApp", "Failed to load pjsua2: ${e.message}", e)
-        }
-
-        // Register phone account for Telecom integration
-        try {
-            com.ipdial.service.TelecomHelper.ensurePhoneAccountRegistered(this)
-        } catch (e: Throwable) {
-            android.util.Log.e("IPDialApp", "Failed to register phone account: ${e.message}", e)
-        }
-
-        // Emergency check for disabled launcher activity
-        try {
-            com.ipdial.util.AppIconHelper.forceEnableMainActivity(this)
-        } catch (e: Throwable) {
-            android.util.Log.e("IPDialApp", "Failed to force enable MainActivity: ${e.message}", e)
-        }
-
         CoroutineScope(Dispatchers.IO + SupervisorJob()).launch {
-            // Sync icon alias on startup
+            // Register phone account for Telecom integration off the critical main-thread launch path
+            try {
+                com.ipdial.service.TelecomHelper.ensurePhoneAccountRegistered(this@IPDialApplication)
+            } catch (e: Throwable) {
+                android.util.Log.e("IPDialApp", "Failed to register phone account: ${e.message}", e)
+            }
+
+            // Emergency check for disabled launcher activity
+            try {
+                com.ipdial.util.AppIconHelper.forceEnableMainActivity(this@IPDialApplication)
+            } catch (e: Throwable) {
+                android.util.Log.e("IPDialApp", "Failed to force enable MainActivity: ${e.message}", e)
+            }
+
+            // Sync icon alias and background schedules on startup
             try {
                 val repo = com.ipdial.data.repository.AccountRepository(this@IPDialApplication)
                 val currentAlias = repo.appIconAlias.first()

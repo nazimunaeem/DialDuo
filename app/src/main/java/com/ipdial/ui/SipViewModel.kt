@@ -112,10 +112,17 @@ import com.ipdial.service.sim.SimLine
 import com.ipdial.service.sim.SimPhoneAccountHelper
 import com.ipdial.service.sim.UssdHelper
 import com.ipdial.service.sim.UssdSession
+import com.ipdial.ui.screens.dialpad.DialpadContactSearchEntry
+import com.ipdial.ui.screens.dialpad.buildDialpadSearchIndex
+import com.ipdial.ui.screens.home.LogGroup
+import com.ipdial.ui.screens.home.buildContactLookupMap
+import com.ipdial.ui.screens.home.buildGroupedHomeHistory
+import com.ipdial.ui.screens.home.computeMostCalledContacts
 import com.ipdial.widget.AppWidgetUpdater
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -127,6 +134,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -271,7 +279,7 @@ class SipViewModel @JvmOverloads constructor(
     val robiStatusMessage: StateFlow<String?> = _robiStatusMessage.asStateFlow()
 
     val balanceCardOrder: StateFlow<List<String>> = repo.balanceCardOrder
-        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     val headerBalanceSelections: StateFlow<Set<String>> = repo.headerBalanceSelections
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptySet())
@@ -289,30 +297,30 @@ class SipViewModel @JvmOverloads constructor(
     val simLines: StateFlow<List<SimLine>> = _simLines.asStateFlow()
 
     val dialpadVibrate: StateFlow<Boolean> = repo.dialpadVibrate
-        .stateIn(viewModelScope, SharingStarted.Eagerly, true)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), true)
     val dialpadBeep: StateFlow<Boolean> = repo.dialpadBeep
-        .stateIn(viewModelScope, SharingStarted.Eagerly, false)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
     val hideDialpadDigits: StateFlow<Boolean> = repo.hideDialpadDigits
-        .stateIn(viewModelScope, SharingStarted.Eagerly, false)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
     val openDialpadAtLaunch: StateFlow<Boolean> = repo.openDialpadAtLaunch
-        .stateIn(viewModelScope, SharingStarted.Eagerly, false)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
     private val _dialpadSheetTransparencyOverride = MutableStateFlow<Float?>(null)
     val dialpadSheetTransparency: StateFlow<Float?> = combine(
         repo.dialpadSheetTransparency,
         _dialpadSheetTransparencyOverride
     ) { persisted, override ->
         override ?: persisted
-    }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
     val groupSubsequentCalls: StateFlow<Boolean> = repo.groupSubsequentCalls
-        .stateIn(viewModelScope, SharingStarted.Eagerly, true)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), true)
     val disableProximitySensor: StateFlow<Boolean> = repo.disableProximitySensor
-        .stateIn(viewModelScope, SharingStarted.Eagerly, false)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
 
     val backupSettings: StateFlow<BackupSettings> = repo.backupSettings
-        .stateIn(viewModelScope, SharingStarted.Eagerly, BackupSettings())
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), BackupSettings())
 
     val scheduledCalls: StateFlow<List<ScheduledCall>> = scheduledCallRepo.scheduledCalls
-        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     private val _showFullIncomingScreen = MutableStateFlow(false)
     val showFullIncomingScreen: StateFlow<Boolean> = _showFullIncomingScreen.asStateFlow()
@@ -324,43 +332,43 @@ class SipViewModel @JvmOverloads constructor(
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     val globalRingtone: StateFlow<String?> = repo.globalRingtone
-        .stateIn(viewModelScope, SharingStarted.Eagerly, null)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
     val themeMode: StateFlow<ThemeMode> = repo.themeMode
-        .stateIn(viewModelScope, SharingStarted.Eagerly, AppState.cachedThemeMode ?: repo.getThemeModeSync())
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), AppState.cachedThemeMode ?: repo.getThemeModeSync())
         
     val dndEnabled: StateFlow<Boolean> = repo.dndEnabled
-        .stateIn(viewModelScope, SharingStarted.Eagerly, false)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
 
     val fullScreenContactPhoto: StateFlow<Boolean> = repo.fullScreenContactPhoto
-        .stateIn(viewModelScope, SharingStarted.Eagerly, repo.getFullScreenContactPhotoSync())
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), repo.getFullScreenContactPhotoSync())
 
     val globalVibrate: StateFlow<Boolean> = repo.globalVibrate
-        .stateIn(viewModelScope, SharingStarted.Eagerly, true)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), true)
 
     val fontSizeMultiplier: StateFlow<Float> = repo.fontSizeMultiplier
-        .stateIn(viewModelScope, SharingStarted.Eagerly, AppState.cachedFontMultiplier ?: repo.getFontSizeMultiplierSync())
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), AppState.cachedFontMultiplier ?: repo.getFontSizeMultiplierSync())
         
     val appIconAlias: StateFlow<String> = repo.appIconAlias
-        .stateIn(viewModelScope, SharingStarted.Eagerly, "Default")
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), "Default")
         
     val keypadDesign: StateFlow<KeypadDesign> = repo.keypadDesign
-        .stateIn(viewModelScope, SharingStarted.Eagerly, repo.getKeypadDesignSync())
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), repo.getKeypadDesignSync())
 
     val incomingCallMode: StateFlow<IncomingCallMode> = repo.incomingCallMode
-        .stateIn(viewModelScope, SharingStarted.Eagerly, repo.getIncomingCallModeSync())
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), repo.getIncomingCallModeSync())
 
     val inCallStyle: StateFlow<InCallStyle> = repo.inCallStyle
-        .stateIn(viewModelScope, SharingStarted.Eagerly, repo.getInCallStyleSync())
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), repo.getInCallStyleSync())
 
     val defaultDomain: StateFlow<String> = repo.defaultDomain
-        .stateIn(viewModelScope, SharingStarted.Eagerly, "103.129.202.202")
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), "103.129.202.202")
 
     val lastDialedNumber: StateFlow<String?> = repo.lastDialedNumber
         .stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
     val deviceId: StateFlow<String> = repo.deviceId.map { it ?: "" }
-        .stateIn(viewModelScope, SharingStarted.Eagerly, "")
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), "")
 
     private val _inspection = MutableStateFlow(com.ipdial.data.model.ServerInspection())
     val inspection: StateFlow<com.ipdial.data.model.ServerInspection> = _inspection.asStateFlow()
@@ -371,7 +379,8 @@ class SipViewModel @JvmOverloads constructor(
     private val _searchQuery = MutableStateFlow("")
     val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
 
-    val favoriteContacts: StateFlow<List<Contact>> = contactsRepo.favoriteContacts.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+    val favoriteContacts: StateFlow<List<Contact>> = contactsRepo.favoriteContacts
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
     val groupedContacts: StateFlow<Map<Char, List<Contact>>> = combine(contactsRepo.allContacts, _searchQuery) { list, query ->
         val filtered = if (query.isBlank()) list else {
             val q = query.trim()
@@ -382,7 +391,7 @@ class SipViewModel @JvmOverloads constructor(
             }
         }
         filtered.groupBy { it.name.firstOrNull()?.uppercaseChar() ?: '#' }
-    }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
 
     fun onSearchQueryChanged(q: String) {
         _searchQuery.value = q
@@ -617,6 +626,7 @@ class SipViewModel @JvmOverloads constructor(
         commDeviceListener = null
         audioManagerRef = null
         contactsSyncJob?.cancel()
+        callLogRefreshJob?.cancel()
         subscriptionManager = null
         subscriptionsChangedListener = null
         super.onCleared()
@@ -1194,26 +1204,67 @@ class SipViewModel @JvmOverloads constructor(
     } else {
         combine(logRepo.entries, _deviceCallLog) { appEntries, deviceEntries ->
             mergeCallLogs(appEntries, deviceEntries)
-        }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+        }
+            .flowOn(Dispatchers.Default)
+            .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
     }
 
-    val mostCalledContacts: StateFlow<List<Contact>> = combine(callLog, contactsRepo.allContacts) { logs, contactList ->
-        if (logs.isEmpty() || contactList.isEmpty()) {
-            emptyList()
-        } else {
-            val counts = mutableMapOf<String, Int>()
-            for (entry in logs) {
-                val c = contactsRepo.findContactByNumber(com.ipdial.ui.screens.cleanUri(entry.remoteUri), contactList)
-                if (c != null) {
-                    counts[c.id] = (counts[c.id] ?: 0) + 1
-                }
+    val contactLookupMap: StateFlow<Map<String, Contact>> = if (callUiOnly) {
+        MutableStateFlow<Map<String, Contact>>(emptyMap()).asStateFlow()
+    } else {
+        contactsRepo.allContacts
+            .map { buildContactLookupMap(it) }
+            .flowOn(Dispatchers.Default)
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
+    }
+
+    val dialpadSearchIndex: StateFlow<List<DialpadContactSearchEntry>> = if (callUiOnly) {
+        MutableStateFlow<List<DialpadContactSearchEntry>>(emptyList()).asStateFlow()
+    } else {
+        contactsRepo.allContacts
+            .map { buildDialpadSearchIndex(it) }
+            .flowOn(Dispatchers.Default)
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+    }
+
+    private val searchTrueNameIndex: Flow<Map<String, TrueNameEntry>> =
+        combine(_searchQuery, trueNameCacheIndex) { query, index ->
+            if (query.isBlank()) emptyMap() else index
+        }.distinctUntilChanged()
+
+    val homeGroupedHistory: StateFlow<List<Pair<String, List<LogGroup>>>> = if (callUiOnly) {
+        MutableStateFlow<List<Pair<String, List<LogGroup>>>>(emptyList()).asStateFlow()
+    } else {
+        combine(
+            combine(callLog, _searchQuery, groupSubsequentCalls) { logs, query, groupSame ->
+                Triple(logs, query, groupSame)
+            },
+            combine(contactLookupMap, searchTrueNameIndex, trueNameSession) { lookup, tnIndex, tnSession ->
+                Triple(lookup, tnIndex, tnSession.countryIso)
             }
-            counts.entries
-                .sortedByDescending { it.value }
-                .take(5)
-                .mapNotNull { entry -> contactList.find { it.id == entry.key } }
+        ) { (logs, query, groupSame), (lookup, tnIndex, countryIso) ->
+            buildGroupedHomeHistory(
+                callLog = logs,
+                searchQuery = query,
+                groupSubsequentCalls = groupSame,
+                contactLookupMap = lookup,
+                trueNameCacheIndex = tnIndex,
+                trueNameCountryIso = countryIso
+            )
         }
-    }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+            .flowOn(Dispatchers.Default)
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+    }
+
+    val mostCalledContacts: StateFlow<List<Contact>> = if (callUiOnly) {
+        MutableStateFlow<List<Contact>>(emptyList()).asStateFlow()
+    } else {
+        combine(callLog, contactsRepo.allContacts, contactLookupMap) { logs, contactList, lookupMap ->
+            computeMostCalledContacts(logs, contactList, lookupMap)
+        }
+            .flowOn(Dispatchers.Default)
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+    }
 
     // Dialer state
     private val _dialString = MutableStateFlow(TextFieldValue(""))
@@ -1229,9 +1280,20 @@ class SipViewModel @JvmOverloads constructor(
     private var audioDeviceCallback: AudioDeviceCallback? = null
     private var commDeviceListener: Any? = null
 
+    private var callLogRefreshJob: Job? = null
     private val callLogObserver = object : ContentObserver(Handler(Looper.getMainLooper())) {
         override fun onChange(selfChange: Boolean) {
-            refreshCallHistory()
+            scheduleDebouncedCallLogRefresh()
+        }
+    }
+
+    private fun scheduleDebouncedCallLogRefresh() {
+        callLogRefreshJob?.cancel()
+        callLogRefreshJob = viewModelScope.launch {
+            delay(150)
+            withContext(Dispatchers.IO) {
+                _deviceCallLog.value = SystemCallLogRepository.read(getApplication())
+            }
         }
     }
 
@@ -2389,7 +2451,8 @@ class SipViewModel @JvmOverloads constructor(
     }
 
     fun refreshCallHistory() {
-        viewModelScope.launch(Dispatchers.IO) {
+        callLogRefreshJob?.cancel()
+        callLogRefreshJob = viewModelScope.launch(Dispatchers.IO) {
             _deviceCallLog.value = SystemCallLogRepository.read(getApplication())
         }
     }

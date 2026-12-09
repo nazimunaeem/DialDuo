@@ -90,6 +90,11 @@ fun ContactAvatar(
         }
     }
 
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val targetPx = remember(size, density) {
+        with(density) { size.roundToPx().coerceAtLeast(32) }
+    }
+
     Box(
         modifier = modifier
             .size(size)
@@ -98,25 +103,22 @@ fun ContactAvatar(
             .then(if (onClick != null) Modifier.clickableWithRipple { onClick() } else Modifier),
         contentAlignment = Alignment.Center
     ) {
+        PlaceholderContent()
         if (photoUri != null) {
-            val request = remember(photoUri) {
+            val request = remember(photoUri, targetPx) {
                 coil.request.ImageRequest.Builder(context)
                     .data(photoUri)
-                    .crossfade(true)
+                    .size(targetPx)
                     .diskCachePolicy(coil.request.CachePolicy.ENABLED)
                     .memoryCachePolicy(coil.request.CachePolicy.ENABLED)
                     .build()
             }
-            coil.compose.SubcomposeAsyncImage(
+            coil.compose.AsyncImage(
                 model = request,
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize(),
-                loading = { PlaceholderContent() },
-                error = { PlaceholderContent() }
+                modifier = Modifier.fillMaxSize()
             )
-        } else {
-            PlaceholderContent()
         }
     }
 }
