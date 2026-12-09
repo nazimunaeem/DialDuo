@@ -36,6 +36,7 @@ import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.DeleteSweep
+import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Sms
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
@@ -96,6 +97,34 @@ data class LogGroup(
     val count: Int,
     val allEntries: List<CallLogEntry>
 )
+
+internal data class HistorySchedulePrefill(
+    val name: String,
+    val number: String,
+    val lineId: String,
+    val lineLabel: String
+)
+
+internal fun resolveHistorySchedulePrefill(
+    entry: CallLogEntry,
+    contact: Contact?,
+    trueNameEntry: TrueNameEntry?
+): HistorySchedulePrefill {
+    val cleanNumber = cleanUri(entry.remoteUri)
+    val dialableNumber = resolveCallbackTarget(entry.remoteUri).orEmpty()
+        .ifBlank { cleanNumber }
+    val callerName = contact?.name?.takeIf { it.isNotBlank() }
+        ?: trueNameEntry?.callerName?.takeIf { it.isNotBlank() }
+        ?: cleanDisplayName(entry.remoteDisplayName, entry.remoteUri)
+            .takeIf { it.isNotBlank() && it != cleanNumber && it != dialableNumber }
+            .orEmpty()
+    return HistorySchedulePrefill(
+        name = callerName,
+        number = dialableNumber,
+        lineId = entry.accountId,
+        lineLabel = entry.lineLabel
+    )
+}
 
 @Composable
 fun historyDividerColor(): Color {
@@ -198,7 +227,8 @@ fun CallLogItem(
     onEdit: () -> Unit,
     onDelete: () -> Unit,
     onDeleteAllForNumber: (() -> Unit)? = null,
-    onAddToContact: (() -> Unit)? = null
+    onAddToContact: (() -> Unit)? = null,
+    onScheduleCall: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     var expanded by remember { mutableStateOf(false) }
@@ -329,6 +359,23 @@ fun CallLogItem(
                     launchSmsIntent(context, entry.remoteUri)
                 }
             )
+            if (onScheduleCall != null) {
+                DropdownMenuItem(
+                    text = { Text("Schedule a call") },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Default.Schedule,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    },
+                    onClick = {
+                        expanded = false
+                        onScheduleCall()
+                    },
+                    modifier = Modifier.testTag("call_log_schedule_menu_item")
+                )
+            }
             DropdownMenuItem(
                 text = { Text("Copy number") },
                 onClick = { expanded = false; onCopy() }
@@ -441,6 +488,7 @@ fun CallHistoryDetailDialog(
     onDeleteAllForNumber: (() -> Unit)? = null,
     onOpenContactDetails: (contactId: String, number: String, displayName: String) -> Unit = { _, _, _ -> },
     onOpenStats: (String, String?, List<CallLogEntry>) -> Unit = { _, _, _ -> },
+    onScheduleCall: (() -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
@@ -806,6 +854,24 @@ fun CallHistoryDetailDialog(
                         }
                     }
                     Spacer(Modifier.weight(1f))
+                    if (onScheduleCall != null && (dialableNumber.isNotBlank() || cleanNumber.isNotBlank())) {
+                        IconButton(
+                            onClick = {
+                                onDismiss()
+                                onScheduleCall()
+                            },
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("history_dialog_schedule_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Schedule,
+                                contentDescription = "Schedule a call",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                    }
                     IconButton(
                         onClick = {
                             onDismiss()

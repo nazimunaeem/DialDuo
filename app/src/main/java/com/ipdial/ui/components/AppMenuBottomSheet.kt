@@ -31,6 +31,7 @@ import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.VerifiedUser
+import androidx.compose.material.icons.filled.Widgets
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.Button
@@ -203,7 +204,7 @@ fun AppMenuBottomSheet(
                     tint = if (isQuartz) Color(0xFF0F766E) else Color(0xFF2DD4BF),
                     onClick = {
                         onDismissRequest()
-                        onNavigate(NavDest.CallScheduler.route)
+                        onNavigate(NavDest.CallScheduler.route())
                     }
                 )
                 MenuGridItem(
@@ -282,6 +283,69 @@ fun AppMenuBottomSheet(
             }
 
             Spacer(Modifier.height(14.dp))
+
+            // Home Screen Widgets (Full Horizontal)
+            Surface(
+                onClick = {
+                    onDismissRequest()
+                    onNavigate(NavDest.Widgets.route)
+                },
+                color = if (isGlass) Color.Transparent else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+                shape = cardShape,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 50.dp)
+                    .zIndex(1f)
+                    .then(if (isGlass) Modifier.glass(cardShape, alpha = 0.80f) else Modifier)
+                    .testTag("menu_widgets")
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    val widgetsTint = if (isQuartz) Color(0xFF0F766E) else Color(0xFF2DD4BF)
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .background(widgetsTint.copy(alpha = 0.14f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Widgets,
+                            contentDescription = "Home Screen Widgets",
+                            tint = widgetsTint,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                    Spacer(Modifier.width(14.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Home Screen Widgets",
+                            style = MaterialTheme.typography.bodyMedium.copy(
+                                fontWeight = FontWeight.Medium,
+                                letterSpacing = 0.2.sp
+                            ),
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "Balances, speed dial & shortcuts",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.ArrowForwardIos,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
+                        modifier = Modifier.size(14.dp)
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(10.dp))
 
             // 3. All Settings (Full Horizontal)
             Surface(

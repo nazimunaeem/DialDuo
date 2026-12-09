@@ -78,7 +78,8 @@ fun DialpadKeypad(
     onCallClick: (() -> Unit)? = null,
     fitWithinWidth: Dp? = null,
     vibrateOnPress: Boolean = true,
-    showDigits: Boolean = true
+    showDigits: Boolean = true,
+    transparentGridContainer: Boolean = false
 ) {
     val haptic = LocalHapticFeedback.current
     val glassMode = LocalGlassMode.current
@@ -291,7 +292,7 @@ fun DialpadKeypad(
                 .fillMaxWidth()
                 .padding(horizontal = if (paneWidth != null) 0.dp else 12.dp)
                 .clip(gridShape)
-                .background(if (isGlass) Color.Transparent else MaterialTheme.colorScheme.surface)
+                .background(if (isGlass || transparentGridContainer) Color.Transparent else MaterialTheme.colorScheme.surface)
                 .border(gridBorderThickness, gridBorderColor, gridShape)
         ) {
             rows.forEachIndexed { rowIndex, row ->

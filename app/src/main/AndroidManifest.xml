@@ -280,6 +280,92 @@
             </intent-filter>
         </receiver>
 
+        <!-- Home Screen App Widgets -->
+        <receiver
+            android:name=".widget.BalanceAppWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_balance_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="com.ipdial.widget.ACTION_REFRESH_BALANCES" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/balance_widget_info" />
+        </receiver>
+
+        <receiver
+            android:name=".widget.FavoritesAppWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_favorites_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/favorites_widget_info" />
+        </receiver>
+
+        <receiver
+            android:name=".widget.CustomContactAppWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_custom_contact_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/custom_contact_widget_info" />
+        </receiver>
+
+        <receiver
+            android:name=".widget.QuickActionsAppWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_quick_actions_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/quick_actions_widget_info" />
+        </receiver>
+
+        <receiver
+            android:name=".widget.WidgetPinResultReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.ipdial.widget.ACTION_PIN_RESULT" />
+            </intent-filter>
+        </receiver>
+
+        <service
+            android:name=".widget.BalanceWidgetRemoteViewsService"
+            android:exported="false"
+            android:permission="android.permission.BIND_REMOTEVIEWS" />
+
+        <service
+            android:name=".widget.FavoritesWidgetRemoteViewsService"
+            android:exported="false"
+            android:permission="android.permission.BIND_REMOTEVIEWS" />
+
+        <activity
+            android:name=".widget.BalanceWidgetConfigActivity"
+            android:exported="true"
+            android:theme="@style/Theme.IPDial">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_CONFIGURE" />
+            </intent-filter>
+        </activity>
+
+        <activity
+            android:name=".widget.CustomContactWidgetConfigActivity"
+            android:exported="true"
+            android:theme="@style/Theme.IPDial">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_CONFIGURE" />
+            </intent-filter>
+        </activity>
+
     </application>
 
     <queries>

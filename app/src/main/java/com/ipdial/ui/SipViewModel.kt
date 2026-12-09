@@ -112,6 +112,7 @@ import com.ipdial.service.sim.SimLine
 import com.ipdial.service.sim.SimPhoneAccountHelper
 import com.ipdial.service.sim.UssdHelper
 import com.ipdial.service.sim.UssdSession
+import com.ipdial.widget.AppWidgetUpdater
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -295,6 +296,13 @@ class SipViewModel @JvmOverloads constructor(
         .stateIn(viewModelScope, SharingStarted.Eagerly, false)
     val openDialpadAtLaunch: StateFlow<Boolean> = repo.openDialpadAtLaunch
         .stateIn(viewModelScope, SharingStarted.Eagerly, false)
+    private val _dialpadSheetTransparencyOverride = MutableStateFlow<Float?>(null)
+    val dialpadSheetTransparency: StateFlow<Float?> = combine(
+        repo.dialpadSheetTransparency,
+        _dialpadSheetTransparencyOverride
+    ) { persisted, override ->
+        override ?: persisted
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
     val groupSubsequentCalls: StateFlow<Boolean> = repo.groupSubsequentCalls
         .stateIn(viewModelScope, SharingStarted.Eagerly, true)
     val disableProximitySensor: StateFlow<Boolean> = repo.disableProximitySensor
@@ -990,6 +998,17 @@ class SipViewModel @JvmOverloads constructor(
     fun setDialpadBeep(enabled: Boolean) = viewModelScope.launch { repo.setDialpadBeep(enabled) }
     fun setHideDialpadDigits(hidden: Boolean) = viewModelScope.launch { repo.setHideDialpadDigits(hidden) }
     fun setOpenDialpadAtLaunch(enabled: Boolean) = viewModelScope.launch { repo.setOpenDialpadAtLaunch(enabled) }
+    fun previewDialpadSheetTransparency(transparency: Float?) {
+        _dialpadSheetTransparencyOverride.value = transparency?.coerceIn(0f, 1f)
+    }
+    fun setDialpadSheetTransparency(transparency: Float?) {
+        val clamped = transparency?.coerceIn(0f, 1f)
+        _dialpadSheetTransparencyOverride.value = clamped
+        viewModelScope.launch {
+            repo.setDialpadSheetTransparency(clamped)
+            _dialpadSheetTransparencyOverride.value = null
+        }
+    }
     fun setGroupSubsequentCalls(enabled: Boolean) = viewModelScope.launch { repo.setGroupSubsequentCalls(enabled) }
     fun setDisableProximitySensor(disabled: Boolean) = viewModelScope.launch { repo.setDisableProximitySensor(disabled) }
     
@@ -1690,6 +1709,48 @@ class SipViewModel @JvmOverloads constructor(
         _showAccountSelectionDialog.value = true
     }
 
+    fun placeWidgetCall(
+        number: String,
+        name: String = "",
+        preferredLineId: String = "",
+        preferredLabel: String = ""
+    ) {
+        val cleanInput = number.trim()
+        if (cleanInput.isBlank()) return
+        val app = getApplication<Application>()
+        val cleanLineId = preferredLineId.trim()
+        if (cleanLineId.isNotBlank()) {
+            val currentSims = try {
+                SimPhoneAccountHelper.getAvailableSimLines(app)
+            } catch (_: Throwable) {
+                emptyList()
+            }
+            _simLines.value = currentSims
+            val matchedSim = currentSims.firstOrNull {
+                it.id == cleanLineId || it.handle.id == cleanLineId
+            }
+            if (matchedSim != null) {
+                selectAccount(matchedSim.id)
+                placeSimCallInternal(cleanInput, matchedSim)
+                return
+            }
+            val matchedSip = accounts.value.firstOrNull {
+                it.isEnabled && it.id == cleanLineId
+            }
+            if (matchedSip != null) {
+                selectAccount(matchedSip.id)
+                placeSipCallInternal(cleanInput, matchedSip)
+                return
+            }
+        }
+        promptLineSelection(
+            rawInput = cleanInput,
+            preferredLineId = cleanLineId.takeIf { it.isNotBlank() },
+            preferredLabel = preferredLabel.trim().takeIf { it.isNotBlank() },
+            preferredName = name.trim().takeIf { it.isNotBlank() }
+        )
+    }
+
     private fun placeSimCallInternal(
         rawInput: String,
         simLine: SimLine,
@@ -1773,6 +1834,7 @@ class SipViewModel @JvmOverloads constructor(
 
         viewModelScope.launch(Dispatchers.IO) {
             repo.setLastDialedNumber(cleanNum)
+            AppWidgetUpdater.refreshQuickActionsWidgets(app)
             if (!DefaultDialerHelper.isDefaultDialer(app)) {
                 val matchedContact = findContactByNumber(cleanNum)
                     ?: contactsRepo.lookupDeviceContactByNumber(cleanNum)
@@ -1829,6 +1891,7 @@ class SipViewModel @JvmOverloads constructor(
         viewModelScope.launch(Dispatchers.IO) {
             val numberToSave = cleanUri(rawInput).ifBlank { rawInput }
             repo.setLastDialedNumber(numberToSave)
+            AppWidgetUpdater.refreshQuickActionsWidgets(getApplication())
 
             val matchedContact = try {
                 findContactByNumber(rawInput)
@@ -2217,6 +2280,7 @@ class SipViewModel @JvmOverloads constructor(
             if (it.id == contact.id) it.copy(isFavorite = newFavoriteStatus) else it
         }
         contactsRepo.toggleFavorite(contact.id, newFavoriteStatus)
+        AppWidgetUpdater.refreshFavoritesWidgets(getApplication())
     }
 
     suspend fun loadContactDetails(contact: Contact): com.ipdial.data.repository.ContactDetailInfo =
@@ -2489,6 +2553,7 @@ class SipViewModel @JvmOverloads constructor(
             )
             scheduledCallRepo.upsert(call)
             CallSchedulerManager.scheduleAlarm(app, call)
+            AppWidgetUpdater.refreshQuickActionsWidgets(app)
         }
     }
 
@@ -2528,6 +2593,7 @@ class SipViewModel @JvmOverloads constructor(
         if (call.status == ScheduledCallStatus.PENDING || call.status == ScheduledCallStatus.TRIGGERED) {
             viewModelScope.launch(Dispatchers.IO) {
                 scheduledCallRepo.upsert(call.copy(status = ScheduledCallStatus.COMPLETED, lineLabel = simLabel))
+                AppWidgetUpdater.refreshQuickActionsWidgets(app)
             }
         }
         MockIncomingCallManager.startMockIncomingCall(
@@ -2546,6 +2612,7 @@ class SipViewModel @JvmOverloads constructor(
             ScheduledCallAlertService.stop(app)
             ScheduledCallAlertState.clear(id)
             scheduledCallRepo.delete(id)
+            AppWidgetUpdater.refreshQuickActionsWidgets(app)
         }
     }
 
@@ -2555,6 +2622,7 @@ class SipViewModel @JvmOverloads constructor(
         ScheduledCallAlertState.clear(call.id)
         viewModelScope.launch(Dispatchers.IO) {
             scheduledCallRepo.upsert(call.copy(status = ScheduledCallStatus.COMPLETED))
+            AppWidgetUpdater.refreshQuickActionsWidgets(app)
         }
         val preferredId = call.lineId?.takeIf { it.isNotBlank() }
         if (preferredId != null) {
@@ -2589,6 +2657,7 @@ class SipViewModel @JvmOverloads constructor(
         ScheduledCallAlertState.clear(id)
         viewModelScope.launch(Dispatchers.IO) {
             scheduledCallRepo.updateStatus(id, ScheduledCallStatus.DISMISSED)
+            AppWidgetUpdater.refreshQuickActionsWidgets(app)
         }
     }
 
@@ -2605,6 +2674,7 @@ class SipViewModel @JvmOverloads constructor(
                 )
                 scheduledCallRepo.upsert(snoozed)
                 CallSchedulerManager.scheduleAlarm(app, snoozed)
+                AppWidgetUpdater.refreshQuickActionsWidgets(app)
             }
         }
     }
@@ -2943,6 +3013,7 @@ class SipViewModel @JvmOverloads constructor(
                     updatedSessionCookie = result.updatedSessionCookie,
                     sessionExpiresAtMs = result.sessionExpiresAtMs
                 )
+                AppWidgetUpdater.refreshBalanceWidgets(getApplication())
                 _cirkleStates.update { curr ->
                     curr + (line.id to CirkleLineUiState(
                         lineId = line.id,
@@ -3067,6 +3138,7 @@ class SipViewModel @JvmOverloads constructor(
                     sessionCookie = auth.sessionCookie,
                     fetchedAtMs = auth.summary.fetchedAtMs
                 )
+                AppWidgetUpdater.refreshBalanceWidgets(getApplication())
                 _teletalkStates.update { curr ->
                     curr + (line.id to TeletalkLineUiState(
                         lineId = line.id,
@@ -3238,6 +3310,7 @@ class SipViewModel @JvmOverloads constructor(
                     cachedAccountTitle = auth.summary.accountTitle,
                     cachedConnectionType = auth.summary.connectionType
                 )
+                AppWidgetUpdater.refreshBalanceWidgets(getApplication())
                 _gpStates.update { curr ->
                     curr + (line.id to GpLineUiState(
                         lineId = line.id,
@@ -3625,6 +3698,7 @@ class SipViewModel @JvmOverloads constructor(
                 _myBlBalance.value = result.data
                 _myBlError.value = null
                 repo.saveMyBlBalanceSnapshot(result.data.rawJson, result.data.fetchedAtMs)
+                AppWidgetUpdater.refreshBalanceWidgets(getApplication())
             }
             is MyBlApiResult.Failure -> {
                 _myBlError.value = result.message
@@ -3680,6 +3754,7 @@ class SipViewModel @JvmOverloads constructor(
         }
         viewModelScope.launch(Dispatchers.IO) {
             repo.saveSipBalanceCache(accountId, displayText)
+            AppWidgetUpdater.refreshBalanceWidgets(getApplication())
         }
     }
 

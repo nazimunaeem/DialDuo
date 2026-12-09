@@ -98,7 +98,8 @@ fun HomeScreen(
     onNavigateToAccounts: () -> Unit = {},
     onEditBeforeCall: (String) -> Unit = {},
     onOpenContactDetails: (contactId: String, number: String, displayName: String) -> Unit = { _, _, _ -> },
-    onOpenStats: ((contactId: String, number: String, title: String) -> Unit)? = null
+    onOpenStats: ((contactId: String, number: String, title: String) -> Unit)? = null,
+    onScheduleCall: (name: String, number: String, lineId: String, lineLabel: String) -> Unit = { _, _, _, _ -> }
 ) {
     val accounts  by vm.accounts.collectAsState()
     val callLog   by vm.callLog.collectAsState()
@@ -448,6 +449,7 @@ fun HomeScreen(
                             onRequestDeleteAllForNumber = { remoteUri, contact, label ->
                                 pendingDelete = PendingHomeDelete.AllForNumber(remoteUri, contact, label)
                             },
+                            onScheduleCall = onScheduleCall,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .widthIn(max = 640.dp)
@@ -479,6 +481,7 @@ fun HomeScreen(
                     onRequestDeleteAllForNumber = { remoteUri, contact, label ->
                         pendingDelete = PendingHomeDelete.AllForNumber(remoteUri, contact, label)
                     },
+                    onScheduleCall = onScheduleCall,
                     modifier = if (isWide) {
                         Modifier
                             .align(Alignment.TopCenter)
@@ -518,6 +521,10 @@ fun HomeScreen(
             onDeleteEntry = { target -> vm.deleteCallLogs(listOf(target)) },
             onDeleteAllForNumber = { vm.deleteCallHistoryForNumber(entry.remoteUri, contact) },
             onOpenContactDetails = onOpenContactDetails,
+            onScheduleCall = {
+                val prefill = resolveHistorySchedulePrefill(entry, contact, detailTrueName)
+                onScheduleCall(prefill.name, prefill.number, prefill.lineId, prefill.lineLabel)
+            },
             onOpenStats = { title, subtitle, _ ->
                 if (onOpenStats != null) {
                     onOpenStats(
@@ -616,6 +623,7 @@ private fun HomeLogList(
     onEditBeforeCall: (String) -> Unit,
     onRequestDeleteGroup: (List<CallLogEntry>, String) -> Unit,
     onRequestDeleteAllForNumber: (String, Contact?, String) -> Unit,
+    onScheduleCall: (name: String, number: String, lineId: String, lineLabel: String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -770,7 +778,11 @@ private fun HomeLogList(
                         },
                         onEdit = { onEditBeforeCall(numberToCopy) },
                         onDelete = { onRequestDeleteGroup(group.allEntries, deleteLabel) },
-                        onDeleteAllForNumber = { onRequestDeleteAllForNumber(entry.remoteUri, contact, deleteLabel) }
+                        onDeleteAllForNumber = { onRequestDeleteAllForNumber(entry.remoteUri, contact, deleteLabel) },
+                        onScheduleCall = {
+                            val prefill = resolveHistorySchedulePrefill(entry, contact, resolvedTrueName)
+                            onScheduleCall(prefill.name, prefill.number, prefill.lineId, prefill.lineLabel)
+                        }
                     )
                     if (idx < entries.lastIndex) {
                         HorizontalDivider(

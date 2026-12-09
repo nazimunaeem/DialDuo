@@ -1,5 +1,6 @@
 package com.ipdial.ui.screens.call
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
@@ -8,6 +9,10 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -39,6 +44,7 @@ import androidx.compose.material.icons.filled.Dialpad
 import androidx.compose.material.icons.filled.Headset
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MicOff
+import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.PhoneInTalk
@@ -53,7 +59,9 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -250,6 +258,8 @@ fun RedPillEightControls(
 
     val audioSpec = resolveAudioButtonSpec(audioDeviceMode, hasBluetoothDevice, hasWiredHeadset)
     val audioIcon = resolveAudioIcon(audioSpec.displayMode, hasWiredHeadset)
+    var moreExpanded by remember(session.callId) { mutableStateOf(false) }
+    val morePanelShape = RoundedCornerShape(26.dp)
 
     Column(
         modifier = Modifier
@@ -258,51 +268,82 @@ fun RedPillEightControls(
             .padding(horizontal = if (compact) 10.dp else 16.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        if (conferenceState.canAddCall) {
-            val addInk = when {
-                photoMode -> Color.White
-                isGlass -> MaterialTheme.colorScheme.onSurface
-                else -> MaterialTheme.colorScheme.onSurfaceVariant
-            }
-            Surface(
-                onClick = onAddCall,
-                shape = RoundedCornerShape(50),
-                color = when {
-                    photoMode -> Color.Black.copy(alpha = 0.42f)
-                    isGlass -> MaterialTheme.colorScheme.surface.copy(alpha = 0.55f)
-                    else -> MaterialTheme.colorScheme.surfaceVariant
-                },
-                border = BorderStroke(
-                    1.dp,
-                    if (photoMode) Color.White.copy(alpha = 0.35f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.28f)
-                ),
-                modifier = Modifier
-                    .heightIn(min = 48.dp)
-                    .testTag("call_control_add_call")
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+        AnimatedVisibility(
+            visible = moreExpanded,
+            enter = fadeIn(tween(160)) + expandVertically(expandFrom = Alignment.Bottom),
+            exit = fadeOut(tween(130)) + shrinkVertically(shrinkTowards = Alignment.Bottom)
+        ) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Box(
+                    modifier = Modifier
+                        .testTag("pill_more_panel")
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.PersonAdd,
-                        contentDescription = "Add call",
-                        tint = addInk,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Text(
-                        text = "Add call",
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.SemiBold,
-                        color = addInk
-                    )
+                    if (isGlass) {
+                        GlassBlurredButtonBackdrop(
+                            shape = morePanelShape,
+                            modifier = Modifier.matchParentSize().zIndex(0f),
+                            alpha = if (photoMode) 0.56f else 0.72f,
+                            fillBlurRadius = 10.dp,
+                            edgeBlurRadius = 14.dp
+                        )
+                    } else {
+                        Box(
+                            modifier = Modifier
+                                .matchParentSize()
+                                .zIndex(0f)
+                                .clip(morePanelShape)
+                                .background(
+                                    if (photoMode) Color.Black.copy(alpha = 0.42f)
+                                    else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f)
+                                )
+                                .border(
+                                    1.dp,
+                                    if (photoMode) Color.White.copy(alpha = 0.25f)
+                                    else MaterialTheme.colorScheme.outline.copy(alpha = 0.22f),
+                                    morePanelShape
+                                )
+                        )
+                    }
+                    Row(
+                        modifier = Modifier
+                            .zIndex(1f)
+                            .padding(horizontal = if (compact) 16.dp else 22.dp, vertical = if (compact) 10.dp else 12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(if (compact) 18.dp else 24.dp),
+                        verticalAlignment = Alignment.Top
+                    ) {
+                        CallControlButton(
+                            icon = if (session.isOnHold) Icons.Default.PlayArrow else Icons.Default.Pause,
+                            label = if (session.isOnHold) "Resume" else "Hold",
+                            active = session.isOnHold,
+                            activeColor = activeAmber,
+                            enabled = isActive,
+                            photoMode = photoMode,
+                            buttonSize = buttonSize,
+                            iconSize = iconSize,
+                            testTag = "call_control_hold",
+                            onClick = onHold
+                        )
+                        CallControlButton(
+                            icon = Icons.Default.PersonAdd,
+                            label = "Add call",
+                            enabled = conferenceState.canAddCall,
+                            activeColor = activeBlue,
+                            photoMode = photoMode,
+                            buttonSize = buttonSize,
+                            iconSize = iconSize,
+                            testTag = "call_control_add_call",
+                            onClick = {
+                                moreExpanded = false
+                                onAddCall()
+                            }
+                        )
+                    }
                 }
+                Spacer(Modifier.height(if (compact) 10.dp else 14.dp))
             }
-            Spacer(Modifier.height(if (compact) 10.dp else 14.dp))
         }
 
-        // Primary Row (4 controls): Audio, Keypad, Mute, Hold
+        // Primary Row (4 controls): Audio, Keypad, Mute, More
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(colSpacing),
@@ -347,17 +388,17 @@ fun RedPillEightControls(
                 onClick = onMute
             )
             CallControlButton(
-                icon = if (session.isOnHold) Icons.Default.PlayArrow else Icons.Default.Pause,
-                label = if (session.isOnHold) "Resume" else "Hold",
-                active = session.isOnHold,
-                activeColor = activeAmber,
-                enabled = isActive,
+                icon = Icons.Default.MoreHoriz,
+                label = "More",
+                contentDesc = if (moreExpanded) "Hide more call options" else "Show more call options: Hold and Add call",
+                active = moreExpanded || session.isOnHold,
+                activeColor = if (session.isOnHold && !moreExpanded) activeAmber else activeBlue,
                 modifier = Modifier.weight(1f),
                 photoMode = photoMode,
                 buttonSize = buttonSize,
                 iconSize = iconSize,
-                testTag = "call_control_hold",
-                onClick = onHold
+                testTag = "call_control_more",
+                onClick = { moreExpanded = !moreExpanded }
             )
         }
     }

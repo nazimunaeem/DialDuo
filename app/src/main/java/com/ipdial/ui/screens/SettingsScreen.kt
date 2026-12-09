@@ -50,6 +50,7 @@ import com.ipdial.util.UpdateChecker
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.UUID
+import kotlin.math.roundToInt
 
 val fontSizeOptions = listOf(
     "Small" to 0.85f,
@@ -74,6 +75,7 @@ fun SettingsScreen(
     onNavigateToServerInspector: () -> Unit = {},
     onNavigateToBackup: () -> Unit = {},
     onNavigateToTrueName: () -> Unit = {},
+    onNavigateToWidgets: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -514,6 +516,20 @@ fun SettingsScreen(
             }
 
             item {
+                val customSheetTransparency by vm.dialpadSheetTransparency.collectAsState()
+                val isGlass = LocalGlassMode.current != com.ipdial.ui.theme.GlassMode.None
+                val sheetTransparency = resolveDialpadSheetTransparency(customSheetTransparency, isGlass)
+                DialpadSheetTransparencySettingItem(
+                    transparency = sheetTransparency,
+                    isCustomized = customSheetTransparency != null,
+                    isGlass = isGlass,
+                    onPreviewChange = { vm.previewDialpadSheetTransparency(it) },
+                    onCommitChange = { vm.setDialpadSheetTransparency(sheetTransparency) },
+                    onReset = { vm.setDialpadSheetTransparency(null) }
+                )
+            }
+
+            item {
                 val dialpadVibrate by vm.dialpadVibrate.collectAsState()
                 SettingsRow(
                     icon = Icons.Default.Vibration,
@@ -885,6 +901,16 @@ fun SettingsScreen(
                     onClick = {
                         showAppIconDialog = true
                     }
+                )
+            }
+
+            item {
+                SettingsRow(
+                    icon = Icons.Default.Widgets,
+                    title = "Home Screen Widgets",
+                    subtitle = "Add balance, favorites & quick-call widgets",
+                    modifier = Modifier.testTag("settings_widgets_row"),
+                    onClick = { onNavigateToWidgets() }
                 )
             }
 
@@ -1318,6 +1344,95 @@ fun SettingsRow(
                 color = MaterialTheme.colorScheme.outline.copy(alpha = 0.3f),
                 modifier = Modifier.padding(start = 56.dp)
             )
+        }
+    }
+}
+
+@Composable
+private fun DialpadSheetTransparencySettingItem(
+    transparency: Float,
+    isCustomized: Boolean,
+    isGlass: Boolean,
+    onPreviewChange: (Float) -> Unit,
+    onCommitChange: () -> Unit,
+    onReset: () -> Unit
+) {
+    val pct = (transparency * 100).roundToInt()
+    val statusText = if (isCustomized) "$pct% transparent" else "Default ($pct%)"
+    val content: @Composable () -> Unit = {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 12.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Opacity,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(24.dp)
+                )
+                Spacer(Modifier.width(16.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Dialpad Sheet Transparency",
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = "$statusText • Background sheet only",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                if (isCustomized) {
+                    TextButton(
+                        onClick = onReset,
+                        modifier = Modifier.testTag("settings_dialpad_transparency_reset")
+                    ) {
+                        Text("Reset")
+                    }
+                }
+            }
+            Slider(
+                value = transparency,
+                onValueChange = onPreviewChange,
+                onValueChangeFinished = onCommitChange,
+                valueRange = 0f..1f,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 40.dp)
+                    .testTag("settings_dialpad_transparency_slider")
+            )
+        }
+    }
+
+    if (isGlass) {
+        Card(
+            shape = RoundedCornerShape(14.dp),
+            colors = CardDefaults.cardColors(containerColor = Color.Transparent),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 4.dp)
+                .glass(RoundedCornerShape(14.dp))
+        ) {
+            content()
+        }
+    } else {
+        Surface(
+            color = MaterialTheme.colorScheme.surface,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column {
+                content()
+                HorizontalDivider(
+                    color = MaterialTheme.colorScheme.outline.copy(alpha = 0.3f),
+                    modifier = Modifier.padding(start = 56.dp)
+                )
+            }
         }
     }
 }

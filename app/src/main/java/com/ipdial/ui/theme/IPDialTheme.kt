@@ -1532,59 +1532,95 @@ fun Modifier.glassTopBar(borderWidth: Dp = 0.8.dp): Modifier {
  * Translucent frosted bottom panel (e.g. dialpad drawer) with soft blurry edge glow and crisp top specular rim.
  */
 @Composable
-fun Modifier.glassBottomPanel(borderWidth: Dp = 0.8.dp): Modifier {
+fun Modifier.glassBottomPanel(
+    borderWidth: Dp = 0.8.dp,
+    panelAlpha: Float? = null
+): Modifier {
     val mode = LocalGlassMode.current
     if (mode == GlassMode.None) return this
 
     val isQuartz = mode == GlassMode.Quartz
+    val topAlpha: Float
+    val midAlpha: Float
+    val bottomAlpha: Float
+    val rimScale: Float
+    if (panelAlpha == null) {
+        if (isQuartz) {
+            topAlpha = 0.26f; midAlpha = 0.34f; bottomAlpha = 0.42f
+        } else {
+            topAlpha = 0.32f; midAlpha = 0.40f; bottomAlpha = 0.48f
+        }
+        rimScale = 1f
+    } else {
+        val base = panelAlpha.coerceIn(0f, 1f)
+        topAlpha = (base * 0.86f).coerceIn(0f, 1f)
+        midAlpha = base
+        bottomAlpha = (base * 1.12f).coerceIn(0f, 1f)
+        rimScale = (base / 0.35f).coerceIn(0f, 1f)
+    }
+
     val fillBrush = if (isQuartz) {
         Brush.verticalGradient(
             colors = listOf(
-                Color.White.copy(alpha = 0.26f),
-                Color(0xFFEAF2FC).copy(alpha = 0.34f),
-                Color(0xFFE2ECF9).copy(alpha = 0.42f)
+                Color.White.copy(alpha = topAlpha),
+                Color(0xFFEAF2FC).copy(alpha = midAlpha),
+                Color(0xFFE2ECF9).copy(alpha = bottomAlpha)
             )
         )
     } else {
         Brush.verticalGradient(
             colors = listOf(
-                Color(0xFF162030).copy(alpha = 0.32f),
-                Color(0xFF101827).copy(alpha = 0.40f),
-                Color(0xFF0B121E).copy(alpha = 0.48f)
+                Color(0xFF162030).copy(alpha = topAlpha),
+                Color(0xFF101827).copy(alpha = midAlpha),
+                Color(0xFF0B121E).copy(alpha = bottomAlpha)
             )
         )
     }
-    val blurryRimColor = if (isQuartz) Color.White.copy(alpha = 0.58f) else Color.White.copy(alpha = 0.24f)
-    val topRim = if (isQuartz) Color.White.copy(alpha = 0.88f) else Color.White.copy(alpha = 0.36f)
+    val blurryRimColor = if (isQuartz) {
+        Color.White.copy(alpha = 0.58f * rimScale)
+    } else {
+        Color.White.copy(alpha = 0.24f * rimScale)
+    }
+    val topRim = if (isQuartz) {
+        Color.White.copy(alpha = 0.88f * rimScale)
+    } else {
+        Color.White.copy(alpha = 0.36f * rimScale)
+    }
     val sharpStroke = borderWidth.coerceAtLeast(0.75.dp)
 
     return this
         .background(fillBrush)
-        .drawWithCache {
-            val blurPaint = android.graphics.Paint().apply {
-                isAntiAlias = true
-                style = android.graphics.Paint.Style.STROKE
-                strokeWidth = 2.4.dp.toPx()
-                color = blurryRimColor.toArgb()
-                maskFilter = android.graphics.BlurMaskFilter(
-                    4.dp.toPx(),
-                    android.graphics.BlurMaskFilter.Blur.NORMAL
-                )
-            }
-            onDrawBehind {
-                val stroke = sharpStroke.toPx()
-                val y = stroke / 2f
-                drawIntoCanvas { canvas ->
-                    canvas.nativeCanvas.drawLine(0f, y, size.width, y, blurPaint)
+        .then(
+            if (rimScale <= 0.01f) {
+                Modifier
+            } else {
+                Modifier.drawWithCache {
+                    val blurPaint = android.graphics.Paint().apply {
+                        isAntiAlias = true
+                        style = android.graphics.Paint.Style.STROKE
+                        strokeWidth = 2.4.dp.toPx()
+                        color = blurryRimColor.toArgb()
+                        maskFilter = android.graphics.BlurMaskFilter(
+                            4.dp.toPx(),
+                            android.graphics.BlurMaskFilter.Blur.NORMAL
+                        )
+                    }
+                    onDrawBehind {
+                        val stroke = sharpStroke.toPx()
+                        val y = stroke / 2f
+                        drawIntoCanvas { canvas ->
+                            canvas.nativeCanvas.drawLine(0f, y, size.width, y, blurPaint)
+                        }
+                        drawLine(
+                            color = topRim,
+                            start = Offset(0f, y),
+                            end = Offset(size.width, y),
+                            strokeWidth = stroke
+                        )
+                    }
                 }
-                drawLine(
-                    color = topRim,
-                    start = Offset(0f, y),
-                    end = Offset(size.width, y),
-                    strokeWidth = stroke
-                )
             }
-        }
+        )
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

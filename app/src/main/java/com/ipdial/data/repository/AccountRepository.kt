@@ -6,6 +6,7 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.google.gson.Gson
@@ -91,6 +92,7 @@ class AccountRepository(private val context: Context) {
     private val dialpadBeepKey = booleanPreferencesKey("dialpad_beep")
     private val hideDialpadDigitsKey = booleanPreferencesKey("hide_dialpad_digits")
     private val openDialpadAtLaunchKey = booleanPreferencesKey("open_dialpad_at_launch")
+    private val dialpadSheetTransparencyKey = floatPreferencesKey("dialpad_sheet_transparency")
     private val groupSubsequentCallsKey = booleanPreferencesKey("group_subsequent_calls")
     private val disableProximityKey = booleanPreferencesKey("disable_proximity_sensor")
     private val savedLabelsKey = stringPreferencesKey("saved_labels")
@@ -308,6 +310,9 @@ class AccountRepository(private val context: Context) {
     val dialpadBeep: Flow<Boolean> = context.dataStore.data.map { it[dialpadBeepKey] ?: false }
     val hideDialpadDigits: Flow<Boolean> = context.dataStore.data.map { it[hideDialpadDigitsKey] ?: false }
     val openDialpadAtLaunch: Flow<Boolean> = context.dataStore.data.map { it[openDialpadAtLaunchKey] ?: false }
+    val dialpadSheetTransparency: Flow<Float?> = context.dataStore.data.map {
+        it[dialpadSheetTransparencyKey]?.coerceIn(0f, 1f)
+    }
     val groupSubsequentCalls: Flow<Boolean> = context.dataStore.data.map { it[groupSubsequentCallsKey] ?: true }
     val disableProximitySensor: Flow<Boolean> = context.dataStore.data.map { it[disableProximityKey] ?: false }
 
@@ -839,6 +844,12 @@ class AccountRepository(private val context: Context) {
     suspend fun setDialpadBeep(enabled: Boolean) = context.dataStore.edit { it[dialpadBeepKey] = enabled }
     suspend fun setHideDialpadDigits(hidden: Boolean) = context.dataStore.edit { it[hideDialpadDigitsKey] = hidden }
     suspend fun setOpenDialpadAtLaunch(enabled: Boolean) = context.dataStore.edit { it[openDialpadAtLaunchKey] = enabled }
+    suspend fun setDialpadSheetTransparency(transparency: Float?) {
+        context.dataStore.edit { prefs ->
+            if (transparency == null) prefs.remove(dialpadSheetTransparencyKey)
+            else prefs[dialpadSheetTransparencyKey] = transparency.coerceIn(0f, 1f)
+        }
+    }
     suspend fun setGroupSubsequentCalls(enabled: Boolean) = context.dataStore.edit { it[groupSubsequentCallsKey] = enabled }
     suspend fun setDisableProximitySensor(disabled: Boolean) = context.dataStore.edit { it[disableProximityKey] = disabled }
 
@@ -859,6 +870,7 @@ class AccountRepository(private val context: Context) {
             prefs.remove(incomingCallModeKey)
             prefs.remove(inCallStyleKey)
             prefs.remove(defaultDomainKey)
+            prefs.remove(dialpadSheetTransparencyKey)
         }
     }
 
@@ -970,6 +982,7 @@ class AccountRepository(private val context: Context) {
             addProperty("dialpadBeep", prefs[dialpadBeepKey] ?: false)
             addProperty("hideDialpadDigits", prefs[hideDialpadDigitsKey] ?: false)
             addProperty("openDialpadAtLaunch", prefs[openDialpadAtLaunchKey] ?: false)
+            prefs[dialpadSheetTransparencyKey]?.let { addProperty("dialpadSheetTransparency", it.coerceIn(0f, 1f)) }
             addProperty("groupSubsequentCalls", prefs[groupSubsequentCallsKey] ?: true)
             addProperty("disableProximitySensor", prefs[disableProximityKey] ?: false)
             prefs[headerBalanceSelectionsKey]?.let { addProperty("headerBalanceSelectionsJson", it) }
@@ -1055,6 +1068,12 @@ class AccountRepository(private val context: Context) {
             if (json.has("dialpadBeep")) prefs[dialpadBeepKey] = bool("dialpadBeep", false)
             if (json.has("hideDialpadDigits")) prefs[hideDialpadDigitsKey] = bool("hideDialpadDigits", false)
             if (json.has("openDialpadAtLaunch")) prefs[openDialpadAtLaunchKey] = bool("openDialpadAtLaunch", false)
+            if (json.has("dialpadSheetTransparency")) {
+                val t = runCatching { json.get("dialpadSheetTransparency").asFloat }.getOrNull()
+                if (t != null && t.isFinite()) {
+                    prefs[dialpadSheetTransparencyKey] = t.coerceIn(0f, 1f)
+                }
+            }
             if (json.has("groupSubsequentCalls")) prefs[groupSubsequentCallsKey] = bool("groupSubsequentCalls", true)
             if (json.has("disableProximitySensor")) prefs[disableProximityKey] = bool("disableProximitySensor", false)
             if (json.has("headerBalanceSelectionsJson")) {

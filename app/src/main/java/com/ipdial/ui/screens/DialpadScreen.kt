@@ -24,18 +24,24 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Backspace
 import androidx.compose.material.icons.filled.Call
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Opacity
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -54,11 +60,14 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.InterceptPlatformTextInput
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -80,6 +89,13 @@ import com.ipdial.ui.theme.LocalGlassMode
 import com.ipdial.ui.theme.glassBottomPanel
 import com.ipdial.ui.theme.glassColoredButtonContentColor
 import kotlinx.coroutines.awaitCancellation
+import kotlin.math.roundToInt
+
+internal fun resolveDialpadSheetTransparency(customTransparency: Float?, isGlass: Boolean): Float =
+    (customTransparency ?: if (isGlass) 0.62f else 0.0f).coerceIn(0f, 1f)
+
+internal fun resolveDialpadSheetAlpha(customTransparency: Float?, isGlass: Boolean): Float =
+    (1f - resolveDialpadSheetTransparency(customTransparency, isGlass)).coerceIn(0f, 1f)
 
 @OptIn(ExperimentalFoundationApi::class, ExperimentalComposeUiApi::class)
 @Composable
@@ -94,6 +110,7 @@ fun DialpadScreen(
     val contacts by vm.contacts.collectAsState()
     val mostCalled by vm.mostCalledContacts.collectAsState()
     val keypadDesign by vm.keypadDesign.collectAsState()
+    val customSheetTransparency by vm.dialpadSheetTransparency.collectAsState()
     val dialpadVibrate by vm.dialpadVibrate.collectAsState()
     val dialpadBeep by vm.dialpadBeep.collectAsState()
     val context = LocalContext.current
@@ -102,6 +119,7 @@ fun DialpadScreen(
     val isWide = configuration.screenWidthDp > 600
     val isLandscape = configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
     var showMenu by remember { mutableStateOf(false) }
+    var showSheetTransparencySlider by remember { mutableStateOf(false) }
     @Suppress("DEPRECATION")
     val clipboardManager = LocalClipboardManager.current
 
@@ -157,6 +175,8 @@ fun DialpadScreen(
 
     val glassMode = LocalGlassMode.current
     val isGlass = glassMode != GlassMode.None
+    val sheetTransparency = resolveDialpadSheetTransparency(customSheetTransparency, isGlass)
+    val sheetAlpha = resolveDialpadSheetAlpha(customSheetTransparency, isGlass)
 
     // Landscape: two-pane — keypad on the left, suggestions on the right
     if (isLandscape) {
@@ -461,11 +481,10 @@ fun DialpadScreen(
                 .background(MaterialTheme.colorScheme.background)
                 .navigationBarsPadding()
         ) {
-            // ── Suggestion layer: occupies up to 2/3 of the screen ──
+            // ── Suggestion layer: fills portrait canvas so contacts appear cleanly behind transparent sheet ──
             Box(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .fillMaxHeight(2f / 3f)
+                    .fillMaxSize()
                     .align(Alignment.TopCenter)
                     .padding(top = 4.dp)
                     .clipToBounds()
@@ -490,6 +509,7 @@ fun DialpadScreen(
                                 }
                             }
                         }
+                        Spacer(Modifier.height(340.dp))
                     }
                 } else if (suggestedContacts.isNotEmpty()) {
                     Column(
@@ -505,9 +525,10 @@ fun DialpadScreen(
                                 }
                             }
                         }
+                        Spacer(Modifier.height(340.dp))
                     }
                 } else if (dialString.isNotEmpty()) {
-                    Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    Box(modifier = Modifier.fillMaxWidth().padding(top = 64.dp), contentAlignment = Alignment.Center) {
                         Text(
                             "No matching contacts",
                             style = MaterialTheme.typography.bodyMedium,
@@ -524,20 +545,87 @@ fun DialpadScreen(
                     .align(Alignment.BottomCenter)
                     .then(
                         if (isGlass) {
-                            Modifier.glassBottomPanel()
+                            Modifier.glassBottomPanel(panelAlpha = sheetAlpha)
                         } else {
-                            Modifier.background(MaterialTheme.colorScheme.surface)
+                            Modifier.background(MaterialTheme.colorScheme.surface.copy(alpha = sheetAlpha))
                         }
-                    ),
+                    )
+                    .pointerInput(Unit) {
+                        awaitPointerEventScope {
+                            while (true) {
+                                awaitPointerEvent(PointerEventPass.Main).changes.forEach { it.consume() }
+                            }
+                        }
+                    },
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                if (!isGlass) {
+                if (!isGlass && sheetAlpha > 0.02f) {
                     HorizontalDivider(
                         thickness = 0.5.dp,
-                        color = MaterialTheme.colorScheme.outlineVariant
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = sheetAlpha)
                     )
                 }
-                // Ad above digit box (only when a banner will actually render, otherwise
+                AnimatedVisibility(visible = showSheetTransparencySlider) {
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = if (isGlass) 0.88f else 0.96f),
+                        tonalElevation = 2.dp,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 8.dp)
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 14.dp, end = 6.dp, top = 8.dp, bottom = 6.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "Sheet transparency",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Text(
+                                    text = "${(sheetTransparency * 100).roundToInt()}%",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                                if (customSheetTransparency != null) {
+                                    TextButton(
+                                        onClick = { vm.setDialpadSheetTransparency(null) },
+                                        modifier = Modifier.testTag("dialpad_sheet_slider_reset")
+                                    ) {
+                                        Text("Reset")
+                                    }
+                                }
+                                IconButton(
+                                    onClick = { showSheetTransparencySlider = false },
+                                    modifier = Modifier.testTag("dialpad_sheet_slider_close")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Close,
+                                        contentDescription = "Close transparency slider"
+                                    )
+                                }
+                            }
+                            Slider(
+                                value = sheetTransparency,
+                                onValueChange = { vm.previewDialpadSheetTransparency(it) },
+                                onValueChangeFinished = { vm.setDialpadSheetTransparency(sheetTransparency) },
+                                valueRange = 0f..1f,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(end = 8.dp)
+                                    .testTag("dialpad_sheet_transparency_slider")
+                            )
+                        }
+                    }
+                }
                 // Dial display row
                 val displayRowStartPad = when (keypadDesign) {
                     KeypadDesign.OneHandLeft -> 12.dp
@@ -557,7 +645,10 @@ fun DialpadScreen(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Box {
-                        IconButton(onClick = { showMenu = true }) {
+                        IconButton(
+                            onClick = { showMenu = true },
+                            modifier = Modifier.testTag("dialpad_more_button")
+                        ) {
                             Icon(
                                 imageVector = Icons.Default.MoreVert,
                                 contentDescription = "More",
@@ -565,6 +656,20 @@ fun DialpadScreen(
                             )
                         }
                         GlassDropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
+                            DropdownMenuItem(
+                                text = { Text(if (showSheetTransparencySlider) "Hide sheet slider" else "Sheet transparency") },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Default.Opacity,
+                                        contentDescription = null
+                                    )
+                                },
+                                onClick = {
+                                    showMenu = false
+                                    showSheetTransparencySlider = !showSheetTransparencySlider
+                                },
+                                modifier = Modifier.testTag("dialpad_menu_sheet_transparency")
+                            )
                             if (clipboardManager.hasText()) {
                                 DropdownMenuItem(
                                     text = { Text("Paste") },
@@ -671,6 +776,7 @@ fun DialpadScreen(
                     onZeroLongPress = { onDigit('+') },
                     onCallClick = if (keypadDesign == KeypadDesign.Ring) callAction else null,
                     vibrateOnPress = dialpadVibrate,
+                    transparentGridContainer = true
                 )
 
                 if (keypadDesign != KeypadDesign.Ring) {

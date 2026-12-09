@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="widget_surface">#FFFDFEFF</color>
+    <color name="widget_surface_border">#FFDCE3EE</color>
+    <color name="widget_inner_surface">#FFF1F5FA</color>
+    <color name="widget_inner_border">#FFE2E8F0</color>
+    <color name="widget_text_primary">#FF0F172A</color>
+    <color name="widget_text_secondary">#FF475569</color>
+    <color name="widget_accent">#FF0066CC</color>
+    <color name="widget_accent_soft">#1A0066CC</color>
+    <color name="widget_call_green">#FF15803D</color>
+    <color name="widget_call_green_soft">#1F15803D</color>
+    <color name="widget_badge_bg">#FFE2ECFA</color>
+    <color name="widget_badge_text">#FF0B4F9C</color>
+    <color name="widget_schedule_amber">#FFD97706</color>
+    <color name="widget_schedule_bg">#FFFDF3C7</color>
+</resources>

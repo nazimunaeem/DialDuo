@@ -35,6 +35,7 @@ import androidx.compose.material.icons.filled.CallEnd
 import androidx.compose.material.icons.filled.Dialpad
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material3.Card
@@ -433,7 +434,7 @@ fun IncomingCallSettingsScreen(
 
                 IncomingStyleOptionCard(
                     title = "Pill",
-                    subtitle = "Compact red hangup pill with Audio, Keypad, Mute & Hold",
+                    subtitle = "Compact red hangup pill with Audio, Keypad, Mute & More",
                     selected = inCallStyle == InCallStyle.RedPillEight,
                     isGlass = isGlass,
                     testTag = "incall_style_red_pill_eight",
@@ -841,7 +842,7 @@ private fun InCallStylePreviewCard(
                     Icons.AutoMirrored.Filled.VolumeUp,
                     Icons.Default.Dialpad,
                     Icons.Default.Mic,
-                    Icons.Default.Pause
+                    Icons.Default.MoreHoriz
                 )
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(12.dp),

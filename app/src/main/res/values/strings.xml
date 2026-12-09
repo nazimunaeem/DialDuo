@@ -16,4 +16,12 @@
     <string name="unregistered">Unregistered</string>
     <string name="sip_service_running">SIP service running</string>
     <string name="truecaller_user_agent">Truecaller/14.16.6 (Android;14)</string>
+    <string name="widget_balance_name">Balances</string>
+    <string name="widget_balance_desc">Live cached SIM &amp; SIP balances with quick refresh</string>
+    <string name="widget_favorites_name">Favorite Contacts</string>
+    <string name="widget_favorites_desc">One-tap speed dial for your starred contacts</string>
+    <string name="widget_custom_contact_name">Quick Call Contact</string>
+    <string name="widget_custom_contact_desc">Pin any contact or custom number for instant one-tap calling</string>
+    <string name="widget_quick_actions_name">Quick Dial &amp; Schedule</string>
+    <string name="widget_quick_actions_desc">Fast shortcuts for Keypad, Redial, Call Scheduler &amp; Balances</string>
 </resources>

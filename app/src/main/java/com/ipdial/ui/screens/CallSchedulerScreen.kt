@@ -137,11 +137,38 @@ private fun hasExactAlarmPermission(context: Context): Boolean {
     return am.canScheduleExactAlarms()
 }
 
+internal fun buildPrefilledScheduledCallDraft(
+    name: String,
+    number: String,
+    lineId: String?,
+    lineLabel: String?,
+    nowMs: Long = System.currentTimeMillis()
+): ScheduledCall? {
+    val cleanNum = number.trim()
+    if (cleanNum.isBlank()) return null
+    return ScheduledCall(
+        id = "",
+        contactName = name.trim(),
+        phoneNumber = cleanNum,
+        scheduledAtMs = nowMs + 15 * 60_000L,
+        note = "",
+        lineId = lineId?.takeIf { it.isNotBlank() },
+        lineLabel = lineLabel?.takeIf { it.isNotBlank() },
+        status = ScheduledCallStatus.PENDING,
+        isMockIncoming = false
+    )
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun CallSchedulerScreen(
     vm: SipViewModel,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    initialPrefillName: String = "",
+    initialPrefillNumber: String = "",
+    initialPrefillLineId: String = "",
+    initialPrefillLineLabel: String = "",
+    autoOpenEditor: Boolean = false
 ) {
     val context = LocalContext.current
     val scheduledCalls by vm.scheduledCalls.collectAsState()
@@ -165,9 +192,24 @@ fun CallSchedulerScreen(
     var showEditorSheet by remember { mutableStateOf(false) }
     var editingCall by remember { mutableStateOf<ScheduledCall?>(null) }
     var editorIsMockIncoming by remember { mutableStateOf(false) }
+    var consumedPrefill by remember(autoOpenEditor, initialPrefillNumber) { mutableStateOf(false) }
     var showInstantMockSheet by remember { mutableStateOf(false) }
     var callPendingDelete by remember { mutableStateOf<ScheduledCall?>(null) }
     val resolvedSim1Label = remember(simLines) { MockIncomingCallManager.resolveSim1Label(simLines) }
+
+    LaunchedEffect(autoOpenEditor, initialPrefillNumber, initialPrefillName, initialPrefillLineId, initialPrefillLineLabel) {
+        if (autoOpenEditor && !consumedPrefill) {
+            consumedPrefill = true
+            editingCall = buildPrefilledScheduledCallDraft(
+                name = initialPrefillName,
+                number = initialPrefillNumber,
+                lineId = initialPrefillLineId,
+                lineLabel = initialPrefillLineLabel
+            )
+            editorIsMockIncoming = false
+            showEditorSheet = true
+        }
+    }
 
     var canScheduleExact by remember { mutableStateOf(hasExactAlarmPermission(context)) }
     val exactAlarmLauncher = rememberLauncherForActivityResult(
@@ -1119,12 +1161,15 @@ private fun ScheduleCallEditorSheet(
                 .windowInsetsPadding(WindowInsets.navigationBars),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+            val isEditingExisting = initialCall != null &&
+                initialCall.id.isNotBlank() &&
+                initialCall.status == ScheduledCallStatus.PENDING
             Text(
                 text = when {
-                    isMockIncoming && initialCall != null && initialCall.status == ScheduledCallStatus.PENDING ->
+                    isMockIncoming && isEditingExisting ->
                         "Edit Scheduled Mock Call"
                     isMockIncoming -> "Schedule Incoming Mock Call"
-                    initialCall != null && initialCall.status == ScheduledCallStatus.PENDING ->
+                    isEditingExisting ->
                         "Edit Scheduled Call"
                     else -> "Schedule a Call"
                 },
@@ -1390,7 +1435,9 @@ private fun ScheduleCallEditorSheet(
                                     note.trim(),
                                     selectedLineId,
                                     selectedLineLabel,
-                                    initialCall?.id?.takeIf { initialCall.status == ScheduledCallStatus.PENDING }
+                                    initialCall?.id?.takeIf {
+                                        it.isNotBlank() && initialCall.status == ScheduledCallStatus.PENDING
+                                    }
                                 )
                             }
                         }

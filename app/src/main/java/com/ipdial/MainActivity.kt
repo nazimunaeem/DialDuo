@@ -70,6 +70,7 @@ import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SimCard
 import androidx.compose.material.icons.filled.VerifiedUser
+import androidx.compose.material.icons.filled.Widgets
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.DrawerDefaults
@@ -172,8 +173,10 @@ import com.ipdial.ui.screens.ServerInspectorScreen
 import com.ipdial.ui.screens.SettingsScreen
 import com.ipdial.ui.screens.ThemeSettingsScreen
 import com.ipdial.ui.screens.TrueNameScreen
+import com.ipdial.ui.screens.WidgetsScreen
 import com.ipdial.ui.theme.IPDialTheme
 import com.ipdial.ui.theme.glass
+import com.ipdial.widget.WidgetContract
 import kotlinx.coroutines.launch
 
 object AppState {
@@ -268,6 +271,7 @@ class MainActivity : ComponentActivity() {
             action == CallSchedulerManager.ACTION_SCHEDULED_CALL_ALERT ||
             action == com.ipdial.service.CallPresentationPolicy.ACTION_RETURN_FROM_CALL ||
             com.ipdial.service.IncomingCallPresentationHelper.isCallLaunchAction(action) ||
+            WidgetContract.isWidgetAction(action) ||
             action == "com.ipdial.TEST_CALL" ||
             action == "com.ipdial.TEST_HANGUP"
 
@@ -713,6 +717,31 @@ class MainActivity : ComponentActivity() {
                     ))
                     requestTabNavigation(NavDest.Keypad.route)
                 }
+            } else if (i.action == WidgetContract.ACTION_WIDGET_CALL) {
+                val number = i.getStringExtra(WidgetContract.EXTRA_WIDGET_CALL_NUMBER).orEmpty().trim()
+                val name = i.getStringExtra(WidgetContract.EXTRA_WIDGET_CALL_NAME).orEmpty().trim()
+                val lineId = i.getStringExtra(WidgetContract.EXTRA_WIDGET_CALL_LINE_ID).orEmpty().trim()
+                val lineLabel = i.getStringExtra(WidgetContract.EXTRA_WIDGET_CALL_LINE_LABEL).orEmpty().trim()
+                if (number.isNotBlank()) {
+                    vm.placeWidgetCall(
+                        number = number,
+                        name = name,
+                        preferredLineId = lineId,
+                        preferredLabel = lineLabel
+                    )
+                }
+                requestTabNavigation(NavDest.Home.route)
+            } else if (i.action == WidgetContract.ACTION_WIDGET_OPEN_BALANCE) {
+                requestTabNavigation(NavDest.Balance.route)
+            } else if (i.action == WidgetContract.ACTION_WIDGET_OPEN_DIALPAD) {
+                requestTabNavigation(NavDest.Keypad.route)
+            } else if (i.action == WidgetContract.ACTION_WIDGET_OPEN_CONTACTS) {
+                requestTabNavigation(NavDest.Contacts.route)
+            } else if (i.action == WidgetContract.ACTION_WIDGET_OPEN_HOME) {
+                vm.refreshCallHistory()
+                requestTabNavigation(NavDest.Home.route)
+            } else if (i.action == WidgetContract.ACTION_WIDGET_OPEN_SCHEDULER) {
+                requestTabNavigation(NavDest.CallScheduler.route())
             }
         }
     }
@@ -811,7 +840,20 @@ sealed class NavDest(val route: String, val label: String, val icon: ImageVector
     object AudioCodecs : NavDest("audio_codecs", "Audio Codecs", Icons.Default.Audiotrack)
     object ThemeSettings : NavDest("theme_settings", "Theme", Icons.Default.Settings)
     object Backup : NavDest("backup", "Backup & Restore", Icons.Default.Folder)
-    object CallScheduler : NavDest("call_scheduler", "Call Scheduler", Icons.Default.Schedule)
+    object CallScheduler : NavDest(
+        "call_scheduler?name={name}&number={number}&lineId={lineId}&lineLabel={lineLabel}&openEditor={openEditor}",
+        "Call Scheduler",
+        Icons.Default.Schedule
+    ) {
+        fun route(
+            name: String = "",
+            number: String = "",
+            lineId: String = "",
+            lineLabel: String = "",
+            openEditor: Boolean = false
+        ): String =
+            "call_scheduler?name=${android.net.Uri.encode(name)}&number=${android.net.Uri.encode(number)}&lineId=${android.net.Uri.encode(lineId)}&lineLabel=${android.net.Uri.encode(lineLabel)}&openEditor=$openEditor"
+    }
     object IncomingCallStyle : NavDest("incoming_call_style", "Call Style", Icons.Default.Call)
     object DialpadStyle : NavDest("dialpad_style", "Dialpad Style", Icons.Default.Dialpad)
     object ServerInspector : NavDest("server_inspector", "Server Inspector", Icons.Default.NetworkCheck)
@@ -840,6 +882,7 @@ sealed class NavDest(val route: String, val label: String, val icon: ImageVector
         fun route(operator: String = "", msisdn: String = ""): String =
             "operator_login?operator=${android.net.Uri.encode(operator)}&msisdn=${android.net.Uri.encode(msisdn)}"
     }
+    object Widgets : NavDest("widgets", "Widgets", Icons.Default.Widgets)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -927,28 +970,38 @@ fun IPDialApp(
         }
     }
 
-    // Route system dialer/view intents (tel:, voicemail:, CALL_BUTTON, call log shortcut, PROCESS_TEXT).
+    // Route system dialer/view/widget intents (tel:, voicemail:, CALL_BUTTON, call log shortcut, PROCESS_TEXT, widgets).
     LaunchedEffect(tabNavRequest) {
         val req = tabNavRequest ?: return@LaunchedEffect
         appliedLaunchTab = true
         showMenuBottomSheet = false
         val targetRoute = req.first
-        val targetPage = when (targetRoute) {
-            NavDest.Keypad.route -> 1
-            NavDest.Contacts.route -> 2
-            NavDest.Balance.route -> 3
-            else -> 0
-        }
-        if (currentRoute != targetRoute) {
-            navController.navigate(targetRoute) {
-                popUpTo(navController.graph.findStartDestination().id) {
-                    inclusive = true
+        val isPagerTab = targetRoute == NavDest.Home.route ||
+            targetRoute == NavDest.Keypad.route ||
+            targetRoute == NavDest.Contacts.route ||
+            targetRoute == NavDest.Balance.route
+        if (isPagerTab) {
+            val targetPage = when (targetRoute) {
+                NavDest.Keypad.route -> 1
+                NavDest.Contacts.route -> 2
+                NavDest.Balance.route -> 3
+                else -> 0
+            }
+            if (currentRoute != targetRoute) {
+                navController.navigate(targetRoute) {
+                    popUpTo(navController.graph.findStartDestination().id) {
+                        inclusive = true
+                    }
+                    launchSingleTop = true
                 }
+            }
+            if (pagerState.currentPage != targetPage) {
+                pagerState.scrollToPage(targetPage)
+            }
+        } else {
+            navController.navigate(targetRoute) {
                 launchSingleTop = true
             }
-        }
-        if (pagerState.currentPage != targetPage) {
-            pagerState.scrollToPage(targetPage)
         }
         onTabNavHandled()
     }
@@ -1421,6 +1474,17 @@ fun MainPagerScreen(
                     },
                     onOpenStats = { contactId, number, title ->
                         navController.navigate(NavDest.CallStats.route(contactId, number, title))
+                    },
+                    onScheduleCall = { name, number, lineId, lineLabel ->
+                        navController.navigate(
+                            NavDest.CallScheduler.route(
+                                name = name,
+                                number = number,
+                                lineId = lineId,
+                                lineLabel = lineLabel,
+                                openEditor = true
+                            )
+                        )
                     }
                 )
                 1 -> DialpadScreen(
@@ -1504,8 +1568,15 @@ fun AppNavHost(
                 onNavigateToAbout = { navController.navigate(NavDest.About.route) },
                 onNavigateToServerInspector = { navController.navigate(NavDest.ServerInspector.route) },
                 onNavigateToBackup = { navController.navigate(NavDest.Backup.route) },
-                onNavigateToTrueName = { navController.navigate(NavDest.TrueName.route) }
+                onNavigateToTrueName = { navController.navigate(NavDest.TrueName.route) },
+                onNavigateToWidgets = { navController.navigate(NavDest.Widgets.route) }
             ) 
+        }
+        composable(NavDest.Widgets.route) {
+            WidgetsScreen(
+                vm = vm,
+                onBack = { navController.popBackStack() }
+            )
         }
         composable(NavDest.TrueName.route) {
             TrueNameScreen(
@@ -1519,10 +1590,29 @@ fun AppNavHost(
                 onBack = { navController.popBackStack() }
             )
         }
-        composable(NavDest.CallScheduler.route) {
+        composable(
+            route = NavDest.CallScheduler.route,
+            arguments = listOf(
+                navArgument("name") { type = NavType.StringType; defaultValue = "" },
+                navArgument("number") { type = NavType.StringType; defaultValue = "" },
+                navArgument("lineId") { type = NavType.StringType; defaultValue = "" },
+                navArgument("lineLabel") { type = NavType.StringType; defaultValue = "" },
+                navArgument("openEditor") { type = NavType.BoolType; defaultValue = false }
+            )
+        ) { backStackEntry ->
+            val name = android.net.Uri.decode(backStackEntry.arguments?.getString("name").orEmpty())
+            val number = android.net.Uri.decode(backStackEntry.arguments?.getString("number").orEmpty())
+            val lineId = android.net.Uri.decode(backStackEntry.arguments?.getString("lineId").orEmpty())
+            val lineLabel = android.net.Uri.decode(backStackEntry.arguments?.getString("lineLabel").orEmpty())
+            val openEditor = backStackEntry.arguments?.getBoolean("openEditor") ?: false
             CallSchedulerScreen(
                 vm = vm,
-                onBack = { navController.popBackStack() }
+                onBack = { navController.popBackStack() },
+                initialPrefillName = name,
+                initialPrefillNumber = number,
+                initialPrefillLineId = lineId,
+                initialPrefillLineLabel = lineLabel,
+                autoOpenEditor = openEditor
             )
         }
         composable(NavDest.ThemeSettings.route) {
