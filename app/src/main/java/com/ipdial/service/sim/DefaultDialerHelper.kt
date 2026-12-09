@@ -3,11 +3,18 @@ package com.ipdial.service.sim
 import android.app.role.RoleManager
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import android.telecom.TelecomManager
 
 object DefaultDialerHelper {
+
+    private val trustedStoreInstallers = setOf(
+        "com.android.vending",
+        "com.amazon.venezia",
+        "com.sec.android.app.samsungapps"
+    )
 
     fun isDefaultDialer(context: Context): Boolean {
         val tm = context.getSystemService(Context.TELECOM_SERVICE) as? TelecomManager
@@ -18,6 +25,52 @@ object DefaultDialerHelper {
         } else {
             isTelecomDefault
         }
+    }
+
+    fun getInstallerPackageName(context: Context): String? {
+        return try {
+            val pm = context.packageManager
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                pm.getInstallSourceInfo(context.packageName).installingPackageName
+            } else {
+                @Suppress("DEPRECATION")
+                pm.getInstallerPackageName(context.packageName)
+            }
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    /**
+     * Android 13+ blocks sensitive roles such as ROLE_DIALER for sideloaded APKs
+     * ("Restricted setting — For your security, this setting is currently unavailable")
+     * until the user opens App Info -> ⋮ -> "Allow restricted settings".
+     */
+    fun isRestrictedSettingsLikely(context: Context): Boolean =
+        isRestrictedSettingsLikelyForInstaller(
+            sdkInt = Build.VERSION.SDK_INT,
+            isDefaultDialer = isDefaultDialer(context),
+            installerPackageName = getInstallerPackageName(context)
+        )
+
+    fun isRestrictedSettingsLikelyForInstaller(
+        sdkInt: Int,
+        isDefaultDialer: Boolean,
+        installerPackageName: String?
+    ): Boolean {
+        if (isDefaultDialer || sdkInt < Build.VERSION_CODES.TIRAMISU) return false
+        val normalized = installerPackageName?.trim()?.lowercase()
+        return normalized.isNullOrBlank() || normalized !in trustedStoreInstallers
+    }
+
+    fun createAppDetailsIntent(context: Context): Intent =
+        Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+            data = Uri.fromParts("package", context.packageName, null)
+        }
+
+    fun createDefaultAppsSettingsIntent(context: Context): Intent? {
+        val intent = Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS)
+        return if (intent.resolveActivity(context.packageManager) != null) intent else null
     }
 
     fun createRequestDefaultDialerIntent(context: Context): Intent? {
@@ -52,3 +105,4 @@ object DefaultDialerHelper {
         }
     }
 }
+

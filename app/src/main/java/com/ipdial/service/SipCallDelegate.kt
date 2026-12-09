@@ -489,17 +489,19 @@ class SipCallDelegate(
                 return
             }
 
+            val currentCallId = try { getId() } catch (_: Throwable) { -1 }
             try {
                 if (audioManager.mode != AudioManager.MODE_IN_COMMUNICATION) {
                     audioManager.mode = AudioManager.MODE_IN_COMMUNICATION
                 }
-                audioManager.isMicrophoneMute = false
+                val legMuted = (currentCallId >= 0 && SipEngine.sipLegs[currentCallId]?.isMuted == true) ||
+                    SipEngine.callSession.value?.isMuted == true
+                audioManager.isMicrophoneMute = legMuted
                 SipEngine.audioRouter?.requestAudioFocus()
             } catch (e: Throwable) {
                 log("Audio setup failed in onCallMediaState: ${e.message}", true)
             }
 
-            val currentCallId = try { getId() } catch (_: Throwable) { -1 }
             log("onCallMediaState: callId=$currentCallId state=${ci.stateText} mediaCount=${ci.media.size}", false)
 
             val adm = endpoint()?.audDevManager()

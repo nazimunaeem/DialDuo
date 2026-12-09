@@ -38,6 +38,7 @@ class SipService : Service() {
                 Log.w("SipService", "Cannot start SIP service: RECORD_AUDIO permission not granted")
                 return
             }
+            SipKeepAliveScheduler.setExplicitlyStopped(context, false)
             val intent = Intent(context, SipService::class.java).apply {
                 action = ACTION_START
                 if (delayStartForeground) {
@@ -61,6 +62,42 @@ class SipService : Service() {
                         Log.e("SipService", "Unable to start SIP service", fallbackError)
                     }
                 }
+            }
+        }
+
+        fun stopExplicitly(context: Context) {
+            SipKeepAliveScheduler.setExplicitlyStopped(context, true)
+            SipKeepAliveScheduler.sync(context, enabled = false)
+            try {
+                context.stopService(Intent(context, SipService::class.java))
+            } catch (e: Exception) {
+                Log.w("SipService", "stopExplicitly stopService warning: ${e.message}")
+            }
+        }
+
+        fun pokeKeepAlive(context: Context) {
+            if (SipKeepAliveScheduler.isExplicitlyStopped(context)) return
+            if (androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.RECORD_AUDIO) !=
+                android.content.pm.PackageManager.PERMISSION_GRANTED
+            ) {
+                return
+            }
+            val delayFg = !com.ipdial.AppState.isForeground && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+            val intent = Intent(context, SipService::class.java).apply {
+                action = ACTION_KEEPALIVE_TICK
+                if (delayFg) {
+                    putExtra("delayStartForeground", true)
+                }
+            }
+            try {
+                if (delayFg) {
+                    context.startService(intent)
+                } else {
+                    context.startForegroundService(intent)
+                }
+            } catch (e: Exception) {
+                Log.d("SipService", "pokeKeepAlive start deferred (${e.message}), refreshing active engine directly")
+                SipEngine.ensureKeepAliveRefresh("background alarm")
             }
         }
 
@@ -104,6 +141,19 @@ class SipService : Service() {
             }
         }
 
+        fun syncCallNotification(context: Context) {
+            val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? android.app.NotificationManager
+            if (!SipEngine.hasAnyLiveSipCall()) {
+                try { nm?.cancel(NOTIF_ID_ONGOING_CALL) } catch (_: Throwable) {}
+            }
+            val intent = Intent(context, SipService::class.java).apply {
+                action = "ACTION_SYNC_CALL_NOTIFICATION"
+            }
+            try {
+                context.startService(intent)
+            } catch (_: Throwable) {}
+        }
+
         fun silenceRinger(context: Context) {
             val intent = Intent(context, SipService::class.java).apply {
                 action = ACTION_SILENCE_RINGER
@@ -139,7 +189,10 @@ class SipService : Service() {
     private var defaultNetworkCallback: ConnectivityManager.NetworkCallback? = null
     private var wakeLockRenewalJob: kotlinx.coroutines.Job? = null
     @Volatile private var lastForegroundSignature: String? = null
+    @Volatile private var lastForegroundMode: SipForegroundPolicy.ForegroundMode? = null
     @Volatile private var latestBalanceSummary: ServiceNotificationBalanceSummary? = null
+    @Volatile private var isExplicitStop = false
+    @Volatile private var lastKeepAliveRefreshAtMs = 0L
 
     private lateinit var wakeLockManager: SipWakeLockManager
     private lateinit var ringtonePlayer: SipRingtonePlayer
@@ -398,6 +451,12 @@ class SipService : Service() {
                 delay(10_000)
                 try {
                     SipEngine.nullSessionIfStale()
+                    if (SipEngine.callSession.value == null &&
+                        lastForegroundMode == SipForegroundPolicy.ForegroundMode.ACTIVE_CALL
+                    ) {
+                        cancelSipIncomingNotification(this@SipService)
+                        syncForegroundNotificationAndType(null, force = true)
+                    }
                 } catch (_: Throwable) {}
             }
         }
@@ -742,11 +801,17 @@ class SipService : Service() {
                     val cause = CallHangupResolver.resolveDisconnectCause(session)
                     SipEngine.hangupCall(callId)
                     SipConnectionService.disconnectCall(callId, cause)
+                    scheduleFallbackSipNotificationReset()
                 }
                 cancelIncomingNotification(this)
+                syncForegroundNotificationAndType(null, force = true)
             }
             "ACTION_STOP_BANNER" -> {
                 cancelIncomingNotification(this)
+                syncForegroundNotificationAndType(SipEngine.callSession.value, force = true)
+            }
+            "ACTION_SYNC_CALL_NOTIFICATION" -> {
+                syncForegroundNotificationAndType(SipEngine.callSession.value, force = true)
             }
             ACTION_SILENCE_RINGER -> {
                 Log.d("SipService", "ACTION_SILENCE_RINGER: silencing ringtone and vibration")
@@ -768,6 +833,7 @@ class SipService : Service() {
                 val callId = intent.getIntExtra("callId", -1)
                 if (SipEngine.callSession.value == null && com.ipdial.service.sim.SimCallManager.hasActiveCall()) {
                     com.ipdial.service.sim.SimCallManager.hangup()
+                    cancelIncomingNotification(this)
                 } else {
                     val session = SipEngine.callSession.value
                     val conf = SipEngine.sipConferenceState.value
@@ -781,6 +847,31 @@ class SipService : Service() {
                             SipConnectionService.disconnectCall(id, cause)
                         }
                     }
+                    if (!SipEngine.hasAnyLiveSipCall()) {
+                        SipEngine.forceClearCallSession()
+                        cancelSipIncomingNotification(this)
+                        syncForegroundNotificationAndType(null, force = true)
+                    } else {
+                        scheduleFallbackSipNotificationReset()
+                    }
+                }
+            }
+            ACTION_START -> {
+                isExplicitStop = false
+                SipKeepAliveScheduler.setExplicitlyStopped(this, false)
+            }
+            ACTION_KEEPALIVE_TICK -> {
+                if (::wakeLockManager.isInitialized) {
+                    wakeLockManager.acquireRegistrationWakeLock(timeoutMs = 12_000L)
+                }
+                scope.launch(Dispatchers.IO) {
+                    val now = System.currentTimeMillis()
+                    if (SipKeepAlivePolicy.shouldTriggerProactiveRefresh(lastKeepAliveRefreshAtMs, now)) {
+                        lastKeepAliveRefreshAtMs = now
+                        SipEngine.ensureKeepAliveRefresh("doze keepalive")
+                    }
+                    checkAndHealRegistrationsNow("doze keepalive")
+                    syncKeepAliveScheduleFromState()
                 }
             }
             ACTION_CHECK_REGISTRATION -> {
@@ -798,7 +889,12 @@ class SipService : Service() {
                     }
                 }
             }
-            ACTION_STOP -> stopSelf()
+            ACTION_STOP -> {
+                isExplicitStop = true
+                SipKeepAliveScheduler.setExplicitlyStopped(this, true)
+                SipKeepAliveScheduler.sync(this, enabled = false)
+                stopSelf()
+            }
             ACTION_TEST_CALL -> {
                 val number = intent.getStringExtra("number") ?: "123"
                 scope.launch {
@@ -887,6 +983,26 @@ class SipService : Service() {
                         }
                     }
                 }
+                val hasEnabled = accounts.any { it.isEnabled }
+                val hasRegistered = accounts.any { it.isEnabled && it.regStatus == RegStatus.REGISTERED }
+                val hasActiveCall = SipEngine.callSession.value != null &&
+                    SipEngine.callSession.value?.state != CallState.DISCONNECTED
+                val hasMic = checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) ==
+                    android.content.pm.PackageManager.PERMISSION_GRANTED
+                val shouldSchedule = SipKeepAlivePolicy.shouldScheduleBackgroundKeepAlive(
+                    hasEnabledAccounts = hasEnabled,
+                    isExplicitStop = isExplicitStop || SipKeepAliveScheduler.isExplicitlyStopped(this@SipService),
+                    hasRecordAudioPermission = hasMic
+                )
+                SipKeepAliveScheduler.sync(
+                    context = this@SipService,
+                    enabled = shouldSchedule,
+                    intervalMs = SipKeepAlivePolicy.computeWakeIntervalMs(
+                        hasActiveCall = hasActiveCall,
+                        hasRegisteredAccount = hasRegistered,
+                        isConnected = hasNet
+                    )
+                )
             }
         }
 
@@ -1030,12 +1146,43 @@ class SipService : Service() {
             while (true) {
                 delay(25_000)
                 try {
+                    val now = System.currentTimeMillis()
+                    if (isConnected &&
+                        activeConfigs.values.any { it.isEnabled } &&
+                        SipKeepAlivePolicy.shouldTriggerProactiveRefresh(lastKeepAliveRefreshAtMs, now)
+                    ) {
+                        lastKeepAliveRefreshAtMs = now
+                        SipEngine.ensureKeepAliveRefresh("periodic keep-alive")
+                    }
                     checkAndHealRegistrationsNow("keep-alive")
                 } catch (e: Exception) {
                     Log.e("SipService", "Keep-alive loop error", e)
                 }
             }
         }
+    }
+
+    private fun syncKeepAliveScheduleFromState() {
+        val hasEnabled = activeConfigs.values.any { it.isEnabled }
+        val hasRegistered = activeConfigs.values.any { it.isEnabled && it.regStatus == RegStatus.REGISTERED }
+        val hasActiveCall = SipEngine.callSession.value != null &&
+            SipEngine.callSession.value?.state != CallState.DISCONNECTED
+        val hasMic = checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) ==
+            android.content.pm.PackageManager.PERMISSION_GRANTED
+        val shouldSchedule = SipKeepAlivePolicy.shouldScheduleBackgroundKeepAlive(
+            hasEnabledAccounts = hasEnabled,
+            isExplicitStop = isExplicitStop || SipKeepAliveScheduler.isExplicitlyStopped(this),
+            hasRecordAudioPermission = hasMic
+        )
+        SipKeepAliveScheduler.sync(
+            context = this,
+            enabled = shouldSchedule,
+            intervalMs = SipKeepAlivePolicy.computeWakeIntervalMs(
+                hasActiveCall = hasActiveCall,
+                hasRegisteredAccount = hasRegistered,
+                isConnected = isConnected
+            )
+        )
     }
 
     private suspend fun retrySingleAccountNow(accountId: String) {
@@ -1294,7 +1441,7 @@ class SipService : Service() {
                     autoRecordedCallId = -1
                     vibratedForCallId = -1
 
-                    syncForegroundNotificationAndType(null)
+                    syncForegroundNotificationAndType(null, force = true)
                 } else {
                     val stateChanged = session.state != lastSession?.state
                     val speakerChanged = session.isSpeaker != lastSession?.isSpeaker
@@ -1383,14 +1530,26 @@ class SipService : Service() {
                             applyActiveCallProgress(session, stateChanged, speakerChanged)
                             IncomingCallPresentationHelper.launchCallActivityIfPolicyAllows(this@SipService, session)
                         }
-                        else -> {
-                            if (speakerChanged) {
-                                audioRouter.routeAudioToDefault()
-                            }
-                            updateSipProximityWakeLock(session)
+                        CallState.DISCONNECTED, CallState.IDLE -> {
+                            ringtonePlayer.stopRingtone()
+                            stopCallWakeLockRenewal()
+                            wakeLockManager.releaseCallWakeLocks()
+                            cancelSipIncomingNotification(this@SipService)
+                            syncForegroundNotificationAndType(session, force = true)
                         }
                     }
                 }
+            }
+        }
+    }
+
+    private fun scheduleFallbackSipNotificationReset() {
+        scope.launch {
+            delay(650)
+            if (!SipEngine.hasAnyLiveSipCall()) {
+                SipEngine.forceClearCallSession()
+                cancelSipIncomingNotification(this@SipService)
+                syncForegroundNotificationAndType(null, force = true)
             }
         }
     }
@@ -1510,6 +1669,7 @@ class SipService : Service() {
         force: Boolean = false
     ): Boolean {
         val mode = SipForegroundPolicy.resolveForegroundMode(session)
+        val notifId = SipForegroundPolicy.resolveForegroundNotificationId(mode)
         val primaryType = SipForegroundPolicy.resolveForegroundServiceType(mode, Build.VERSION.SDK_INT)
         val fallbackType = SipForegroundPolicy.resolveFallbackForegroundServiceType(mode, Build.VERSION.SDK_INT)
         val balanceSummary = latestBalanceSummary
@@ -1526,10 +1686,10 @@ class SipService : Service() {
             val confSig = confState?.let {
                 "${it.isInConference}|${it.conferenceParticipants.size}|${it.secondaryHeldLeg?.callId}|${it.callWaitingLeg?.callId}"
             }.orEmpty()
-            "$mode|$primaryType|${session.callId}|${session.state}|${session.isOnHold}|${session.remoteDisplayName}|${session.participantCount}|$confSig"
+            "$mode|$notifId|$primaryType|${session.callId}|${session.state}|${session.isOnHold}|${session.remoteDisplayName}|${session.participantCount}|$confSig"
         } else {
             val balSig = balanceSummary?.let { "${it.collapsedText}|${it.expandedLines.joinToString("\n")}" }.orEmpty()
-            "$mode|$primaryType|$balSig"
+            "$mode|$notifId|$primaryType|$balSig"
         }
         if (!force && signature == lastForegroundSignature) return true
 
@@ -1539,50 +1699,80 @@ class SipService : Service() {
             buildServiceNotification(this, balanceSummary)
         }
 
-        val promoted = startForegroundCompat(notification, primaryType)
-        if (promoted) {
-            lastForegroundSignature = signature
-            return true
-        }
-
-        if (fallbackType != null && startForegroundCompat(notification, fallbackType)) {
-            lastForegroundSignature = "$mode|$fallbackType|${session?.callId}|${session?.state}"
-            return true
-        }
-
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            try {
-                startForeground(NOTIF_ID_SERVICE, notification)
-                lastForegroundSignature = "$mode|legacy|${session?.callId}|${session?.state}"
-                return true
+        val previousMode = lastForegroundMode
+        val promoted = startForegroundCompat(notification, primaryType, notifId)
+            || (fallbackType != null && startForegroundCompat(notification, fallbackType, notifId))
+            || (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE && try {
+                startForeground(notifId, notification)
+                true
             } catch (e: Exception) {
                 Log.e("SipService", "Absolute FGS update failure", e)
+                false
+            })
+
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? android.app.NotificationManager
+        if (promoted) {
+            lastForegroundSignature = signature
+            lastForegroundMode = mode
+            if (mode != SipForegroundPolicy.ForegroundMode.ACTIVE_CALL) {
+                try { nm?.cancel(NOTIF_ID_ONGOING_CALL) } catch (_: Throwable) {}
+                if (!com.ipdial.service.sim.SimCallManager.hasActiveCall()) {
+                    try { nm?.cancel(NOTIF_ID_INCOMING) } catch (_: Throwable) {}
+                }
             }
+            return true
+        }
+
+        // If transitioning out of an active call and FGS type downgrade was blocked in background,
+        // still ensure the ongoing CallStyle notification is dismissed rather than left stuck.
+        if (mode != SipForegroundPolicy.ForegroundMode.ACTIVE_CALL &&
+            previousMode == SipForegroundPolicy.ForegroundMode.ACTIVE_CALL
+        ) {
+            try {
+                androidx.core.app.ServiceCompat.stopForeground(
+                    this,
+                    androidx.core.app.ServiceCompat.STOP_FOREGROUND_REMOVE
+                )
+            } catch (_: Throwable) {}
+            try { nm?.cancel(NOTIF_ID_ONGOING_CALL) } catch (_: Throwable) {}
+            try { nm?.notify(NOTIF_ID_SERVICE, notification) } catch (_: Throwable) {}
+            lastForegroundMode = mode
+            lastForegroundSignature = signature
         }
         return false
     }
 
-    private fun startForegroundCompat(notification: android.app.Notification, fgsType: Int): Boolean {
+    private fun startForegroundCompat(
+        notification: android.app.Notification,
+        fgsType: Int,
+        notifId: Int = NOTIF_ID_SERVICE
+    ): Boolean {
         return try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 androidx.core.app.ServiceCompat.startForeground(
                     this,
-                    NOTIF_ID_SERVICE,
+                    notifId,
                     notification,
                     fgsType
                 )
             } else {
-                startForeground(NOTIF_ID_SERVICE, notification)
+                startForeground(notifId, notification)
             }
-            Log.d("SipService", "FGS updated to type=$fgsType")
+            Log.d("SipService", "FGS updated notifId=$notifId to type=$fgsType")
             true
         } catch (e: Throwable) {
-            Log.w("SipService", "Failed FGS promotion for type=$fgsType: ${e.message}")
+            Log.w("SipService", "Failed FGS promotion notifId=$notifId type=$fgsType: ${e.message}")
             false
         }
     }
 
     override fun onDestroy() {
+        if (!isExplicitStop &&
+            !SipKeepAliveScheduler.isExplicitlyStopped(this) &&
+            activeConfigs.values.any { it.isEnabled }
+        ) {
+            SipKeepAliveScheduler.scheduleNextAlarm(this, SipKeepAlivePolicy.MIN_WAKE_INTERVAL_MS)
+        }
         defaultNetworkCallback?.let { cb ->
             try {
                 val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
@@ -1615,6 +1805,12 @@ class SipService : Service() {
         // to continue receiving calls (this is a VoIP app).
         // But if the app was explicitly exited via the Exit button,
         // the service is stopped before this is called.
+        if (!isExplicitStop &&
+            !SipKeepAliveScheduler.isExplicitlyStopped(this) &&
+            activeConfigs.values.any { it.isEnabled }
+        ) {
+            SipKeepAliveScheduler.scheduleNextAlarm(this, SipKeepAlivePolicy.MIN_WAKE_INTERVAL_MS)
+        }
         super.onTaskRemoved(rootIntent)
     }
 

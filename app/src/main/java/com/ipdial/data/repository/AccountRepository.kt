@@ -70,6 +70,8 @@ class AccountRepository(private val context: Context) {
     private val fontSizeKey = stringPreferencesKey("font_size_multiplier")
     private val appIconKey = stringPreferencesKey("app_icon_alias")
     private val keypadDesignKey = stringPreferencesKey("keypad_design")
+    private val dialpadTransparencyKey = floatPreferencesKey("dialpad_transparency")
+    private val dialpadHeightScaleKey = floatPreferencesKey("dialpad_height_scale")
     private val incomingCallModeKey = stringPreferencesKey("incoming_call_mode")
     private val inCallStyleKey = stringPreferencesKey("in_call_style")
     private val defaultDomainKey = stringPreferencesKey("default_domain")
@@ -246,6 +248,35 @@ class AccountRepository(private val context: Context) {
         KeypadDesign.Rounded
     }
 
+    val dialpadTransparency: Flow<Float> = context.dataStore.data.map { prefs ->
+        val defaultT = com.ipdial.ui.screens.dialpad.DEFAULT_DIALPAD_TRANSPARENCY
+        val value = (prefs[dialpadTransparencyKey] ?: defaultT).coerceIn(0f, 1f)
+        mirrorStringSync("dialpad_transparency", value.toString())
+        value
+    }
+
+    fun getDialpadTransparencySync(): Float {
+        val defaultT = com.ipdial.ui.screens.dialpad.DEFAULT_DIALPAD_TRANSPARENCY
+        return (syncPrefs.getString("dialpad_transparency", defaultT.toString())?.toFloatOrNull() ?: defaultT)
+            .coerceIn(0f, 1f)
+    }
+
+    val dialpadHeightScale: Flow<Float> = context.dataStore.data.map { prefs ->
+        val value = (prefs[dialpadHeightScaleKey] ?: 1.0f).coerceIn(0.75f, 1.25f)
+        mirrorStringSync("dialpad_height_scale", value.toString())
+        value
+    }
+
+    fun getDialpadHeightScaleSync(): Float =
+        (syncPrefs.getString("dialpad_height_scale", "1.0")?.toFloatOrNull() ?: 1.0f).coerceIn(0.75f, 1.25f)
+
+    fun getDefaultDialerPromptShownSync(): Boolean =
+        syncPrefs.getBoolean("default_dialer_prompt_shown", false)
+
+    fun markDefaultDialerPromptShownSync() {
+        mirrorBooleanSync("default_dialer_prompt_shown", true)
+    }
+
     fun getIncomingCallModeSync(): IncomingCallMode = try {
         IncomingCallMode.valueOf(syncPrefs.getString("incoming_call_mode", IncomingCallMode.Slider.name) ?: IncomingCallMode.Slider.name)
     } catch (_: Exception) {
@@ -285,7 +316,11 @@ class AccountRepository(private val context: Context) {
 
     val recordingCounter: Flow<Int> = context.dataStore.data.map { it[recordingCounterKey] ?: 0 }
     val batteryNoticeShown: Flow<Boolean> = context.dataStore.data.map { it[batteryNoticeShownKey] ?: false }
-    val defaultDialerPromptShown: Flow<Boolean> = context.dataStore.data.map { it[defaultDialerPromptShownKey] ?: false }
+    val defaultDialerPromptShown: Flow<Boolean> = context.dataStore.data.map {
+        val shown = it[defaultDialerPromptShownKey] ?: false
+        mirrorBooleanSync("default_dialer_prompt_shown", shown)
+        shown
+    }
     val globalNoiseCancellation: Flow<Boolean> = context.dataStore.data.map { prefs -> prefs[globalNoiseCancellationKey] ?: true }
     val globalEcEnabled: Flow<Boolean> = context.dataStore.data.map { prefs -> prefs[globalEcEnabledKey] ?: true }
     val globalNsEnabled: Flow<Boolean> = context.dataStore.data.map { prefs -> prefs[globalNsEnabledKey] ?: true }
@@ -803,6 +838,16 @@ class AccountRepository(private val context: Context) {
         mirrorStringSync("keypad_design", design.name)
         context.dataStore.edit { it[keypadDesignKey] = design.name }
     }
+    suspend fun setDialpadTransparency(value: Float) {
+        val clamped = value.coerceIn(0f, 1f)
+        mirrorStringSync("dialpad_transparency", clamped.toString())
+        context.dataStore.edit { it[dialpadTransparencyKey] = clamped }
+    }
+    suspend fun setDialpadHeightScale(value: Float) {
+        val clamped = value.coerceIn(0.75f, 1.25f)
+        mirrorStringSync("dialpad_height_scale", clamped.toString())
+        context.dataStore.edit { it[dialpadHeightScaleKey] = clamped }
+    }
     suspend fun setIncomingCallMode(mode: IncomingCallMode) {
         mirrorStringSync("incoming_call_mode", mode.name)
         context.dataStore.edit { it[incomingCallModeKey] = mode.name }
@@ -819,7 +864,10 @@ class AccountRepository(private val context: Context) {
     suspend fun setDeviceId(id: String) = context.dataStore.edit { it[deviceIdKey] = id }
     suspend fun setRecordingCounter(counter: Int) = context.dataStore.edit { it[recordingCounterKey] = counter }
     suspend fun setBatteryNoticeShown(shown: Boolean) = context.dataStore.edit { it[batteryNoticeShownKey] = shown }
-    suspend fun setDefaultDialerPromptShown(shown: Boolean) = context.dataStore.edit { it[defaultDialerPromptShownKey] = shown }
+    suspend fun setDefaultDialerPromptShown(shown: Boolean) {
+        mirrorBooleanSync("default_dialer_prompt_shown", shown)
+        context.dataStore.edit { it[defaultDialerPromptShownKey] = shown }
+    }
     suspend fun setAutoRecordEnabled(enabled: Boolean) = context.dataStore.edit { it[autoRecordKey] = enabled }
     suspend fun setGlobalNoiseCancellation(enabled: Boolean) = context.dataStore.edit { it[globalNoiseCancellationKey] = enabled }
     suspend fun setGlobalEcEnabled(enabled: Boolean) = context.dataStore.edit { it[globalEcEnabledKey] = enabled }
@@ -861,12 +909,18 @@ class AccountRepository(private val context: Context) {
     }
 
     suspend fun resetSettings() {
+        val preserveDialerShown = getDefaultDialerPromptShownSync()
         syncPrefs.edit().clear().apply()
+        if (preserveDialerShown) {
+            mirrorBooleanSync("default_dialer_prompt_shown", true)
+        }
         context.dataStore.edit { prefs ->
             prefs.remove(themeKey)
             prefs.remove(fontSizeKey)
             prefs.remove(appIconKey)
             prefs.remove(keypadDesignKey)
+            prefs.remove(dialpadTransparencyKey)
+            prefs.remove(dialpadHeightScaleKey)
             prefs.remove(incomingCallModeKey)
             prefs.remove(inCallStyleKey)
             prefs.remove(defaultDomainKey)
@@ -960,6 +1014,8 @@ class AccountRepository(private val context: Context) {
             addProperty("fontSizeMultiplier", prefs[fontSizeKey]?.toFloatOrNull()?.toDouble() ?: 1.0)
             addProperty("appIconAlias", prefs[appIconKey] ?: "Default")
             addProperty("keypadDesign", prefs[keypadDesignKey] ?: KeypadDesign.Rounded.name)
+            addProperty("dialpadTransparency", (prefs[dialpadTransparencyKey] ?: com.ipdial.ui.screens.dialpad.DEFAULT_DIALPAD_TRANSPARENCY).toDouble())
+            addProperty("dialpadHeightScale", (prefs[dialpadHeightScaleKey] ?: 1.0f).toDouble())
             addProperty("incomingCallMode", prefs[incomingCallModeKey] ?: IncomingCallMode.Slider.name)
             addProperty("inCallStyle", prefs[inCallStyleKey] ?: InCallStyle.Classic.name)
             addProperty("defaultDomain", prefs[defaultDomainKey] ?: "103.129.202.202")
@@ -1021,6 +1077,18 @@ class AccountRepository(private val context: Context) {
                     prefs[keypadDesignKey] = design.name
                     mirrorStringSync("keypad_design", design.name)
                 }
+            }
+            if (json.has("dialpadTransparency")) {
+                val value = runCatching { json.get("dialpadTransparency").asFloat }.getOrDefault(0f)
+                    .coerceIn(0f, 1f)
+                prefs[dialpadTransparencyKey] = value
+                mirrorStringSync("dialpad_transparency", value.toString())
+            }
+            if (json.has("dialpadHeightScale")) {
+                val value = runCatching { json.get("dialpadHeightScale").asFloat }.getOrDefault(1.0f)
+                    .coerceIn(0.75f, 1.25f)
+                prefs[dialpadHeightScaleKey] = value
+                mirrorStringSync("dialpad_height_scale", value.toString())
             }
             if (json.has("incomingCallMode")) {
                 val mode = runCatching { IncomingCallMode.valueOf(str("incomingCallMode")) }.getOrNull()

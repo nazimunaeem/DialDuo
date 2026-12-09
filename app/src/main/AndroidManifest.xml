@@ -270,12 +270,19 @@
             android:name=".data.scheduler.ScheduledCallReceiver"
             android:exported="false" />
 
-        <!-- Boot receiver to restart SIP registration and reschedule calls -->
+        <!-- Doze-safe periodic SIP keep-alive alarm receiver -->
+        <receiver
+            android:name=".service.SipKeepAliveReceiver"
+            android:exported="false" />
+
+        <!-- Boot and app-update receiver to restart SIP registration and reschedule calls -->
         <receiver
             android:name=".service.BootReceiver"
             android:exported="true">
             <intent-filter android:priority="1000">
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.LOCKED_BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
                 <action android:name="android.intent.action.QUICKBOOT_POWERON" />
             </intent-filter>
         </receiver>

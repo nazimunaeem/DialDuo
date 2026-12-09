@@ -44,10 +44,30 @@ class SipForegroundPolicyTest {
             )
         )
         assertEquals(
+            SipForegroundPolicy.ForegroundMode.IDLE,
+            SipForegroundPolicy.resolveForegroundMode(CallSession(callId = 7, state = CallState.IDLE))
+        )
+        assertEquals(
             SipForegroundPolicy.ForegroundMode.ACTIVE_CALL,
             SipForegroundPolicy.resolveForegroundMode(
                 CallSession(callId = 6, direction = CallDirection.INCOMING, state = CallState.CONFIRMED)
             )
+        )
+    }
+
+    @Test
+    fun resolveForegroundNotificationId_usesDedicatedIdForActiveCallsAndServiceIdOtherwise() {
+        assertEquals(
+            NOTIF_ID_ONGOING_CALL,
+            SipForegroundPolicy.resolveForegroundNotificationId(SipForegroundPolicy.ForegroundMode.ACTIVE_CALL)
+        )
+        assertEquals(
+            NOTIF_ID_SERVICE,
+            SipForegroundPolicy.resolveForegroundNotificationId(SipForegroundPolicy.ForegroundMode.IDLE)
+        )
+        assertEquals(
+            NOTIF_ID_SERVICE,
+            SipForegroundPolicy.resolveForegroundNotificationId(SipForegroundPolicy.ForegroundMode.INCOMING_RINGING)
         )
     }
 

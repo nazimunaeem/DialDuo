@@ -22,6 +22,23 @@ class SipConnectionService : ConnectionService() {
             activeConnections.remove(callId)
         }
 
+        fun syncHoldState(callId: Int, onHold: Boolean) {
+            val conn = activeConnections[callId] ?: return
+            if (conn.isDestroyed) return
+            android.os.Handler(android.os.Looper.getMainLooper()).post {
+                if (conn.isDestroyed) return@post
+                try {
+                    if (onHold && conn.state != Connection.STATE_HOLDING) {
+                        conn.setOnHold()
+                    } else if (!onHold && conn.state == Connection.STATE_HOLDING) {
+                        conn.setActive()
+                    }
+                } catch (e: Throwable) {
+                    Log.w(TAG, "syncHoldState($callId, $onHold) failed: ${e.message}")
+                }
+            }
+        }
+
         /**
          * Idempotent teardown: setDisconnected + destroy + remove, but only once per callId.
          * Safe against Telecom framework re-delivering the connection lifecycle after
@@ -378,8 +395,11 @@ class SipConnection(private val appContext: android.content.Context) : Connectio
         Log.d("SipConnection", "onHold(id=$callId)")
         com.ipdial.util.SipLogger.log("SipConnection", "onHold called for callId=$callId")
         setOnHold()
-        connectionScope.launch {
-            SipAudioController.holdCall(true)
+        val alreadyOnHold = callId >= 0 && SipEngine.sipLegs[callId]?.isOnHold == true
+        if (!alreadyOnHold) {
+            connectionScope.launch {
+                SipAudioController.holdCall(true)
+            }
         }
     }
 
@@ -387,8 +407,11 @@ class SipConnection(private val appContext: android.content.Context) : Connectio
         Log.d("SipConnection", "onUnhold(id=$callId)")
         com.ipdial.util.SipLogger.log("SipConnection", "onUnhold called for callId=$callId")
         setActive()
-        connectionScope.launch {
-            SipAudioController.holdCall(false)
+        val alreadyActive = callId >= 0 && SipEngine.sipLegs[callId]?.isOnHold == false
+        if (!alreadyActive) {
+            connectionScope.launch {
+                SipAudioController.holdCall(false)
+            }
         }
     }
 

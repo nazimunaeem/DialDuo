@@ -43,7 +43,7 @@ class ScheduledCallAlertService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == ACTION_STOP_ALERT) {
+        if (stopRequested || intent?.action == ACTION_STOP_ALERT) {
             stopAlertAndSelf()
             return START_NOT_STICKY
         }
@@ -174,7 +174,11 @@ class ScheduledCallAlertService : Service() {
         private const val ACTION_STOP_ALERT = "com.ipdial.ACTION_STOP_SCHEDULED_ALERT"
         private const val EXTRA_MOCK_CALL_ID = "mock_call_id"
 
+        @Volatile
+        private var stopRequested: Boolean = false
+
         fun start(context: Context, call: ScheduledCall) {
+            stopRequested = false
             val intent = Intent(context, ScheduledCallAlertService::class.java).apply {
                 putExtra(CallSchedulerManager.EXTRA_SCHEDULED_CALL_ID, call.id)
                 putExtra(CallSchedulerManager.EXTRA_SCHEDULED_CALL_NAME, call.contactName)
@@ -188,11 +192,14 @@ class ScheduledCallAlertService : Service() {
                 ContextCompat.startForegroundService(context, intent)
             } catch (e: Throwable) {
                 Log.w(TAG, "startForegroundService failed, posting direct notification: ${e.message}")
-                postFallbackNotification(context, call)
+                if (!stopRequested) {
+                    postFallbackNotification(context, call)
+                }
             }
         }
 
         fun startMockIncoming(context: Context, call: ScheduledCall, mockCallId: Int) {
+            stopRequested = false
             val intent = Intent(context, ScheduledCallAlertService::class.java).apply {
                 putExtra(CallSchedulerManager.EXTRA_SCHEDULED_CALL_ID, call.id)
                 putExtra(CallSchedulerManager.EXTRA_SCHEDULED_CALL_NAME, call.contactName)
@@ -207,6 +214,7 @@ class ScheduledCallAlertService : Service() {
                 ContextCompat.startForegroundService(context, intent)
             } catch (e: Throwable) {
                 Log.w(TAG, "startForegroundService failed for mock incoming: ${e.message}")
+                if (stopRequested) return
                 val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
                 if (nm.getNotificationChannel(CHANNEL_ID) == null) {
                     nm.createNotificationChannel(
@@ -221,6 +229,7 @@ class ScheduledCallAlertService : Service() {
         }
 
         fun stop(context: Context) {
+            stopRequested = true
             val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
             nm.cancel(NOTIF_ID_SCHEDULED_CALL)
             runCatching {

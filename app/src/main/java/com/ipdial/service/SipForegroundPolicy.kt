@@ -40,6 +40,12 @@ object SipForegroundPolicy {
         }
     }
 
+    fun resolveForegroundNotificationId(mode: ForegroundMode): Int = when (mode) {
+        ForegroundMode.ACTIVE_CALL -> NOTIF_ID_ONGOING_CALL
+        ForegroundMode.IDLE,
+        ForegroundMode.INCOMING_RINGING -> NOTIF_ID_SERVICE
+    }
+
     /**
      * Resolves the Foreground Service type bitmask required to keep SIP signaling
      * and live microphone capture alive when the user switches apps or locks the screen.

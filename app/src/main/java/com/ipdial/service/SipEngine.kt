@@ -176,6 +176,14 @@ object SipEngine {
     internal var audioRouter: SipAudioRouter? = null
     internal var appContext: android.content.Context? = null
 
+    internal fun isAudioManagerInitialized(): Boolean = ::audioManager.isInitialized
+
+    internal fun createUnholdCallOpParam(): CallOpParam {
+        return CallOpParam(true).apply {
+            opt.flag = opt.flag or pjsua_call_flag.PJSUA_CALL_UNHOLD.swigValue().toLong()
+        }
+    }
+
     internal fun probeDir(): java.io.File? =
         appContext?.let { ctx ->
             java.io.File(ctx.getExternalFilesDir(null) ?: ctx.filesDir, "probes")
@@ -709,6 +717,33 @@ object SipEngine {
         }
     }
 
+    /**
+     * Nudge all active SIP accounts on background Doze wakeup alarms so NAT pinhole
+     * bindings and registrar state stay alive even if the OS paused native timers.
+     */
+    fun ensureKeepAliveRefresh(reason: String = "keepalive") {
+        ensurePjsipThread()
+        runOnPjsipThread {
+            registerCurrentThreadEx()
+            if (endpoint == null) return@runOnPjsipThread
+            val activeIds = accountMap.keys.toList()
+            if (activeIds.isEmpty()) return@runOnPjsipThread
+            log("ensureKeepAliveRefresh ($reason): refreshing ${activeIds.size} SIP account(s)")
+            activeIds.forEach { accId ->
+                val acc = accountMap[accId] ?: return@forEach
+                try {
+                    acc.setRegistration(true)
+                } catch (e: Throwable) {
+                    val isBusy = e.message?.contains("PJSIP_EBUSY", ignoreCase = true) == true ||
+                        e.message?.contains("Object is busy", ignoreCase = true) == true
+                    if (!isBusy) {
+                        log("ensureKeepAliveRefresh ($accId): setRegistration failed: ${e.message}", true)
+                    }
+                }
+            }
+        }
+    }
+
     private fun addAccountOnPjsipThread(account: SipAccount): Boolean {
         registerCurrentThreadEx()
         logEx("addAccount: id=${account.id} user=${account.username} passLen=${account.password.length}")
@@ -795,7 +830,7 @@ object SipEngine {
                     "sip:$cleanDomain$transportSuffix"
                 }
 
-                regConfig.timeoutSec = 120
+                regConfig.timeoutSec = 90
                 regConfig.retryIntervalSec = 30
                 regConfig.firstRetryIntervalSec = 10
                 regConfig.randomRetryIntervalSec = 5
@@ -1386,7 +1421,6 @@ object SipEngine {
 
     fun nullSessionIfStale() {
         val session = _callSession.value ?: return
-        if (session.callId == -1) return
 
         // During the disconnect grace window the session is intentionally kept alive
         // so the busy tone/announcement plays before the screen closes. Do not force
@@ -1401,6 +1435,27 @@ object SipEngine {
         }
 
         val currentAfterPrune = _callSession.value ?: return
+        if (currentAfterPrune.state == CallState.DISCONNECTED) {
+            val otherLiveLegs = sipLegs.values.any {
+                it.callId != currentAfterPrune.callId &&
+                    it.state != CallState.DISCONNECTED &&
+                    it.state != CallState.IDLE
+            }
+            if (!otherLiveLegs) {
+                log("nullSessionIfStale: clearing expired DISCONNECTED session callId=${currentAfterPrune.callId}")
+                if (currentAfterPrune.callId >= 0) {
+                    sipLegs.remove(currentAfterPrune.callId)
+                    callMap.remove(currentAfterPrune.callId)
+                    SipConnectionService.disconnectCall(currentAfterPrune.callId)
+                }
+                _callSession.value = null
+                _sipConferenceState.value = ConferenceUiState()
+                return
+            }
+        }
+
+        if (currentAfterPrune.callId == -1) return
+
         val inMap = callMap.containsKey(currentAfterPrune.callId)
         if (!inMap) {
             log("nullSessionIfStale: force-nulling session for callId=${currentAfterPrune.callId}")
@@ -1409,14 +1464,6 @@ object SipEngine {
             _sipConferenceState.value = ConferenceUiState()
             SipConnectionService.disconnectCall(currentAfterPrune.callId)
             return
-        }
-
-        if (currentAfterPrune.state == CallState.DISCONNECTED && sipLegs.isEmpty()) {
-            log("nullSessionIfStale: session is DISCONNECTED with empty sipLegs, cleaning up callId=${currentAfterPrune.callId}")
-            callMap.remove(currentAfterPrune.callId)
-            _callSession.value = null
-            _sipConferenceState.value = ConferenceUiState()
-            SipConnectionService.disconnectCall(currentAfterPrune.callId)
         }
     }
 
@@ -1639,8 +1686,9 @@ object SipEngine {
             if (!leg.isOnHold && leg.state == CallState.CONFIRMED) {
                 try {
                     disconnectCallMediaLinksLocked(cid)
-                    call.setHold(CallOpParam())
+                    call.setHold(CallOpParam(true))
                     sipLegs[cid] = leg.copy(isOnHold = true)
+                    SipConnectionService.syncHoldState(cid, true)
                     log("holdUnheldCallsExceptLocked: held callId=$cid")
                 } catch (e: Throwable) {
                     log("holdUnheldCallsExceptLocked: setHold failed for $cid: ${e.message}", true)
@@ -1676,8 +1724,9 @@ object SipEngine {
                     if (!leg.isOnHold && leg.state == CallState.CONFIRMED) {
                         try {
                             disconnectCallMediaLinksLocked(cid)
-                            call.setHold(CallOpParam())
+                            call.setHold(CallOpParam(true))
                             sipLegs[cid] = leg.copy(isOnHold = true)
+                            SipConnectionService.syncHoldState(cid, true)
                         } catch (e: Throwable) {
                             log("swapCalls: hold failed for $cid: ${e.message}", true)
                         }
@@ -1690,8 +1739,9 @@ object SipEngine {
                     val leg = sipLegs[cid] ?: return@forEach
                     if (leg.isOnHold) {
                         try {
-                            call.reinvite(CallOpParam())
+                            call.reinvite(createUnholdCallOpParam())
                             sipLegs[cid] = leg.copy(isOnHold = false)
+                            SipConnectionService.syncHoldState(cid, false)
                         } catch (e: Throwable) {
                             log("swapCalls: reinvite failed for $cid: ${e.message}", true)
                         }
@@ -1730,8 +1780,9 @@ object SipEngine {
                     val leg = sipLegs[cid] ?: return@forEach
                     if (leg.isOnHold) {
                         try {
-                            callMap[cid]?.reinvite(CallOpParam())
+                            callMap[cid]?.reinvite(createUnholdCallOpParam())
                             sipLegs[cid] = leg.copy(isOnHold = false)
+                            SipConnectionService.syncHoldState(cid, false)
                         } catch (e: Throwable) {
                             log("mergeCalls: reinvite failed for $cid: ${e.message}", true)
                         }
@@ -1768,8 +1819,9 @@ object SipEngine {
                     if (!leg.isOnHold && leg.state == CallState.CONFIRMED) {
                         try {
                             disconnectCallMediaLinksLocked(cid)
-                            callMap[cid]?.setHold(CallOpParam())
+                            callMap[cid]?.setHold(CallOpParam(true))
                             sipLegs[cid] = leg.copy(isOnHold = true)
+                            SipConnectionService.syncHoldState(cid, true)
                         } catch (e: Throwable) {
                             log("splitFromConference: hold failed for $cid: ${e.message}", true)
                         }
@@ -1780,8 +1832,9 @@ object SipEngine {
                 val targetLeg = sipLegs[targetCallId]
                 if (targetLeg != null && targetLeg.isOnHold) {
                     try {
-                        callMap[targetCallId]?.reinvite(CallOpParam())
+                        callMap[targetCallId]?.reinvite(createUnholdCallOpParam())
                         sipLegs[targetCallId] = targetLeg.copy(isOnHold = false)
+                        SipConnectionService.syncHoldState(targetCallId, false)
                     } catch (e: Throwable) {
                         log("splitFromConference: reinvite failed for $targetCallId: ${e.message}", true)
                     }

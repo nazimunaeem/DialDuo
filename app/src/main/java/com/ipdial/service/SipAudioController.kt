@@ -45,6 +45,11 @@ object SipAudioController {
     fun callVolumeToPjsipLevel(factor: Float): Float = (factor / 3f).coerceIn(0f, 2f)
 
     fun setMute(muted: Boolean) {
+        if (SipEngine.isAudioManagerInitialized()) {
+            try {
+                SipEngine.audioManager.isMicrophoneMute = muted
+            } catch (_: Throwable) {}
+        }
         SipEngine.runOnPjsipThread {
             SipEngine.registerCurrentThreadEx()
             synchronized(SipEngine.pjsipLock) {
@@ -76,6 +81,11 @@ object SipAudioController {
                     }
                 }
                 SipEngine.updateAllAudibleLegsMute(muted)
+                if (SipEngine.isAudioManagerInitialized()) {
+                    try {
+                        SipEngine.audioManager.isMicrophoneMute = muted
+                    } catch (_: Throwable) {}
+                }
             }
         }
     }
@@ -261,6 +271,7 @@ object SipAudioController {
         SipEngine.runOnPjsipThread {
             SipEngine.registerCurrentThreadEx()
             var needAudioReopen = false
+            val syncedHoldIds = mutableListOf<Int>()
             synchronized(SipEngine.pjsipLock) {
                 val conf = SipEngine.sipConferenceState.value
                 val inConfForeground = conf.isInConference && conf.primaryLeg?.inConference == true
@@ -274,14 +285,15 @@ object SipAudioController {
                     val call = SipEngine.callMap[cid] ?: return@forEach
                     val leg = SipEngine.sipLegs[cid] ?: return@forEach
                     try {
-                        val prm = CallOpParam()
                         if (onHold) {
                             SipEngine.disconnectCallMediaLinksLocked(cid)
-                            call.setHold(prm)
+                            call.setHold(CallOpParam(true))
                             SipEngine.sipLegs[cid] = leg.copy(isOnHold = true)
+                            syncedHoldIds.add(cid)
                         } else {
-                            call.reinvite(prm)
+                            call.reinvite(SipEngine.createUnholdCallOpParam())
                             SipEngine.sipLegs[cid] = leg.copy(isOnHold = false)
+                            syncedHoldIds.add(cid)
                             needAudioReopen = true
                         }
                     } catch (e: Throwable) {
@@ -290,11 +302,20 @@ object SipAudioController {
                 }
                 SipEngine.syncSipState()
             }
+            syncedHoldIds.forEach { cid ->
+                SipConnectionService.syncHoldState(cid, onHold)
+            }
             if (needAudioReopen) {
                 SipEngine.forceAudioDevicesForCall()
                 SipEngine.forceEcForCallAudio()
                 synchronized(SipEngine.pjsipLock) {
                     SipEngine.rebuildConferenceAudioBridgeLocked()
+                }
+                if (SipEngine.isAudioManagerInitialized()) {
+                    val shouldMute = SipEngine.callSession.value?.isMuted == true
+                    try {
+                        SipEngine.audioManager.isMicrophoneMute = shouldMute
+                    } catch (_: Throwable) {}
                 }
             }
         }

@@ -125,6 +125,10 @@ class SipAudioRouter(
         }
     }
 
+    private fun shouldKeepMicMuted(): Boolean =
+        SipEngine.callSession.value?.isMuted == true ||
+            SipEngine.sipConferenceState.value.primaryLeg?.isMuted == true
+
     fun routeAudioToEarpiece(): Boolean {
         val session = SipEngine.callSession.value
         if (session != null && session.callId >= 0) {
@@ -134,7 +138,7 @@ class SipAudioRouter(
         }
         stopBluetoothScoIfNeeded()
         audioManager.mode = AudioManager.MODE_IN_COMMUNICATION
-        audioManager.isMicrophoneMute = false
+        audioManager.isMicrophoneMute = shouldKeepMicMuted()
         @Suppress("DEPRECATION")
         audioManager.isSpeakerphoneOn = false
         var routed = true
@@ -172,7 +176,7 @@ class SipAudioRouter(
 
         stopBluetoothScoIfNeeded()
         audioManager.mode = AudioManager.MODE_IN_COMMUNICATION
-        audioManager.isMicrophoneMute = false
+        audioManager.isMicrophoneMute = shouldKeepMicMuted()
         @Suppress("DEPRECATION")
         audioManager.isSpeakerphoneOn = true
 
@@ -226,7 +230,7 @@ class SipAudioRouter(
             Log.d(TAG, "Routed audio via Telecom Connection to Bluetooth")
         }
         audioManager.mode = AudioManager.MODE_IN_COMMUNICATION
-        audioManager.isMicrophoneMute = false
+        audioManager.isMicrophoneMute = shouldKeepMicMuted()
         @Suppress("DEPRECATION")
         audioManager.isSpeakerphoneOn = false
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -291,6 +295,9 @@ class SipAudioRouter(
             audioManager.abandonAudioFocus(null)
         }
 
+        if (audioManager.isMicrophoneMute) {
+            audioManager.isMicrophoneMute = false
+        }
         if (audioManager.mode != AudioManager.MODE_NORMAL) {
             audioManager.mode = AudioManager.MODE_NORMAL
         }
