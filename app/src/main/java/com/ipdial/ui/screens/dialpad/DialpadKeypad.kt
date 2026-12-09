@@ -347,7 +347,9 @@ fun DialKeyRounded(
     showDigit: Boolean = true,
     modifier: Modifier = Modifier
 ) {
-    val isGlass = LocalGlassMode.current != GlassMode.None
+    val glassMode = LocalGlassMode.current
+    val isGlass = glassMode != GlassMode.None
+    val isQuartz = glassMode == GlassMode.Quartz
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
     val pressScale by animateFloatAsState(
@@ -369,7 +371,7 @@ fun DialKeyRounded(
                 GlassBlurredButtonBackdrop(
                     shape = CircleShape,
                     modifier = Modifier.matchParentSize().zIndex(0f),
-                    alpha = 0.72f,
+                    alpha = 0.82f,
                     fillBlurRadius = 10.dp,
                     edgeBlurRadius = 14.dp,
                     rimBlurRadius = 3.dp
@@ -377,7 +379,11 @@ fun DialKeyRounded(
             }
             Surface(
                 shape = CircleShape,
-                color = if (isGlass) Color.Transparent else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+                color = if (isGlass) {
+                    if (isQuartz) Color.White.copy(alpha = 0.90f) else Color(0xFF0F172A).copy(alpha = 0.90f)
+                } else {
+                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)
+                },
                 modifier = Modifier
                     .matchParentSize()
                     .zIndex(1f)
@@ -398,10 +404,14 @@ fun DialKeyRounded(
                         Text(
                             text = digit,
                             style = MaterialTheme.typography.displaySmall.copy(
-                                fontWeight = if (isGlass) FontWeight.Light else FontWeight.Normal,
+                                fontWeight = if (isGlass) FontWeight.SemiBold else FontWeight.Normal,
                                 fontSize = if (keySize > 70.dp) 38.sp else 32.sp
                             ),
-                            color = MaterialTheme.colorScheme.onSurface,
+                            color = if (isGlass) {
+                                if (isQuartz) Color(0xFF0F172A) else Color.White
+                            } else {
+                                MaterialTheme.colorScheme.onSurface
+                            },
                             lineHeight = if (keySize > 70.dp) 38.sp else 32.sp
                         )
                     }
@@ -413,7 +423,7 @@ fun DialKeyRounded(
                                 letterSpacing = 0.6.sp
                             ),
                             color = if (isGlass) {
-                                MaterialTheme.colorScheme.onSurface.copy(alpha = 0.78f)
+                                if (isQuartz) Color(0xFF334155).copy(alpha = 0.9f) else Color.White.copy(alpha = 0.85f)
                             } else {
                                 MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.9f)
                             },
@@ -439,7 +449,9 @@ fun RotaryKey(
     showDigit: Boolean = true,
     modifier: Modifier = Modifier
 ) {
-    val isGlass = LocalGlassMode.current != GlassMode.None
+    val glassMode = LocalGlassMode.current
+    val isGlass = glassMode != GlassMode.None
+    val isQuartz = glassMode == GlassMode.Quartz
     val ringColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
@@ -458,61 +470,66 @@ fun RotaryKey(
             GlassBlurredButtonBackdrop(
                 shape = CircleShape,
                 modifier = Modifier.matchParentSize().zIndex(0f),
-                alpha = 0.72f,
+                alpha = 0.82f,
                 fillBlurRadius = 9.dp,
                 edgeBlurRadius = 13.dp,
                 rimBlurRadius = 3.dp
             )
         }
-        Box(
+        Surface(
+            shape = CircleShape,
+            color = if (isGlass) {
+                if (isQuartz) Color.White.copy(alpha = 0.90f) else Color(0xFF0F172A).copy(alpha = 0.90f)
+            } else {
+                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+            },
             modifier = Modifier
                 .fillMaxSize()
                 .zIndex(1f)
                 .clip(CircleShape)
-                .then(
-                    if (isGlass) {
-                        Modifier
-                    } else {
-                        Modifier
-                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f), CircleShape)
-                            .border(2.dp, ringColor, CircleShape)
-                    }
-                )
                 .combinedClickable(
                     interactionSource = interactionSource,
                     indication = androidx.compose.material3.ripple(bounded = true),
                     onClick = onClick,
                     onLongClick = onLongClick
-                ),
-            contentAlignment = Alignment.Center
+                )
         ) {
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center,
+            Box(
+                modifier = Modifier.fillMaxSize(),
+                contentAlignment = Alignment.Center
             ) {
-                if (showDigit) {
-                    Text(
-                        text = digit,
-                        style = MaterialTheme.typography.titleLarge.copy(
-                            fontWeight = if (isGlass) FontWeight.Normal else FontWeight.SemiBold,
-                            fontSize = if (keySize > 45.dp) 24.sp else 20.sp
-                        ),
-                        color = MaterialTheme.colorScheme.onSurface,
-                        lineHeight = if (keySize > 45.dp) 24.sp else 20.sp
-                    )
-                }
-                if (subLabel.isNotBlank() && digit.any { it.isDigit() }) {
-                    Text(
-                        text = subLabel,
-                        style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.4.sp),
-                        color = if (isGlass) {
-                            MaterialTheme.colorScheme.onSurface.copy(alpha = 0.78f)
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f)
-                        },
-                        fontSize = if (keySize > 45.dp) 10.sp else 9.sp,
-                        lineHeight = if (keySize > 45.dp) 10.sp else 9.sp
-                    )
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center,
+                ) {
+                    if (showDigit) {
+                        Text(
+                            text = digit,
+                            style = MaterialTheme.typography.titleLarge.copy(
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = if (keySize > 45.dp) 24.sp else 20.sp
+                            ),
+                            color = if (isGlass) {
+                                if (isQuartz) Color(0xFF0F172A) else Color.White
+                            } else {
+                                MaterialTheme.colorScheme.onSurface
+                            },
+                            lineHeight = if (keySize > 45.dp) 24.sp else 20.sp
+                        )
+                    }
+                    if (subLabel.isNotBlank() && digit.any { it.isDigit() }) {
+                        Text(
+                            text = subLabel,
+                            style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.4.sp),
+                            color = if (isGlass) {
+                                if (isQuartz) Color(0xFF334155).copy(alpha = 0.9f) else Color.White.copy(alpha = 0.85f)
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f)
+                            },
+                            fontSize = if (keySize > 45.dp) 10.sp else 9.sp,
+                            lineHeight = if (keySize > 45.dp) 10.sp else 9.sp
+                        )
+                    }
                 }
             }
         }
@@ -532,8 +549,8 @@ fun DialKey(
 ) {
     val glassMode = LocalGlassMode.current
     val glassCellFill = when (glassMode) {
-        GlassMode.Quartz -> Color.White.copy(alpha = 0.28f)
-        GlassMode.Obsidian -> Color.White.copy(alpha = 0.08f)
+        GlassMode.Quartz -> Color.White.copy(alpha = 0.88f)
+        GlassMode.Obsidian -> Color(0xFF0F172A).copy(alpha = 0.88f)
         GlassMode.None -> Color.Transparent
     }
     Box(
@@ -554,17 +571,25 @@ fun DialKey(
                 Text(
                     text = digit,
                     style = MaterialTheme.typography.headlineMedium.copy(
-                        fontWeight = FontWeight.Normal,
+                        fontWeight = if (glassMode != GlassMode.None) FontWeight.SemiBold else FontWeight.Normal,
                         fontSize = if (height > 60.dp) 28.sp else 24.sp
                     ),
-                    color = MaterialTheme.colorScheme.onSurface,
+                    color = if (glassMode != GlassMode.None) {
+                        if (glassMode == GlassMode.Quartz) Color(0xFF0F172A) else Color.White
+                    } else {
+                        MaterialTheme.colorScheme.onSurface
+                    },
                 )
             }
             if (subLabel.isNotBlank()) {
                 Text(
                     text = subLabel,
                     style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                    color = if (glassMode != GlassMode.None) {
+                        if (glassMode == GlassMode.Quartz) Color(0xFF334155).copy(alpha = 0.9f) else Color.White.copy(alpha = 0.85f)
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
+                    },
                     fontSize = if (height > 60.dp) 12.sp else 10.sp
                 )
             }
@@ -583,7 +608,9 @@ fun DialKeyOneHand(
     showDigit: Boolean = true,
     modifier: Modifier = Modifier
 ) {
-    val isGlass = LocalGlassMode.current != GlassMode.None
+    val glassMode = LocalGlassMode.current
+    val isGlass = glassMode != GlassMode.None
+    val isQuartz = glassMode == GlassMode.Quartz
     val shape = if (isGlass) RoundedCornerShape(50) else RoundedCornerShape(18.dp)
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
@@ -602,7 +629,7 @@ fun DialKeyOneHand(
             GlassBlurredButtonBackdrop(
                 shape = shape,
                 modifier = Modifier.matchParentSize().zIndex(0f),
-                alpha = 0.72f,
+                alpha = 0.82f,
                 fillBlurRadius = 10.dp,
                 edgeBlurRadius = 14.dp,
                 rimBlurRadius = 3.dp
@@ -610,7 +637,11 @@ fun DialKeyOneHand(
         }
         Surface(
             shape = shape,
-            color = if (isGlass) Color.Transparent else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f),
+            color = if (isGlass) {
+                if (isQuartz) Color.White.copy(alpha = 0.90f) else Color(0xFF0F172A).copy(alpha = 0.90f)
+            } else {
+                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f)
+            },
             modifier = Modifier
                 .fillMaxSize()
                 .zIndex(1f)
@@ -631,10 +662,14 @@ fun DialKeyOneHand(
                     Text(
                         text = digit,
                         style = MaterialTheme.typography.headlineMedium.copy(
-                            fontWeight = if (isGlass) FontWeight.Light else FontWeight.Normal,
+                            fontWeight = if (isGlass) FontWeight.SemiBold else FontWeight.Normal,
                             fontSize = if (height >= 54.dp) 26.sp else 22.sp
                         ),
-                        color = MaterialTheme.colorScheme.onSurface,
+                        color = if (isGlass) {
+                            if (isQuartz) Color(0xFF0F172A) else Color.White
+                        } else {
+                            MaterialTheme.colorScheme.onSurface
+                        },
                         lineHeight = if (height >= 54.dp) 26.sp else 22.sp
                     )
                 }
@@ -646,7 +681,7 @@ fun DialKeyOneHand(
                             letterSpacing = 0.5.sp
                         ),
                         color = if (isGlass) {
-                            MaterialTheme.colorScheme.onSurface.copy(alpha = 0.78f)
+                            if (isQuartz) Color(0xFF334155).copy(alpha = 0.9f) else Color.White.copy(alpha = 0.85f)
                         } else {
                             MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f)
                         },

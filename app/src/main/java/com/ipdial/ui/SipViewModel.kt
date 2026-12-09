@@ -1828,10 +1828,6 @@ class SipViewModel @JvmOverloads constructor(
 
         // USSD / MMI codes (*121#, *247#, *#06#, *123*1#) go through UssdHelper.
         if (UssdHelper.isUssdCode(cleanNum)) {
-            if (!bypassDefaultDialerPrompt && !DefaultDialerHelper.isDefaultDialer(app)) {
-                _pendingDefaultDialerCall.value = PendingDefaultDialerCall(rawInput, simLine)
-                return
-            }
             _dialString.value = TextFieldValue("")
             rememberDialLine(simLine.id)
             val launchContext: Context = com.ipdial.AppState.currentActivityRef?.get() ?: app
@@ -1858,11 +1854,6 @@ class SipViewModel @JvmOverloads constructor(
 
         if (hasActiveSipSession()) {
             Toast.makeText(app, "IP call in progress — end it before dialing a SIM call", Toast.LENGTH_SHORT).show()
-            return
-        }
-
-        if (!bypassDefaultDialerPrompt && !DefaultDialerHelper.isDefaultDialer(app)) {
-            _pendingDefaultDialerCall.value = PendingDefaultDialerCall(rawInput, simLine)
             return
         }
 

@@ -214,22 +214,6 @@ class MainActivity : ComponentActivity() {
         if (results[Manifest.permission.RECORD_AUDIO] == true) {
             startSipServiceIfPermitted()
         }
-        maybePromptDefaultDialerOnce()
-    }
-
-    private var pendingDialAfterRoleGrant = false
-
-    private val defaultDialerLauncher = registerForActivityResult(
-        ActivityResultContracts.StartActivityForResult()
-    ) {
-        vm.refreshSimAccounts()
-        vm.refreshCallHistory()
-        if (pendingDialAfterRoleGrant) {
-            pendingDialAfterRoleGrant = false
-            if (com.ipdial.service.sim.DefaultDialerHelper.isDefaultDialer(this)) {
-                vm.completePendingDefaultDialerCall(bypassDefaultDialerPrompt = false)
-            }
-        }
     }
 
     private val vm: SipViewModel by viewModels()
@@ -455,59 +439,6 @@ class MainActivity : ComponentActivity() {
                     initialCallOverlayDialpad = initialCallOverlayDialpad,
                     callOverlayDialpadTrigger = callOverlayDialpadTick.intValue
                 )
-
-                val pendingDefaultDialerCall by vm.pendingDefaultDialerCall.collectAsState()
-                if (pendingDefaultDialerCall != null) {
-                    val pending = pendingDefaultDialerCall!!
-                    AlertDialog(
-                        onDismissRequest = { vm.dismissPendingDefaultDialerCall() },
-                        title = { Text("Set DialDuo as Default Phone App") },
-                        text = {
-                            Column {
-                                Text(
-                                    "To handle SIM calls and USSD codes (${pending.rawInput}) inside DialDuo instead of opening Google Phone, set DialDuo as your Default Phone App."
-                                )
-                                Spacer(Modifier.height(10.dp))
-                                TextButton(
-                                    onClick = { vm.completePendingDefaultDialerCall(bypassDefaultDialerPrompt = true) },
-                                    modifier = Modifier.testTag("set_default_dialer_bypass_button"),
-                                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp)
-                                ) {
-                                    Text("Call anyway with system Phone")
-                                }
-                            }
-                        },
-                        confirmButton = {
-                            Button(
-                                onClick = {
-                                    val roleIntent = com.ipdial.service.sim.DefaultDialerHelper.createRequestDefaultDialerIntent(this@MainActivity)
-                                    if (roleIntent != null) {
-                                        pendingDialAfterRoleGrant = true
-                                        try {
-                                            defaultDialerLauncher.launch(roleIntent)
-                                        } catch (_: Exception) {
-                                            pendingDialAfterRoleGrant = false
-                                            vm.completePendingDefaultDialerCall(bypassDefaultDialerPrompt = true)
-                                        }
-                                    } else {
-                                        vm.completePendingDefaultDialerCall(bypassDefaultDialerPrompt = true)
-                                    }
-                                },
-                                modifier = Modifier.testTag("set_default_dialer_confirm_button")
-                            ) {
-                                Text("Set Default & Call")
-                            }
-                        },
-                        dismissButton = {
-                            TextButton(
-                                onClick = { vm.dismissPendingDefaultDialerCall() },
-                                modifier = Modifier.testTag("set_default_dialer_cancel_button")
-                            ) {
-                                Text("Cancel")
-                            }
-                        }
-                    )
-                }
 
                 if (showBatteryDialog.value) {
                     AlertDialog(
@@ -771,30 +702,12 @@ class MainActivity : ComponentActivity() {
         }
         if (missing.isNotEmpty()) {
             permissionsLauncher.launch(missing.toTypedArray())
-        } else {
-            maybePromptDefaultDialerOnce()
         }
 
         lifecycleScope.launch {
             val shown = vm.repo.batteryNoticeShown.first()
             if (!shown) {
                 checkBatteryOptimizations()
-            }
-        }
-    }
-
-    private fun maybePromptDefaultDialerOnce() {
-        if (com.ipdial.service.sim.DefaultDialerHelper.isDefaultDialer(this)) return
-        lifecycleScope.launch {
-            val alreadyPrompted = vm.repo.defaultDialerPromptShown.first()
-            if (!alreadyPrompted && !com.ipdial.service.sim.DefaultDialerHelper.isDefaultDialer(this@MainActivity)) {
-                vm.repo.setDefaultDialerPromptShown(true)
-                val roleIntent = com.ipdial.service.sim.DefaultDialerHelper.createRequestDefaultDialerIntent(this@MainActivity)
-                if (roleIntent != null) {
-                    try {
-                        defaultDialerLauncher.launch(roleIntent)
-                    } catch (_: Exception) {}
-                }
             }
         }
     }
