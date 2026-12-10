@@ -85,6 +85,8 @@ jobs:
             echo "android.r8.optimizedResourceShrinking=true"
             echo "android.disallowKotlinSourceSets=false"
             echo "org.gradle.jvmargs=-Xmx4g -XX:+UseG1GC"
+            echo "kotlin.daemon.jvmargs=-Xmx2560m -XX:+UseG1GC"
+            echo "org.gradle.workers.max=2"
             echo "org.gradle.daemon=false"
           } > gradle.properties
           chmod +x gradlew

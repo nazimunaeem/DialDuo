@@ -120,6 +120,9 @@ class AccountRepository(private val context: Context) {
     private val myBlRefreshTokenKey = stringPreferencesKey("mybl_refresh_token")
     private val myBlLastBalanceJsonKey = stringPreferencesKey("mybl_last_balance_json")
     private val myBlLastFetchedAtMsKey = androidx.datastore.preferences.core.longPreferencesKey("mybl_last_fetched_at_ms")
+    private val myBlRequiresReauthKey = booleanPreferencesKey("mybl_requires_reauth")
+    private val balanceSupportBannerDismissedKey = booleanPreferencesKey("balance_support_banner_dismissed")
+    private val homeDefaultDialerBannerDismissedKey = booleanPreferencesKey("home_default_dialer_banner_dismissed")
 
     private val cirkleLinesKey = stringPreferencesKey("cirkle_lines_json")
     private val gpLinesKey = stringPreferencesKey("gp_lines_json")
@@ -261,6 +264,12 @@ class AccountRepository(private val context: Context) {
     fun getFullScreenContactPhotoSync(): Boolean =
         syncPrefs.getBoolean("full_screen_contact_photo", false)
 
+    fun getBalanceSupportBannerDismissedSync(): Boolean =
+        syncPrefs.getBoolean("balance_support_banner_dismissed", false)
+
+    fun getHomeDefaultDialerBannerDismissedSync(): Boolean =
+        syncPrefs.getBoolean("home_default_dialer_banner_dismissed", false)
+
     private fun mirrorStringSync(key: String, value: String) {
         if (syncPrefs.getString(key, null) != value) {
             syncPrefs.edit().putString(key, value).apply()
@@ -334,13 +343,26 @@ class AccountRepository(private val context: Context) {
         )
     }
 
+    val balanceSupportBannerDismissed: Flow<Boolean> = context.dataStore.data.map { prefs ->
+        val dismissed = prefs[balanceSupportBannerDismissedKey] ?: false
+        mirrorBooleanSync("balance_support_banner_dismissed", dismissed)
+        dismissed
+    }
+
+    val homeDefaultDialerBannerDismissed: Flow<Boolean> = context.dataStore.data.map { prefs ->
+        val dismissed = prefs[homeDefaultDialerBannerDismissedKey] ?: false
+        mirrorBooleanSync("home_default_dialer_banner_dismissed", dismissed)
+        dismissed
+    }
+
     val myBlSession: Flow<MyBlSession> = context.dataStore.data.map { prefs ->
         MyBlSession(
             msisdn = prefs[myBlMsisdnKey] ?: "",
             accessToken = decryptPassword(prefs[myBlAccessTokenKey] ?: ""),
             refreshToken = decryptPassword(prefs[myBlRefreshTokenKey] ?: ""),
             lastBalanceJson = prefs[myBlLastBalanceJsonKey] ?: "",
-            lastFetchedAtMs = prefs[myBlLastFetchedAtMsKey] ?: 0L
+            lastFetchedAtMs = prefs[myBlLastFetchedAtMsKey] ?: 0L,
+            requiresReauth = prefs[myBlRequiresReauthKey] ?: false
         )
     }
 
@@ -349,6 +371,7 @@ class AccountRepository(private val context: Context) {
             prefs[myBlMsisdnKey] = msisdn.trim()
             prefs[myBlAccessTokenKey] = if (accessToken.isBlank()) "" else encryptPassword(accessToken.trim())
             prefs[myBlRefreshTokenKey] = if (refreshToken.isBlank()) "" else encryptPassword(refreshToken.trim())
+            prefs[myBlRequiresReauthKey] = false
         }
     }
 
@@ -356,6 +379,13 @@ class AccountRepository(private val context: Context) {
         context.dataStore.edit { prefs ->
             prefs[myBlLastBalanceJsonKey] = rawJson
             prefs[myBlLastFetchedAtMsKey] = fetchedAtMs
+            prefs[myBlRequiresReauthKey] = false
+        }
+    }
+
+    suspend fun updateMyBlRequiresReauth(requiresReauth: Boolean) {
+        context.dataStore.edit { prefs ->
+            prefs[myBlRequiresReauthKey] = requiresReauth
         }
     }
 
@@ -366,6 +396,7 @@ class AccountRepository(private val context: Context) {
             prefs.remove(myBlRefreshTokenKey)
             prefs.remove(myBlLastBalanceJsonKey)
             prefs.remove(myBlLastFetchedAtMsKey)
+            prefs.remove(myBlRequiresReauthKey)
         }
     }
 
@@ -852,6 +883,14 @@ class AccountRepository(private val context: Context) {
     }
     suspend fun setGroupSubsequentCalls(enabled: Boolean) = context.dataStore.edit { it[groupSubsequentCallsKey] = enabled }
     suspend fun setDisableProximitySensor(disabled: Boolean) = context.dataStore.edit { it[disableProximityKey] = disabled }
+    suspend fun setBalanceSupportBannerDismissed(dismissed: Boolean) {
+        mirrorBooleanSync("balance_support_banner_dismissed", dismissed)
+        context.dataStore.edit { it[balanceSupportBannerDismissedKey] = dismissed }
+    }
+    suspend fun setHomeDefaultDialerBannerDismissed(dismissed: Boolean) {
+        mirrorBooleanSync("home_default_dialer_banner_dismissed", dismissed)
+        context.dataStore.edit { it[homeDefaultDialerBannerDismissedKey] = dismissed }
+    }
 
     suspend fun setGlobalRingtone(uri: String?) {
         context.dataStore.edit { prefs ->
