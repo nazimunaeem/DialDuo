@@ -39,7 +39,6 @@ import com.google.gson.JsonObject
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import java.util.UUID
@@ -76,15 +75,19 @@ class AccountRepository(private val context: Context) {
     private val defaultDomainKey = stringPreferencesKey("default_domain")
     private val lastDialedKey = stringPreferencesKey("last_dialed")
     private val lastDialLineKey = stringPreferencesKey("last_dial_line")
+    private val deviceIdKey = stringPreferencesKey("device_id")
+    private val recordingCounterKey = androidx.datastore.preferences.core.intPreferencesKey("recording_counter")
     private val batteryNoticeShownKey = booleanPreferencesKey("battery_notice_shown")
-    private val balanceSupportBannerDismissedKey = booleanPreferencesKey("balance_support_banner_dismissed")
-    private val homeDefaultDialerBannerDismissedKey = booleanPreferencesKey("home_default_dialer_banner_dismissed")
+    private val defaultDialerPromptShownKey = booleanPreferencesKey("default_dialer_prompt_shown")
     private val autoRecordKey = booleanPreferencesKey("auto_record_enabled")
     private val globalNoiseCancellationKey = booleanPreferencesKey("global_noise_cancellation")
     private val globalEcEnabledKey = booleanPreferencesKey("global_ec_enabled")
     private val globalNsEnabledKey = booleanPreferencesKey("global_ns_enabled")
     private val globalAgcEnabledKey = booleanPreferencesKey("global_agc_enabled")
+    private val sipEcEnabledKey = booleanPreferencesKey("sip_ec_enabled")
+    private val sipNsEnabledKey = booleanPreferencesKey("sip_ns_enabled")
     private val fullScreenContactPhotoKey = booleanPreferencesKey("full_screen_contact_photo")
+    private val alwaysAskDialLineKey = booleanPreferencesKey("always_ask_dial_line")
     private val dialpadVibrateKey = booleanPreferencesKey("dialpad_vibrate")
     private val dialpadBeepKey = booleanPreferencesKey("dialpad_beep")
     private val hideDialpadDigitsKey = booleanPreferencesKey("hide_dialpad_digits")
@@ -117,7 +120,6 @@ class AccountRepository(private val context: Context) {
     private val myBlRefreshTokenKey = stringPreferencesKey("mybl_refresh_token")
     private val myBlLastBalanceJsonKey = stringPreferencesKey("mybl_last_balance_json")
     private val myBlLastFetchedAtMsKey = androidx.datastore.preferences.core.longPreferencesKey("mybl_last_fetched_at_ms")
-    private val myBlRequiresReauthKey = booleanPreferencesKey("mybl_requires_reauth")
 
     private val cirkleLinesKey = stringPreferencesKey("cirkle_lines_json")
     private val gpLinesKey = stringPreferencesKey("gp_lines_json")
@@ -128,15 +130,17 @@ class AccountRepository(private val context: Context) {
     private val headerBalanceCustomizedKey = booleanPreferencesKey("header_balance_customized")
     private val sipBalanceCacheKey = stringPreferencesKey("sip_balance_cache_json")
 
-    val savedLabels: Flow<List<String>> = context.dataStore.data
-        .map { it[savedLabelsKey] ?: "[]" }
-        .distinctUntilChanged()
-        .map { json -> gson.fromJson<List<String>>(json, stringListType) ?: emptyList() }
+    val savedLabels: Flow<List<String>> = context.dataStore.data.map { prefs ->
+        val json = prefs[savedLabelsKey] ?: "[]"
+        val type = object : TypeToken<List<String>>() {}.type
+        gson.fromJson(json, type) ?: emptyList()
+    }
 
-    val savedHosts: Flow<List<String>> = context.dataStore.data
-        .map { it[savedHostsKey] ?: "[]" }
-        .distinctUntilChanged()
-        .map { json -> gson.fromJson<List<String>>(json, stringListType) ?: emptyList() }
+    val savedHosts: Flow<List<String>> = context.dataStore.data.map { prefs ->
+        val json = prefs[savedHostsKey] ?: "[]"
+        val type = object : TypeToken<List<String>>() {}.type
+        gson.fromJson(json, type) ?: emptyList()
+    }
 
     suspend fun addSavedLabel(label: String) {
         if (label.isBlank()) return
@@ -158,31 +162,15 @@ class AccountRepository(private val context: Context) {
 
     companion object {
         private val _liveRegStatus = MutableStateFlow<Map<String, Pair<RegStatus, String>>>(emptyMap())
-        val DEFAULT_THEME_MODE = ThemeMode.GlassAuto
-
-        private val stringListType: Type = object : TypeToken<List<String>>() {}.type
-        private val sipAccountListType: Type = object : TypeToken<List<SipAccount>>() {}.type
-        private val cirkleListType: Type = object : TypeToken<List<CirkleLineAccount>>() {}.type
-        private val teletalkListType: Type = object : TypeToken<List<TeletalkLineAccount>>() {}.type
-        private val gpListType: Type = object : TypeToken<List<GpLineAccount>>() {}.type
-        private val robiListType: Type = object : TypeToken<List<RobiLineAccount>>() {}.type
-        private val stringMapType: Type = object : TypeToken<Map<String, String>>() {}.type
-
-        fun parseThemeMode(raw: String?): ThemeMode {
-            if (raw.isNullOrBlank()) return DEFAULT_THEME_MODE
-            return runCatching { ThemeMode.valueOf(raw) }.getOrDefault(DEFAULT_THEME_MODE)
-        }
     }
 
     val accounts: Flow<List<SipAccount>> = combine(
-        context.dataStore.data
-            .map { it[accountsKey] }
-            .distinctUntilChanged()
-            .map { json ->
-                if (json == null) return@map emptyList()
-                val list: List<SipAccount> = gson.fromJson(json, sipAccountListType) ?: emptyList()
-                list.map { unsecureAccount(it) }
-            },
+        context.dataStore.data.map { prefs ->
+            val json = prefs[accountsKey] ?: return@map emptyList()
+            val type = object : TypeToken<List<SipAccount>>() {}.type
+            val list: List<SipAccount> = gson.fromJson(json, type) ?: emptyList()
+            list.map { unsecureAccount(it) }
+        },
         _liveRegStatus
     ) { accountList, statusMap ->
         accountList.map { acc ->
@@ -208,7 +196,7 @@ class AccountRepository(private val context: Context) {
             context.packageName + "/" + R.raw.ipdial_ringtone
 
     val themeMode: Flow<ThemeMode> = context.dataStore.data.map { prefs ->
-        val mode = parseThemeMode(prefs[themeKey])
+        val mode = try { ThemeMode.valueOf(prefs[themeKey] ?: ThemeMode.GlassAuto.name) } catch (_: Exception) { ThemeMode.GlassAuto }
         mirrorStringSync("theme_mode", mode.name)
         mode
     }
@@ -243,8 +231,11 @@ class AccountRepository(private val context: Context) {
         style
     }
 
-    fun getThemeModeSync(): ThemeMode =
-        parseThemeMode(syncPrefs.getString("theme_mode", DEFAULT_THEME_MODE.name))
+    fun getThemeModeSync(): ThemeMode = try {
+        ThemeMode.valueOf(syncPrefs.getString("theme_mode", ThemeMode.GlassAuto.name) ?: ThemeMode.GlassAuto.name)
+    } catch (_: Exception) {
+        ThemeMode.GlassAuto
+    }
 
     fun getFontSizeMultiplierSync(): Float =
         syncPrefs.getString("font_size_multiplier", "1.0")?.toFloatOrNull() ?: 1.0f
@@ -270,12 +261,6 @@ class AccountRepository(private val context: Context) {
     fun getFullScreenContactPhotoSync(): Boolean =
         syncPrefs.getBoolean("full_screen_contact_photo", false)
 
-    fun getBalanceSupportBannerDismissedSync(): Boolean =
-        syncPrefs.getBoolean("balance_support_banner_dismissed", false)
-
-    fun getHomeDefaultDialerBannerDismissedSync(): Boolean =
-        syncPrefs.getBoolean("home_default_dialer_banner_dismissed", false)
-
     private fun mirrorStringSync(key: String, value: String) {
         if (syncPrefs.getString(key, null) != value) {
             syncPrefs.edit().putString(key, value).apply()
@@ -295,19 +280,12 @@ class AccountRepository(private val context: Context) {
     val lastDialedNumber: Flow<String?> = context.dataStore.data.map { it[lastDialedKey] }
     val lastDialLineId: Flow<String?> = context.dataStore.data.map { it[lastDialLineKey] }
 
+    val deviceId: Flow<String?> = context.dataStore.data.map { it[deviceIdKey] }
     val autoRecordEnabled: Flow<Boolean> = context.dataStore.data.map { it[autoRecordKey] ?: false }
 
+    val recordingCounter: Flow<Int> = context.dataStore.data.map { it[recordingCounterKey] ?: 0 }
     val batteryNoticeShown: Flow<Boolean> = context.dataStore.data.map { it[batteryNoticeShownKey] ?: false }
-    val balanceSupportBannerDismissed: Flow<Boolean> = context.dataStore.data.map {
-        val dismissed = it[balanceSupportBannerDismissedKey] ?: false
-        mirrorBooleanSync("balance_support_banner_dismissed", dismissed)
-        dismissed
-    }
-    val homeDefaultDialerBannerDismissed: Flow<Boolean> = context.dataStore.data.map {
-        val dismissed = it[homeDefaultDialerBannerDismissedKey] ?: false
-        mirrorBooleanSync("home_default_dialer_banner_dismissed", dismissed)
-        dismissed
-    }
+    val defaultDialerPromptShown: Flow<Boolean> = context.dataStore.data.map { it[defaultDialerPromptShownKey] ?: false }
     val globalNoiseCancellation: Flow<Boolean> = context.dataStore.data.map { prefs -> prefs[globalNoiseCancellationKey] ?: true }
     val globalEcEnabled: Flow<Boolean> = context.dataStore.data.map { prefs -> prefs[globalEcEnabledKey] ?: true }
     val globalNsEnabled: Flow<Boolean> = context.dataStore.data.map { prefs -> prefs[globalNsEnabledKey] ?: true }
@@ -315,19 +293,19 @@ class AccountRepository(private val context: Context) {
 
     val turnServer: Flow<String> = context.dataStore.data.map { it[turnServerKey] ?: "" }
     val turnUsername: Flow<String> = context.dataStore.data.map { it[turnUsernameKey] ?: "" }
-    val turnPassword: Flow<String> = context.dataStore.data
-        .map { it[turnPasswordKey] ?: "" }
-        .distinctUntilChanged()
-        .map { decryptPassword(it) }
+    val turnPassword: Flow<String> = context.dataStore.data.map { decryptPassword(it[turnPasswordKey] ?: "") }
     val turnTransport: Flow<TurnTransport> = context.dataStore.data.map { prefs ->
         try { TurnTransport.valueOf(prefs[turnTransportKey] ?: "UDP") } catch (_: Exception) { TurnTransport.UDP }
     }
 
+    val sipEcEnabled: Flow<Boolean> = context.dataStore.data.map { it[sipEcEnabledKey] ?: false }
+    val sipNsEnabled: Flow<Boolean> = context.dataStore.data.map { it[sipNsEnabledKey] ?: false }
     val fullScreenContactPhoto: Flow<Boolean> = context.dataStore.data.map {
         val enabled = it[fullScreenContactPhotoKey] ?: false
         mirrorBooleanSync("full_screen_contact_photo", enabled)
         enabled
     }
+    val alwaysAskDialLine: Flow<Boolean> = context.dataStore.data.map { it[alwaysAskDialLineKey] ?: true }
     val dialpadVibrate: Flow<Boolean> = context.dataStore.data.map { it[dialpadVibrateKey] ?: true }
     val dialpadBeep: Flow<Boolean> = context.dataStore.data.map { it[dialpadBeepKey] ?: false }
     val hideDialpadDigits: Flow<Boolean> = context.dataStore.data.map { it[hideDialpadDigitsKey] ?: false }
@@ -356,44 +334,21 @@ class AccountRepository(private val context: Context) {
         )
     }
 
-    private data class RawMyBlSession(
-        val msisdn: String,
-        val encAccessToken: String,
-        val encRefreshToken: String,
-        val lastBalanceJson: String,
-        val lastFetchedAtMs: Long,
-        val requiresReauth: Boolean
-    )
-
-    val myBlSession: Flow<MyBlSession> = context.dataStore.data
-        .map { prefs ->
-            RawMyBlSession(
-                msisdn = prefs[myBlMsisdnKey] ?: "",
-                encAccessToken = prefs[myBlAccessTokenKey] ?: "",
-                encRefreshToken = prefs[myBlRefreshTokenKey] ?: "",
-                lastBalanceJson = prefs[myBlLastBalanceJsonKey] ?: "",
-                lastFetchedAtMs = prefs[myBlLastFetchedAtMsKey] ?: 0L,
-                requiresReauth = prefs[myBlRequiresReauthKey] ?: false
-            )
-        }
-        .distinctUntilChanged()
-        .map { raw ->
-            MyBlSession(
-                msisdn = raw.msisdn,
-                accessToken = if (raw.encAccessToken.isBlank()) "" else decryptPassword(raw.encAccessToken),
-                refreshToken = if (raw.encRefreshToken.isBlank()) "" else decryptPassword(raw.encRefreshToken),
-                lastBalanceJson = raw.lastBalanceJson,
-                lastFetchedAtMs = raw.lastFetchedAtMs,
-                requiresReauth = raw.requiresReauth
-            )
-        }
+    val myBlSession: Flow<MyBlSession> = context.dataStore.data.map { prefs ->
+        MyBlSession(
+            msisdn = prefs[myBlMsisdnKey] ?: "",
+            accessToken = decryptPassword(prefs[myBlAccessTokenKey] ?: ""),
+            refreshToken = decryptPassword(prefs[myBlRefreshTokenKey] ?: ""),
+            lastBalanceJson = prefs[myBlLastBalanceJsonKey] ?: "",
+            lastFetchedAtMs = prefs[myBlLastFetchedAtMsKey] ?: 0L
+        )
+    }
 
     suspend fun saveMyBlSession(msisdn: String, accessToken: String, refreshToken: String = "") {
         context.dataStore.edit { prefs ->
             prefs[myBlMsisdnKey] = msisdn.trim()
             prefs[myBlAccessTokenKey] = if (accessToken.isBlank()) "" else encryptPassword(accessToken.trim())
             prefs[myBlRefreshTokenKey] = if (refreshToken.isBlank()) "" else encryptPassword(refreshToken.trim())
-            prefs[myBlRequiresReauthKey] = false
         }
     }
 
@@ -401,13 +356,6 @@ class AccountRepository(private val context: Context) {
         context.dataStore.edit { prefs ->
             prefs[myBlLastBalanceJsonKey] = rawJson
             prefs[myBlLastFetchedAtMsKey] = fetchedAtMs
-            prefs[myBlRequiresReauthKey] = false
-        }
-    }
-
-    suspend fun updateMyBlRequiresReauth(requiresReauth: Boolean) {
-        context.dataStore.edit { prefs ->
-            prefs[myBlRequiresReauthKey] = requiresReauth
         }
     }
 
@@ -418,18 +366,15 @@ class AccountRepository(private val context: Context) {
             prefs.remove(myBlRefreshTokenKey)
             prefs.remove(myBlLastBalanceJsonKey)
             prefs.remove(myBlLastFetchedAtMsKey)
-            prefs.remove(myBlRequiresReauthKey)
         }
     }
 
-    val cirkleLines: Flow<List<CirkleLineAccount>> = context.dataStore.data
-        .map { it[cirkleLinesKey] }
-        .distinctUntilChanged()
-        .map { json ->
-            if (json == null) return@map emptyList()
-            val list: List<CirkleLineAccount> = runCatching { gson.fromJson<List<CirkleLineAccount>>(json, cirkleListType) }.getOrNull() ?: emptyList()
-            list.map { unsecureCirkleLine(it) }
-        }
+    val cirkleLines: Flow<List<CirkleLineAccount>> = context.dataStore.data.map { prefs ->
+        val json = prefs[cirkleLinesKey] ?: return@map emptyList()
+        val type = object : TypeToken<List<CirkleLineAccount>>() {}.type
+        val list: List<CirkleLineAccount> = runCatching { gson.fromJson<List<CirkleLineAccount>>(json, type) }.getOrNull() ?: emptyList()
+        list.map { unsecureCirkleLine(it) }
+    }
 
     suspend fun upsertCirkleLine(line: CirkleLineAccount) {
         val current = cirkleLines.first().toMutableList()
@@ -515,14 +460,12 @@ class AccountRepository(private val context: Context) {
         sessionCookie = if (line.sessionCookie.isBlank()) "" else decryptPassword(line.sessionCookie)
     )
 
-    val teletalkLines: Flow<List<TeletalkLineAccount>> = context.dataStore.data
-        .map { it[teletalkLinesKey] }
-        .distinctUntilChanged()
-        .map { json ->
-            if (json == null) return@map emptyList()
-            val list: List<TeletalkLineAccount> = runCatching { gson.fromJson<List<TeletalkLineAccount>>(json, teletalkListType) }.getOrNull() ?: emptyList()
-            list.map { unsecureTeletalkLine(it) }
-        }
+    val teletalkLines: Flow<List<TeletalkLineAccount>> = context.dataStore.data.map { prefs ->
+        val json = prefs[teletalkLinesKey] ?: return@map emptyList()
+        val type = object : TypeToken<List<TeletalkLineAccount>>() {}.type
+        val list: List<TeletalkLineAccount> = runCatching { gson.fromJson<List<TeletalkLineAccount>>(json, type) }.getOrNull() ?: emptyList()
+        list.map { unsecureTeletalkLine(it) }
+    }
 
     suspend fun upsertTeletalkLine(line: TeletalkLineAccount) {
         val current = teletalkLines.first().toMutableList()
@@ -578,14 +521,12 @@ class AccountRepository(private val context: Context) {
         sessionCookie = if (line.sessionCookie.isBlank()) "" else decryptPassword(line.sessionCookie)
     )
 
-    val gpLines: Flow<List<GpLineAccount>> = context.dataStore.data
-        .map { it[gpLinesKey] }
-        .distinctUntilChanged()
-        .map { json ->
-            if (json == null) return@map emptyList()
-            val list: List<GpLineAccount> = runCatching { gson.fromJson<List<GpLineAccount>>(json, gpListType) }.getOrNull() ?: emptyList()
-            list.map { unsecureGpLine(it) }
-        }
+    val gpLines: Flow<List<GpLineAccount>> = context.dataStore.data.map { prefs ->
+        val json = prefs[gpLinesKey] ?: return@map emptyList()
+        val type = object : TypeToken<List<GpLineAccount>>() {}.type
+        val list: List<GpLineAccount> = runCatching { gson.fromJson<List<GpLineAccount>>(json, type) }.getOrNull() ?: emptyList()
+        list.map { unsecureGpLine(it) }
+    }
 
     suspend fun upsertGpLine(line: GpLineAccount) {
         val current = gpLines.first().toMutableList()
@@ -678,14 +619,12 @@ class AccountRepository(private val context: Context) {
         sessionCookie = if (line.sessionCookie.isBlank()) "" else decryptPassword(line.sessionCookie)
     )
 
-    val robiLines: Flow<List<RobiLineAccount>> = context.dataStore.data
-        .map { it[robiLinesKey] }
-        .distinctUntilChanged()
-        .map { json ->
-            if (json == null) return@map emptyList()
-            val list: List<RobiLineAccount> = runCatching { gson.fromJson<List<RobiLineAccount>>(json, robiListType) }.getOrNull() ?: emptyList()
-            list.map { unsecureRobiLine(it) }
-        }
+    val robiLines: Flow<List<RobiLineAccount>> = context.dataStore.data.map { prefs ->
+        val json = prefs[robiLinesKey] ?: return@map emptyList()
+        val type = object : TypeToken<List<RobiLineAccount>>() {}.type
+        val list: List<RobiLineAccount> = runCatching { gson.fromJson<List<RobiLineAccount>>(json, type) }.getOrNull() ?: emptyList()
+        list.map { unsecureRobiLine(it) }
+    }
 
     suspend fun upsertRobiLine(line: RobiLineAccount) {
         val current = robiLines.first().toMutableList()
@@ -782,13 +721,11 @@ class AccountRepository(private val context: Context) {
         sessionCookie = if (line.sessionCookie.isBlank()) "" else decryptPassword(line.sessionCookie)
     )
 
-    val balanceCardOrder: Flow<List<String>> = context.dataStore.data
-        .map { it[balanceCardOrderKey] }
-        .distinctUntilChanged()
-        .map { json ->
-            if (json == null) return@map emptyList()
-            runCatching { gson.fromJson<List<String>>(json, stringListType) }.getOrNull() ?: emptyList()
-        }
+    val balanceCardOrder: Flow<List<String>> = context.dataStore.data.map { prefs ->
+        val json = prefs[balanceCardOrderKey] ?: return@map emptyList()
+        val type = object : TypeToken<List<String>>() {}.type
+        runCatching { gson.fromJson<List<String>>(json, type) }.getOrNull() ?: emptyList()
+    }
 
     suspend fun saveBalanceCardOrder(order: List<String>) {
         val cleaned = order.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
@@ -798,14 +735,12 @@ class AccountRepository(private val context: Context) {
         }
     }
 
-    val headerBalanceSelections: Flow<Set<String>> = context.dataStore.data
-        .map { it[headerBalanceSelectionsKey] }
-        .distinctUntilChanged()
-        .map { json ->
-            if (json == null) return@map emptySet()
-            val list = runCatching { gson.fromJson<List<String>>(json, stringListType) }.getOrNull() ?: emptyList()
-            list.map { it.trim() }.filter { it.isNotEmpty() }.toSet()
-        }
+    val headerBalanceSelections: Flow<Set<String>> = context.dataStore.data.map { prefs ->
+        val json = prefs[headerBalanceSelectionsKey] ?: return@map emptySet()
+        val type = object : TypeToken<List<String>>() {}.type
+        val list = runCatching { gson.fromJson<List<String>>(json, type) }.getOrNull() ?: emptyList()
+        list.map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+    }
 
     val headerBalanceCustomized: Flow<Boolean> = context.dataStore.data.map { prefs ->
         prefs[headerBalanceCustomizedKey] ?: false
@@ -820,13 +755,11 @@ class AccountRepository(private val context: Context) {
         }
     }
 
-    val sipBalanceCache: Flow<Map<String, String>> = context.dataStore.data
-        .map { it[sipBalanceCacheKey] }
-        .distinctUntilChanged()
-        .map { json ->
-            if (json == null) return@map emptyMap()
-            runCatching { gson.fromJson<Map<String, String>>(json, stringMapType) }.getOrNull() ?: emptyMap()
-        }
+    val sipBalanceCache: Flow<Map<String, String>> = context.dataStore.data.map { prefs ->
+        val json = prefs[sipBalanceCacheKey] ?: return@map emptyMap()
+        val type = object : TypeToken<Map<String, String>>() {}.type
+        runCatching { gson.fromJson<Map<String, String>>(json, type) }.getOrNull() ?: emptyMap()
+    }
 
     suspend fun saveSipBalanceCache(accountId: String, displayText: String) {
         val id = accountId.trim()
@@ -834,16 +767,25 @@ class AccountRepository(private val context: Context) {
         if (id.isEmpty() || text.isEmpty()) return
         context.dataStore.edit { prefs ->
             val currentJson = prefs[sipBalanceCacheKey]
+            val type = object : TypeToken<Map<String, String>>() {}.type
             val existing = if (currentJson.isNullOrBlank()) {
                 emptyMap()
             } else {
-                runCatching { gson.fromJson<Map<String, String>>(currentJson, stringMapType) }.getOrNull() ?: emptyMap()
+                runCatching { gson.fromJson<Map<String, String>>(currentJson, type) }.getOrNull() ?: emptyMap()
             }
             if (existing[id] == text) return@edit
             val updated = existing.toMutableMap()
             updated[id] = text
             prefs[sipBalanceCacheKey] = gson.toJson(updated)
         }
+    }
+
+    suspend fun getOrCreateDeviceId(): String {
+        val current = context.dataStore.data.map { it[deviceIdKey] }.first()
+        if (!current.isNullOrBlank()) return current
+        val newId = UUID.randomUUID().toString()
+        context.dataStore.edit { it[deviceIdKey] = newId }
+        return newId
     }
 
     suspend fun setThemeMode(mode: ThemeMode) {
@@ -874,15 +816,10 @@ class AccountRepository(private val context: Context) {
     suspend fun setLastDialLineId(id: String?) = context.dataStore.edit { prefs ->
         if (id.isNullOrBlank()) prefs.remove(lastDialLineKey) else prefs[lastDialLineKey] = id
     }
+    suspend fun setDeviceId(id: String) = context.dataStore.edit { it[deviceIdKey] = id }
+    suspend fun setRecordingCounter(counter: Int) = context.dataStore.edit { it[recordingCounterKey] = counter }
     suspend fun setBatteryNoticeShown(shown: Boolean) = context.dataStore.edit { it[batteryNoticeShownKey] = shown }
-    suspend fun setBalanceSupportBannerDismissed(dismissed: Boolean) {
-        mirrorBooleanSync("balance_support_banner_dismissed", dismissed)
-        context.dataStore.edit { it[balanceSupportBannerDismissedKey] = dismissed }
-    }
-    suspend fun setHomeDefaultDialerBannerDismissed(dismissed: Boolean) {
-        mirrorBooleanSync("home_default_dialer_banner_dismissed", dismissed)
-        context.dataStore.edit { it[homeDefaultDialerBannerDismissedKey] = dismissed }
-    }
+    suspend fun setDefaultDialerPromptShown(shown: Boolean) = context.dataStore.edit { it[defaultDialerPromptShownKey] = shown }
     suspend fun setAutoRecordEnabled(enabled: Boolean) = context.dataStore.edit { it[autoRecordKey] = enabled }
     suspend fun setGlobalNoiseCancellation(enabled: Boolean) = context.dataStore.edit { it[globalNoiseCancellationKey] = enabled }
     suspend fun setGlobalEcEnabled(enabled: Boolean) = context.dataStore.edit { it[globalEcEnabledKey] = enabled }
@@ -896,10 +833,13 @@ class AccountRepository(private val context: Context) {
     }
     suspend fun setTurnTransport(tp: TurnTransport) = context.dataStore.edit { it[turnTransportKey] = tp.name }
 
+    suspend fun setSipEcEnabled(enabled: Boolean) = context.dataStore.edit { it[sipEcEnabledKey] = enabled }
+    suspend fun setSipNsEnabled(enabled: Boolean) = context.dataStore.edit { it[sipNsEnabledKey] = enabled }
     suspend fun setFullScreenContactPhoto(enabled: Boolean) {
         mirrorBooleanSync("full_screen_contact_photo", enabled)
         context.dataStore.edit { it[fullScreenContactPhotoKey] = enabled }
     }
+    suspend fun setAlwaysAskDialLine(ask: Boolean) = context.dataStore.edit { it[alwaysAskDialLineKey] = ask }
     suspend fun setDialpadVibrate(enabled: Boolean) = context.dataStore.edit { it[dialpadVibrateKey] = enabled }
     suspend fun setDialpadBeep(enabled: Boolean) = context.dataStore.edit { it[dialpadBeepKey] = enabled }
     suspend fun setHideDialpadDigits(hidden: Boolean) = context.dataStore.edit { it[hideDialpadDigitsKey] = hidden }
@@ -1016,7 +956,7 @@ class AccountRepository(private val context: Context) {
     suspend fun exportAllSettingsJson(): JsonObject {
         val prefs = context.dataStore.data.first()
         return JsonObject().apply {
-            addProperty("themeMode", prefs[themeKey] ?: DEFAULT_THEME_MODE.name)
+            addProperty("themeMode", prefs[themeKey] ?: ThemeMode.GlassAuto.name)
             addProperty("fontSizeMultiplier", prefs[fontSizeKey]?.toFloatOrNull()?.toDouble() ?: 1.0)
             addProperty("appIconAlias", prefs[appIconKey] ?: "Default")
             addProperty("keypadDesign", prefs[keypadDesignKey] ?: KeypadDesign.Rounded.name)
@@ -1030,11 +970,14 @@ class AccountRepository(private val context: Context) {
             addProperty("globalEcEnabled", prefs[globalEcEnabledKey] ?: true)
             addProperty("globalNsEnabled", prefs[globalNsEnabledKey] ?: true)
             addProperty("globalAgcEnabled", prefs[globalAgcEnabledKey] ?: true)
+            addProperty("sipEcEnabled", prefs[sipEcEnabledKey] ?: false)
+            addProperty("sipNsEnabled", prefs[sipNsEnabledKey] ?: false)
             addProperty("turnServer", prefs[turnServerKey] ?: "")
             addProperty("turnUsername", prefs[turnUsernameKey] ?: "")
             addProperty("turnPassword", decryptPassword(prefs[turnPasswordKey] ?: ""))
             addProperty("turnTransport", prefs[turnTransportKey] ?: TurnTransport.UDP.name)
             addProperty("fullScreenContactPhoto", prefs[fullScreenContactPhotoKey] ?: false)
+            addProperty("alwaysAskDialLine", prefs[alwaysAskDialLineKey] ?: true)
             addProperty("dialpadVibrate", prefs[dialpadVibrateKey] ?: true)
             addProperty("dialpadBeep", prefs[dialpadBeepKey] ?: false)
             addProperty("hideDialpadDigits", prefs[hideDialpadDigitsKey] ?: false)
@@ -1103,6 +1046,8 @@ class AccountRepository(private val context: Context) {
             if (json.has("globalEcEnabled")) prefs[globalEcEnabledKey] = bool("globalEcEnabled", true)
             if (json.has("globalNsEnabled")) prefs[globalNsEnabledKey] = bool("globalNsEnabled", true)
             if (json.has("globalAgcEnabled")) prefs[globalAgcEnabledKey] = bool("globalAgcEnabled", true)
+            if (json.has("sipEcEnabled")) prefs[sipEcEnabledKey] = bool("sipEcEnabled", false)
+            if (json.has("sipNsEnabled")) prefs[sipNsEnabledKey] = bool("sipNsEnabled", false)
             if (json.has("turnServer")) prefs[turnServerKey] = str("turnServer").trim()
             if (json.has("turnUsername")) prefs[turnUsernameKey] = str("turnUsername").trim()
             if (json.has("turnPassword")) {
@@ -1118,6 +1063,7 @@ class AccountRepository(private val context: Context) {
                 prefs[fullScreenContactPhotoKey] = enabled
                 mirrorBooleanSync("full_screen_contact_photo", enabled)
             }
+            if (json.has("alwaysAskDialLine")) prefs[alwaysAskDialLineKey] = bool("alwaysAskDialLine", true)
             if (json.has("dialpadVibrate")) prefs[dialpadVibrateKey] = bool("dialpadVibrate", true)
             if (json.has("dialpadBeep")) prefs[dialpadBeepKey] = bool("dialpadBeep", false)
             if (json.has("hideDialpadDigits")) prefs[hideDialpadDigitsKey] = bool("hideDialpadDigits", false)

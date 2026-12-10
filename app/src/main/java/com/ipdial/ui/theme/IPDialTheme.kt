@@ -1482,8 +1482,9 @@ fun Modifier.glassBottomPanel(
         rimScale = 1f
     } else {
         val base = panelAlpha.coerceIn(0f, 1f)
-        topAlpha = (base * 0.86f).coerceIn(0f, 1f)
-        midAlpha = base
+        val solidBlend = ((base - 0.85f) / 0.15f).coerceIn(0f, 1f)
+        topAlpha = androidx.compose.ui.util.lerp(base * 0.86f, 1f, solidBlend).coerceIn(0f, 1f)
+        midAlpha = androidx.compose.ui.util.lerp(base, 1f, solidBlend).coerceIn(0f, 1f)
         bottomAlpha = (base * 1.12f).coerceIn(0f, 1f)
         rimScale = (base / 0.35f).coerceIn(0f, 1f)
     }

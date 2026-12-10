@@ -1,5 +1,6 @@
 package com.ipdial.ui.screens.call
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -27,7 +28,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -43,7 +46,9 @@ import com.ipdial.ui.theme.LocalGlassMode
 @Composable
 fun InCallDialpad(vm: SipViewModel, onHide: () -> Unit) {
     var dtmfString by remember { mutableStateOf("") }
-    val isGlass = LocalGlassMode.current != GlassMode.None
+    val glassMode = LocalGlassMode.current
+    val isGlass = glassMode != GlassMode.None
+    val isQuartz = glassMode == GlassMode.Quartz
     val configuration = LocalConfiguration.current
     val isWide = configuration.screenWidthDp > 600
     val isLandscape = configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
@@ -125,9 +130,20 @@ fun InCallDialpad(vm: SipViewModel, onHide: () -> Unit) {
                                     .weight(1f)
                                     .height(keyHeight)
                             ) {
+                                Box(
+                                    modifier = Modifier
+                                        .matchParentSize()
+                                        .zIndex(0f)
+                                        .clip(shape)
+                                        .background(
+                                            if (isQuartz) Color.White.copy(alpha = 0.56f)
+                                            else Color(0xFF0B1220).copy(alpha = 0.68f)
+                                        )
+                                )
                                 GlassBlurredButtonBackdrop(
                                     shape = shape,
-                                    modifier = Modifier.matchParentSize().zIndex(0f),
+                                    modifier = Modifier.matchParentSize().zIndex(0.5f),
+                                    alpha = 0.85f,
                                     fillBlurRadius = 10.dp,
                                     edgeBlurRadius = 14.dp,
                                     rimBlurRadius = 3.dp
@@ -145,8 +161,15 @@ fun InCallDialpad(vm: SipViewModel, onHide: () -> Unit) {
                                 ) {
                                     Text(
                                         digit,
-                                        style = keyStyle.copy(fontWeight = FontWeight.Light),
-                                        color = MaterialTheme.colorScheme.onBackground
+                                        style = keyStyle.copy(
+                                            fontWeight = FontWeight.SemiBold,
+                                            shadow = Shadow(
+                                                color = if (isQuartz) Color.White.copy(alpha = 0.75f) else Color.Black.copy(alpha = 0.85f),
+                                                offset = Offset(0f, 1f),
+                                                blurRadius = 5f
+                                            )
+                                        ),
+                                        color = if (isQuartz) Color(0xFF0F172A) else Color.White
                                     )
                                 }
                             }

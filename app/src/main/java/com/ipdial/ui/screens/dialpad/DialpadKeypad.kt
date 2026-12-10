@@ -39,7 +39,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalConfiguration
@@ -368,10 +370,20 @@ fun DialKeyRounded(
                 .graphicsLayer { scaleX = pressScale; scaleY = pressScale }
         ) {
             if (isGlass) {
+                Box(
+                    modifier = Modifier
+                        .matchParentSize()
+                        .zIndex(0f)
+                        .clip(CircleShape)
+                        .background(
+                            if (isQuartz) Color.White.copy(alpha = 0.56f)
+                            else Color(0xFF0B1220).copy(alpha = 0.68f)
+                        )
+                )
                 GlassBlurredButtonBackdrop(
                     shape = CircleShape,
-                    modifier = Modifier.matchParentSize().zIndex(0f),
-                    alpha = 0.82f,
+                    modifier = Modifier.matchParentSize().zIndex(0.5f),
+                    alpha = 0.85f,
                     fillBlurRadius = 10.dp,
                     edgeBlurRadius = 14.dp,
                     rimBlurRadius = 3.dp
@@ -379,11 +391,7 @@ fun DialKeyRounded(
             }
             Surface(
                 shape = CircleShape,
-                color = if (isGlass) {
-                    if (isQuartz) Color.White.copy(alpha = 0.90f) else Color(0xFF0F172A).copy(alpha = 0.90f)
-                } else {
-                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)
-                },
+                color = if (isGlass) Color.Transparent else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
                 modifier = Modifier
                     .matchParentSize()
                     .zIndex(1f)
@@ -396,6 +404,13 @@ fun DialKeyRounded(
                     )
             ) {
             Box(contentAlignment = Alignment.Center) {
+                val textShadow = if (isGlass) {
+                    Shadow(
+                        color = if (isQuartz) Color.White.copy(alpha = 0.75f) else Color.Black.copy(alpha = 0.85f),
+                        offset = Offset(0f, 1f),
+                        blurRadius = 5f
+                    )
+                } else null
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center,
@@ -405,7 +420,8 @@ fun DialKeyRounded(
                             text = digit,
                             style = MaterialTheme.typography.displaySmall.copy(
                                 fontWeight = if (isGlass) FontWeight.SemiBold else FontWeight.Normal,
-                                fontSize = if (keySize > 70.dp) 38.sp else 32.sp
+                                fontSize = if (keySize > 70.dp) 38.sp else 32.sp,
+                                shadow = textShadow
                             ),
                             color = if (isGlass) {
                                 if (isQuartz) Color(0xFF0F172A) else Color.White
@@ -420,10 +436,11 @@ fun DialKeyRounded(
                             text = subLabel,
                             style = MaterialTheme.typography.labelSmall.copy(
                                 fontWeight = FontWeight.Medium,
-                                letterSpacing = 0.6.sp
+                                letterSpacing = 0.6.sp,
+                                shadow = textShadow
                             ),
                             color = if (isGlass) {
-                                if (isQuartz) Color(0xFF334155).copy(alpha = 0.9f) else Color.White.copy(alpha = 0.85f)
+                                if (isQuartz) Color(0xFF334155).copy(alpha = 0.92f) else Color.White.copy(alpha = 0.88f)
                             } else {
                                 MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.9f)
                             },
@@ -467,10 +484,20 @@ fun RotaryKey(
         contentAlignment = Alignment.Center
     ) {
         if (isGlass) {
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .zIndex(0f)
+                    .clip(CircleShape)
+                    .background(
+                        if (isQuartz) Color.White.copy(alpha = 0.56f)
+                        else Color(0xFF0B1220).copy(alpha = 0.68f)
+                    )
+            )
             GlassBlurredButtonBackdrop(
                 shape = CircleShape,
-                modifier = Modifier.matchParentSize().zIndex(0f),
-                alpha = 0.82f,
+                modifier = Modifier.matchParentSize().zIndex(0.5f),
+                alpha = 0.85f,
                 fillBlurRadius = 9.dp,
                 edgeBlurRadius = 13.dp,
                 rimBlurRadius = 3.dp
@@ -478,15 +505,12 @@ fun RotaryKey(
         }
         Surface(
             shape = CircleShape,
-            color = if (isGlass) {
-                if (isQuartz) Color.White.copy(alpha = 0.90f) else Color(0xFF0F172A).copy(alpha = 0.90f)
-            } else {
-                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
-            },
+            color = if (isGlass) Color.Transparent else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
             modifier = Modifier
                 .fillMaxSize()
                 .zIndex(1f)
                 .clip(CircleShape)
+                .then(if (isGlass) Modifier else Modifier.border(2.dp, ringColor, CircleShape))
                 .combinedClickable(
                     interactionSource = interactionSource,
                     indication = androidx.compose.material3.ripple(bounded = true),
@@ -498,6 +522,13 @@ fun RotaryKey(
                 modifier = Modifier.fillMaxSize(),
                 contentAlignment = Alignment.Center
             ) {
+                val textShadow = if (isGlass) {
+                    Shadow(
+                        color = if (isQuartz) Color.White.copy(alpha = 0.75f) else Color.Black.copy(alpha = 0.85f),
+                        offset = Offset(0f, 1f),
+                        blurRadius = 5f
+                    )
+                } else null
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center,
@@ -507,7 +538,8 @@ fun RotaryKey(
                             text = digit,
                             style = MaterialTheme.typography.titleLarge.copy(
                                 fontWeight = FontWeight.SemiBold,
-                                fontSize = if (keySize > 45.dp) 24.sp else 20.sp
+                                fontSize = if (keySize > 45.dp) 24.sp else 20.sp,
+                                shadow = textShadow
                             ),
                             color = if (isGlass) {
                                 if (isQuartz) Color(0xFF0F172A) else Color.White
@@ -520,9 +552,12 @@ fun RotaryKey(
                     if (subLabel.isNotBlank() && digit.any { it.isDigit() }) {
                         Text(
                             text = subLabel,
-                            style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.4.sp),
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                letterSpacing = 0.4.sp,
+                                shadow = textShadow
+                            ),
                             color = if (isGlass) {
-                                if (isQuartz) Color(0xFF334155).copy(alpha = 0.9f) else Color.White.copy(alpha = 0.85f)
+                                if (isQuartz) Color(0xFF334155).copy(alpha = 0.92f) else Color.White.copy(alpha = 0.88f)
                             } else {
                                 MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f)
                             },
@@ -548,11 +583,20 @@ fun DialKey(
     modifier: Modifier = Modifier
 ) {
     val glassMode = LocalGlassMode.current
+    val isGlass = glassMode != GlassMode.None
+    val isQuartz = glassMode == GlassMode.Quartz
     val glassCellFill = when (glassMode) {
-        GlassMode.Quartz -> Color.White.copy(alpha = 0.88f)
-        GlassMode.Obsidian -> Color(0xFF0F172A).copy(alpha = 0.88f)
+        GlassMode.Quartz -> Color.White.copy(alpha = 0.44f)
+        GlassMode.Obsidian -> Color(0xFF0B1220).copy(alpha = 0.48f)
         GlassMode.None -> Color.Transparent
     }
+    val textShadow = if (isGlass) {
+        Shadow(
+            color = if (isQuartz) Color.White.copy(alpha = 0.75f) else Color.Black.copy(alpha = 0.85f),
+            offset = Offset(0f, 1f),
+            blurRadius = 5f
+        )
+    } else null
     Box(
         modifier = modifier
             .height(height)
@@ -571,11 +615,12 @@ fun DialKey(
                 Text(
                     text = digit,
                     style = MaterialTheme.typography.headlineMedium.copy(
-                        fontWeight = if (glassMode != GlassMode.None) FontWeight.SemiBold else FontWeight.Normal,
-                        fontSize = if (height > 60.dp) 28.sp else 24.sp
+                        fontWeight = if (isGlass) FontWeight.SemiBold else FontWeight.Normal,
+                        fontSize = if (height > 60.dp) 28.sp else 24.sp,
+                        shadow = textShadow
                     ),
-                    color = if (glassMode != GlassMode.None) {
-                        if (glassMode == GlassMode.Quartz) Color(0xFF0F172A) else Color.White
+                    color = if (isGlass) {
+                        if (isQuartz) Color(0xFF0F172A) else Color.White
                     } else {
                         MaterialTheme.colorScheme.onSurface
                     },
@@ -584,9 +629,9 @@ fun DialKey(
             if (subLabel.isNotBlank()) {
                 Text(
                     text = subLabel,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = if (glassMode != GlassMode.None) {
-                        if (glassMode == GlassMode.Quartz) Color(0xFF334155).copy(alpha = 0.9f) else Color.White.copy(alpha = 0.85f)
+                    style = MaterialTheme.typography.labelSmall.copy(shadow = textShadow),
+                    color = if (isGlass) {
+                        if (isQuartz) Color(0xFF334155).copy(alpha = 0.92f) else Color.White.copy(alpha = 0.88f)
                     } else {
                         MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
                     },
@@ -626,10 +671,20 @@ fun DialKeyOneHand(
         contentAlignment = Alignment.Center
     ) {
         if (isGlass) {
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .zIndex(0f)
+                    .clip(shape)
+                    .background(
+                        if (isQuartz) Color.White.copy(alpha = 0.56f)
+                        else Color(0xFF0B1220).copy(alpha = 0.68f)
+                    )
+            )
             GlassBlurredButtonBackdrop(
                 shape = shape,
-                modifier = Modifier.matchParentSize().zIndex(0f),
-                alpha = 0.82f,
+                modifier = Modifier.matchParentSize().zIndex(0.5f),
+                alpha = 0.85f,
                 fillBlurRadius = 10.dp,
                 edgeBlurRadius = 14.dp,
                 rimBlurRadius = 3.dp
@@ -637,11 +692,7 @@ fun DialKeyOneHand(
         }
         Surface(
             shape = shape,
-            color = if (isGlass) {
-                if (isQuartz) Color.White.copy(alpha = 0.90f) else Color(0xFF0F172A).copy(alpha = 0.90f)
-            } else {
-                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f)
-            },
+            color = if (isGlass) Color.Transparent else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f),
             modifier = Modifier
                 .fillMaxSize()
                 .zIndex(1f)
@@ -654,6 +705,13 @@ fun DialKeyOneHand(
                 )
         ) {
         Box(contentAlignment = Alignment.Center) {
+            val textShadow = if (isGlass) {
+                Shadow(
+                    color = if (isQuartz) Color.White.copy(alpha = 0.75f) else Color.Black.copy(alpha = 0.85f),
+                    offset = Offset(0f, 1f),
+                    blurRadius = 5f
+                )
+            } else null
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center,
@@ -663,7 +721,8 @@ fun DialKeyOneHand(
                         text = digit,
                         style = MaterialTheme.typography.headlineMedium.copy(
                             fontWeight = if (isGlass) FontWeight.SemiBold else FontWeight.Normal,
-                            fontSize = if (height >= 54.dp) 26.sp else 22.sp
+                            fontSize = if (height >= 54.dp) 26.sp else 22.sp,
+                            shadow = textShadow
                         ),
                         color = if (isGlass) {
                             if (isQuartz) Color(0xFF0F172A) else Color.White
@@ -678,10 +737,11 @@ fun DialKeyOneHand(
                         text = subLabel,
                         style = MaterialTheme.typography.labelSmall.copy(
                             fontWeight = FontWeight.Medium,
-                            letterSpacing = 0.5.sp
+                            letterSpacing = 0.5.sp,
+                            shadow = textShadow
                         ),
                         color = if (isGlass) {
-                            if (isQuartz) Color(0xFF334155).copy(alpha = 0.9f) else Color.White.copy(alpha = 0.85f)
+                            if (isQuartz) Color(0xFF334155).copy(alpha = 0.92f) else Color.White.copy(alpha = 0.88f)
                         } else {
                             MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f)
                         },

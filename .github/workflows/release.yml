@@ -3,6 +3,8 @@ name: Release Signed APK
 # Builds, signs and publishes DialDuo using GitHub Actions Secrets with release notes.
 #   • Manual run:  Actions → Release Signed APK → Run workflow
 #   • Tag run:     git push origin v2.0.0   (tag must equal v<versionName>)
+#   • Auto push:   Pushing a version bump in app/build.gradle to main/master
+#                  automatically builds, creates tag v<versionName>, and releases.
 #
 # Required repository secrets (Settings → Secrets and variables → Actions):
 #   KEYSTORE_BASE64   base64-encoded release keystore (.jks / .keystore)
@@ -35,6 +37,9 @@ on:
         default: false
         type: boolean
   push:
+    branches:
+      - main
+      - master
     tags:
       - "v*"
 
@@ -52,19 +57,59 @@ jobs:
     outputs:
       version: ${{ steps.version.outputs.version }}
       code: ${{ steps.version.outputs.code }}
+      should_release: ${{ steps.gate.outputs.should_release }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
 
+      - name: Read version from app/build.gradle
+        id: version
+        run: |
+          VERSION=$(sed -nE 's/^[[:space:]]*versionName[[:space:]]+"([^"]+)".*/\1/p' app/build.gradle | head -1)
+          CODE=$(sed -nE 's/^[[:space:]]*versionCode[[:space:]]+([0-9]+).*/\1/p' app/build.gradle | head -1)
+          if [ -z "$VERSION" ] || [ -z "$CODE" ]; then
+            echo "::error::Could not read versionName/versionCode from app/build.gradle"
+            exit 1
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "code=$CODE" >> "$GITHUB_OUTPUT"
+          echo "Detected DialDuo $VERSION (build $CODE)"
+
+      - name: Verify tag matches app version
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          if [ "${GITHUB_REF_NAME}" != "v${{ steps.version.outputs.version }}" ]; then
+            echo "::error::Tag ${GITHUB_REF_NAME} does not match app version v${{ steps.version.outputs.version }}. Bump versionName in app/build.gradle or push the correct tag."
+            exit 1
+          fi
+
+      - name: Check if release should run
+        id: gate
+        run: |
+          TAG="v${{ steps.version.outputs.version }}"
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] || [[ "${{ github.ref }}" == refs/tags/* ]]; then
+            echo "should_release=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if git rev-parse -q --verify "refs/tags/${TAG}" >/dev/null 2>&1; then
+            echo "should_release=false" >> "$GITHUB_OUTPUT"
+            echo "Tag ${TAG} already exists; skipping auto-release on branch push. Bump versionName in app/build.gradle to publish a new release." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "should_release=true" >> "$GITHUB_OUTPUT"
+            echo "Version ${TAG} is not tagged yet; auto-releasing from ${GITHUB_REF_NAME}."
+          fi
+
       - name: Set up JDK 21
+        if: steps.gate.outputs.should_release == 'true'
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: "21"
 
       - name: Accept Android SDK licenses
+        if: steps.gate.outputs.should_release == 'true'
         run: |
           SDK_DIR="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
           echo "ANDROID_HOME=${SDK_DIR}" >> "$GITHUB_ENV"
@@ -82,31 +127,12 @@ jobs:
           done
 
       - name: Set up Gradle
+        if: steps.gate.outputs.should_release == 'true'
         uses: gradle/actions/setup-gradle@v4
-
-      - name: Read version from app/build.gradle
-        id: version
-        run: |
-          VERSION=$(sed -nE 's/^[[:space:]]*versionName[[:space:]]+"([^"]+)".*/\1/p' app/build.gradle | head -1)
-          CODE=$(sed -nE 's/^[[:space:]]*versionCode[[:space:]]+([0-9]+).*/\1/p' app/build.gradle | head -1)
-          if [ -z "$VERSION" ] || [ -z "$CODE" ]; then
-            echo "::error::Could not read versionName/versionCode from app/build.gradle"
-            exit 1
-          fi
-          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-          echo "code=$CODE" >> "$GITHUB_OUTPUT"
-          echo "Building DialDuo $VERSION (build $CODE)"
-
-      - name: Verify tag matches app version
-        if: startsWith(github.ref, 'refs/tags/')
-        run: |
-          if [ "${GITHUB_REF_NAME}" != "v${{ steps.version.outputs.version }}" ]; then
-            echo "::error::Tag ${GITHUB_REF_NAME} does not match app version v${{ steps.version.outputs.version }}. Bump versionName in app/build.gradle or push the correct tag."
-            exit 1
-          fi
 
       # gradle.properties is gitignored, so CI recreates the flags the build needs.
       - name: Configure Gradle for CI
+        if: steps.gate.outputs.should_release == 'true'
         run: |
           {
             echo "android.useAndroidX=true"
@@ -121,6 +147,7 @@ jobs:
           chmod +x gradlew
 
       - name: Validate & decode signing secrets
+        if: steps.gate.outputs.should_release == 'true'
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
@@ -141,9 +168,11 @@ jobs:
           test -s "$RUNNER_TEMP/dialduo-release.jks" || { echo "::error::Decoded keystore is empty — verify KEYSTORE_BASE64 is valid base64."; exit 1; }
 
       - name: Run unit tests
+        if: steps.gate.outputs.should_release == 'true'
         run: ./gradlew :app:testDebugUnitTest --stacktrace
 
       - name: Build signed APK
+        if: steps.gate.outputs.should_release == 'true'
         env:
           STORE_FILE: ${{ runner.temp }}/dialduo-release.jks
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
@@ -158,6 +187,7 @@ jobs:
           rm -f .env
 
       - name: Verify APK signature
+        if: steps.gate.outputs.should_release == 'true'
         run: |
           APK=app/build/outputs/apk/release/app-release.apk
           test -f "$APK" || { echo "::error::$APK was not generated"; exit 1; }
@@ -165,6 +195,7 @@ jobs:
           "$APKSIGNER" verify --verbose --print-certs "$APK"
 
       - name: Stage release artifacts
+        if: steps.gate.outputs.should_release == 'true'
         run: |
           VERSION="${{ steps.version.outputs.version }}"
           mkdir -p dist
@@ -172,6 +203,7 @@ jobs:
           ls -lh dist
 
       - name: Generate release notes
+        if: steps.gate.outputs.should_release == 'true'
         env:
           INPUT_NOTES: ${{ github.event.inputs.release_notes }}
           VERSION: ${{ steps.version.outputs.version }}
@@ -222,6 +254,7 @@ jobs:
         run: rm -f "$RUNNER_TEMP/dialduo-release.jks"
 
       - name: Upload release artifacts
+        if: steps.gate.outputs.should_release == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: dialduo-release
@@ -232,6 +265,7 @@ jobs:
   publish:
     name: Publish GitHub Release
     needs: build
+    if: needs.build.outputs.should_release == 'true'
     runs-on: ubuntu-latest
     steps:
       - name: Download release artifacts
@@ -244,6 +278,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ needs.build.outputs.version }}
+          target_commitish: ${{ github.sha }}
           name: DialDuo v${{ needs.build.outputs.version }} (build ${{ needs.build.outputs.code }})
           body_path: dist/release-notes.md
           generate_release_notes: true

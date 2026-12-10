@@ -75,12 +75,11 @@ class IPDialThemeTest {
     }
 
     @Test
-    fun defaultThemeMode_isAutoGlass() {
-        assertEquals(ThemeMode.GlassAuto, com.ipdial.data.repository.AccountRepository.DEFAULT_THEME_MODE)
-        assertEquals(ThemeMode.GlassAuto, com.ipdial.data.repository.AccountRepository.parseThemeMode(null))
-        assertEquals(ThemeMode.GlassAuto, com.ipdial.data.repository.AccountRepository.parseThemeMode(""))
-        assertEquals(ThemeMode.GlassAuto, com.ipdial.data.repository.AccountRepository.parseThemeMode("UnknownTheme"))
-        assertEquals(ThemeMode.Obsidian, com.ipdial.data.repository.AccountRepository.parseThemeMode("Obsidian"))
-        assertEquals(ThemeMode.System, com.ipdial.data.repository.AccountRepository.parseThemeMode("System"))
+    fun dialpadSheetTransparency_supportsZeroPercentOpaqueAndThemeDefaults() {
+        assertEquals(0.62f, com.ipdial.ui.screens.resolveDialpadSheetTransparency(null, isGlass = true), 0.001f)
+        assertEquals(0.0f, com.ipdial.ui.screens.resolveDialpadSheetTransparency(null, isGlass = false), 0.001f)
+        assertEquals(0.0f, com.ipdial.ui.screens.resolveDialpadSheetTransparency(0f, isGlass = true), 0.001f)
+        assertEquals(1.0f, com.ipdial.ui.screens.resolveDialpadSheetAlpha(0f, isGlass = true), 0.001f)
+        assertEquals(0.0f, com.ipdial.ui.screens.resolveDialpadSheetAlpha(1f, isGlass = true), 0.001f)
     }
 }

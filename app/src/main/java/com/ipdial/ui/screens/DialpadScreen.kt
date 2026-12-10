@@ -57,7 +57,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -82,6 +84,7 @@ import com.ipdial.ui.screens.dialpad.isOneHanded
 import com.ipdial.ui.screens.dialpad.oneHandKeypadWidth
 import com.ipdial.ui.screens.dialpad.queryDialpadSuggestions
 import com.ipdial.ui.theme.ForestGreen
+import com.ipdial.ui.theme.GlassBlurredButtonBackdrop
 import com.ipdial.ui.theme.GlassColoredButtonBackdrop
 import com.ipdial.ui.theme.GlassDropdownMenu
 import com.ipdial.ui.theme.GlassMode
@@ -249,6 +252,19 @@ fun DialpadScreen(
                                     }
                                 }
                             }
+                            val isQuartz = glassMode == GlassMode.Quartz
+                            val digitsColor = if (isGlass) {
+                                if (isQuartz) Color(0xFF0F172A) else Color.White
+                            } else {
+                                MaterialTheme.colorScheme.onBackground
+                            }
+                            val digitsShadow = if (isGlass) {
+                                Shadow(
+                                    color = if (isQuartz) Color.White.copy(alpha = 0.85f) else Color.Black.copy(alpha = 0.85f),
+                                    offset = Offset(0f, 1.5f),
+                                    blurRadius = 6f
+                                )
+                            } else null
                             InterceptPlatformTextInput(interceptor = { _, _ -> awaitCancellation() }) {
                                 BasicTextField(
                                     value = dialTextFieldValue,
@@ -258,8 +274,9 @@ fun DialpadScreen(
                                     visualTransformation = PhoneNumberTransformation(),
                                     textStyle = MaterialTheme.typography.headlineMedium.copy(
                                         fontSize = 36.sp,
-                                        fontWeight = FontWeight.Normal,
-                                        color = MaterialTheme.colorScheme.onBackground,
+                                        fontWeight = if (isGlass) FontWeight.Medium else FontWeight.Normal,
+                                        color = digitsColor,
+                                        shadow = digitsShadow,
                                         textAlign = TextAlign.Center
                                     ),
                                     modifier = Modifier.weight(1f).horizontalScroll(rememberScrollState()),
@@ -636,7 +653,34 @@ fun DialpadScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
+                    val isQuartz = glassMode == GlassMode.Quartz
+                    val showIconBackdrop = isGlass && sheetTransparency > 0.2f
+                    val displayRowIconTint = if (isGlass) {
+                        if (isQuartz) Color(0xFF0F172A) else Color.White
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    }
                     Box {
+                        if (showIconBackdrop) {
+                            Box(
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .align(Alignment.Center)
+                                    .clip(CircleShape)
+                                    .background(
+                                        if (isQuartz) Color.White.copy(alpha = 0.56f)
+                                        else Color(0xFF0B1220).copy(alpha = 0.60f)
+                                    )
+                            )
+                            GlassBlurredButtonBackdrop(
+                                shape = CircleShape,
+                                alpha = 0.80f,
+                                fillBlurRadius = 8.dp,
+                                edgeBlurRadius = 10.dp,
+                                rimBlurRadius = 2.5.dp,
+                                modifier = Modifier.size(40.dp).align(Alignment.Center)
+                            )
+                        }
                         IconButton(
                             onClick = { showMenu = true },
                             modifier = Modifier.testTag("dialpad_more_button")
@@ -644,7 +688,7 @@ fun DialpadScreen(
                             Icon(
                                 imageVector = Icons.Default.MoreVert,
                                 contentDescription = "More",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                tint = displayRowIconTint
                             )
                         }
                         GlassDropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
@@ -692,24 +736,76 @@ fun DialpadScreen(
                             }
                         }
                     }
-                    InterceptPlatformTextInput(interceptor = { _, _ -> awaitCancellation() }) {
-                        BasicTextField(
-                            value = dialTextFieldValue,
-                            onValueChange = {
-                                vm.setDialString(it.copy(text = it.text.filter { c -> c.isDigit() || c == '+' || c == '*' || c == '#' }))
-                            },
-                            visualTransformation = PhoneNumberTransformation(),
-                            textStyle = MaterialTheme.typography.headlineMedium.copy(
-                                fontSize = if (isWide) 36.sp else 28.sp,
-                                fontWeight = FontWeight.Normal,
-                                color = MaterialTheme.colorScheme.onBackground,
-                                textAlign = TextAlign.Center
-                            ),
-                            modifier = Modifier.weight(1f).horizontalScroll(rememberScrollState()),
-                            maxLines = 1,
-                            singleLine = true,
-                            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary)
+                    val showDigitsPill = dialString.isNotEmpty() && (isGlass || sheetTransparency > 0.1f)
+                    val digitsColor = if (isGlass) {
+                        if (isQuartz) Color(0xFF0F172A) else Color.White
+                    } else {
+                        MaterialTheme.colorScheme.onBackground
+                    }
+                    val digitsShadow = if (isGlass) {
+                        Shadow(
+                            color = if (isQuartz) Color.White.copy(alpha = 0.85f) else Color.Black.copy(alpha = 0.85f),
+                            offset = Offset(0f, 1.5f),
+                            blurRadius = 6f
                         )
+                    } else null
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(horizontal = 4.dp, vertical = 2.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (showDigitsPill) {
+                            if (isGlass) {
+                                Box(
+                                    modifier = Modifier
+                                        .matchParentSize()
+                                        .clip(RoundedCornerShape(24.dp))
+                                        .background(
+                                            if (isQuartz) Color.White.copy(alpha = 0.72f)
+                                            else Color(0xFF0B1220).copy(alpha = 0.72f)
+                                        )
+                                )
+                                GlassBlurredButtonBackdrop(
+                                    shape = RoundedCornerShape(24.dp),
+                                    alpha = 0.86f,
+                                    fillBlurRadius = 10.dp,
+                                    edgeBlurRadius = 12.dp,
+                                    rimBlurRadius = 3.dp,
+                                    modifier = Modifier.matchParentSize()
+                                )
+                            } else {
+                                Box(
+                                    modifier = Modifier
+                                        .matchParentSize()
+                                        .clip(RoundedCornerShape(24.dp))
+                                        .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.92f))
+                                )
+                            }
+                        }
+                        InterceptPlatformTextInput(interceptor = { _, _ -> awaitCancellation() }) {
+                            BasicTextField(
+                                value = dialTextFieldValue,
+                                onValueChange = {
+                                    vm.setDialString(it.copy(text = it.text.filter { c -> c.isDigit() || c == '+' || c == '*' || c == '#' }))
+                                },
+                                visualTransformation = PhoneNumberTransformation(),
+                                textStyle = MaterialTheme.typography.headlineMedium.copy(
+                                    fontSize = if (isWide) 36.sp else 28.sp,
+                                    fontWeight = if (isGlass) FontWeight.Medium else FontWeight.Normal,
+                                    color = digitsColor,
+                                    shadow = digitsShadow,
+                                    textAlign = TextAlign.Center
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = if (showDigitsPill) 12.dp else 0.dp, vertical = 4.dp)
+                                    .horizontalScroll(rememberScrollState()),
+                                maxLines = 1,
+                                singleLine = true,
+                                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary)
+                            )
+                        }
                     }
                     AnimatedVisibility(visible = dialString.isNotEmpty()) {
                         Box(
@@ -725,10 +821,29 @@ fun DialpadScreen(
                                 ),
                             contentAlignment = Alignment.Center
                         ) {
+                            if (showIconBackdrop) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(40.dp)
+                                        .clip(CircleShape)
+                                        .background(
+                                            if (isQuartz) Color.White.copy(alpha = 0.56f)
+                                            else Color(0xFF0B1220).copy(alpha = 0.60f)
+                                        )
+                                )
+                                GlassBlurredButtonBackdrop(
+                                    shape = CircleShape,
+                                    alpha = 0.80f,
+                                    fillBlurRadius = 8.dp,
+                                    edgeBlurRadius = 10.dp,
+                                    rimBlurRadius = 2.5.dp,
+                                    modifier = Modifier.size(40.dp)
+                                )
+                            }
                             Icon(
                                 imageVector = Icons.AutoMirrored.Filled.Backspace,
                                 contentDescription = "Backspace",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                tint = displayRowIconTint
                             )
                         }
                     }

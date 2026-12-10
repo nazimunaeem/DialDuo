@@ -1162,28 +1162,6 @@ class SipViewModel @JvmOverloads constructor(
 
     fun dismissUssdDialog() { _ussdDialog.value = null }
 
-    data class PendingDefaultDialerCall(
-        val rawInput: String,
-        val simLine: SimLine
-    )
-
-    private val _pendingDefaultDialerCall = MutableStateFlow<PendingDefaultDialerCall?>(null)
-    val pendingDefaultDialerCall: StateFlow<PendingDefaultDialerCall?> = _pendingDefaultDialerCall.asStateFlow()
-
-    fun dismissPendingDefaultDialerCall() {
-        _pendingDefaultDialerCall.value = null
-    }
-
-    fun completePendingDefaultDialerCall(bypassDefaultDialerPrompt: Boolean = false) {
-        val pending = _pendingDefaultDialerCall.value ?: return
-        _pendingDefaultDialerCall.value = null
-        placeSimCallInternal(
-            rawInput = pending.rawInput,
-            simLine = pending.simLine,
-            bypassDefaultDialerPrompt = bypassDefaultDialerPrompt
-        )
-    }
-
     private val _showAccountSelectionDialog = MutableStateFlow(false)
     val showAccountSelectionDialog: StateFlow<Boolean> = _showAccountSelectionDialog.asStateFlow()
 
@@ -1830,8 +1808,7 @@ class SipViewModel @JvmOverloads constructor(
 
     private fun placeSimCallInternal(
         rawInput: String,
-        simLine: SimLine,
-        bypassDefaultDialerPrompt: Boolean = false
+        simLine: SimLine
     ) {
         val cleanNum = SimPhoneAccountHelper.cleanTelNumber(rawInput)
         if (cleanNum.isBlank()) {

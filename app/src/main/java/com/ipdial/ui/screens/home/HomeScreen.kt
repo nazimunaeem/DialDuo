@@ -36,7 +36,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.VerticalDivider
-import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -167,19 +166,8 @@ fun HomeScreen(
         }
 
         val context = LocalContext.current
-        var isDefaultDialer by remember {
-            mutableStateOf(com.ipdial.service.sim.DefaultDialerHelper.isDefaultDialer(context))
-        }
         var canUseFullScreenIntent by remember {
             mutableStateOf(com.ipdial.service.IncomingCallPresentationHelper.canUseFullScreenIntent(context))
-        }
-        val defaultDialerLauncher = rememberLauncherForActivityResult(
-            contract = ActivityResultContracts.StartActivityForResult()
-        ) {
-            isDefaultDialer = com.ipdial.service.sim.DefaultDialerHelper.isDefaultDialer(context)
-            canUseFullScreenIntent = com.ipdial.service.IncomingCallPresentationHelper.canUseFullScreenIntent(context)
-            vm.refreshSimAccounts()
-            vm.refreshCallHistory()
         }
         val writeCallLogLauncher = rememberLauncherForActivityResult(
             contract = ActivityResultContracts.RequestPermission()
@@ -208,7 +196,6 @@ fun HomeScreen(
         DisposableEffect(lifecycleOwner) {
             val observer = LifecycleEventObserver { _, event ->
                 if (event == Lifecycle.Event.ON_RESUME) {
-                    isDefaultDialer = com.ipdial.service.sim.DefaultDialerHelper.isDefaultDialer(context)
                     canUseFullScreenIntent = com.ipdial.service.IncomingCallPresentationHelper.canUseFullScreenIntent(context)
                 }
             }
@@ -216,25 +203,14 @@ fun HomeScreen(
             onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
         }
 
-        val homeDefaultDialerBannerDismissed by vm.homeDefaultDialerBannerDismissed.collectAsState()
+        val bannerPrefs = remember(context) {
+            context.applicationContext.getSharedPreferences("ipdial_sync_prefs", android.content.Context.MODE_PRIVATE)
+        }
+        var fullScreenBannerDismissed by remember {
+            mutableStateOf(bannerPrefs.getBoolean("full_screen_banner_dismissed", false))
+        }
         val hasSipAccount = remember(accounts) { accounts.any { it.isEnabled } }
-        if (!isDefaultDialer && !homeDefaultDialerBannerDismissed) {
-            DefaultDialerBanner(
-                onSetDefault = {
-                    val intent = com.ipdial.service.sim.DefaultDialerHelper.createRequestDefaultDialerIntent(context)
-                    if (intent != null) {
-                        try {
-                            defaultDialerLauncher.launch(intent)
-                        } catch (_: Exception) {
-                            Toast.makeText(context, "Could not open Default Phone App picker", Toast.LENGTH_SHORT).show()
-                        }
-                    } else {
-                        Toast.makeText(context, "Open system Default Apps settings to select DialDuo", Toast.LENGTH_SHORT).show()
-                    }
-                },
-                onDismiss = { vm.dismissHomeDefaultDialerBanner() }
-            )
-        } else if (!canUseFullScreenIntent) {
+        if (!canUseFullScreenIntent && !fullScreenBannerDismissed) {
             FullScreenIntentPermissionBanner(
                 onAllow = {
                     val intent = com.ipdial.service.IncomingCallPresentationHelper.createManageFullScreenIntentSettingsIntent(context)
@@ -245,6 +221,10 @@ fun HomeScreen(
                             Toast.makeText(context, "Open App Info → Notifications → Full screen notifications", Toast.LENGTH_LONG).show()
                         }
                     }
+                },
+                onDismiss = {
+                    fullScreenBannerDismissed = true
+                    bannerPrefs.edit().putBoolean("full_screen_banner_dismissed", true).apply()
                 }
             )
         } else if (!hasSipAccount) {
@@ -756,69 +736,10 @@ private fun SipSetupBanner(onSetup: () -> Unit) {
 }
 
 @Composable
-private fun DefaultDialerBanner(
-    onSetDefault: () -> Unit,
+private fun FullScreenIntentPermissionBanner(
+    onAllow: () -> Unit,
     onDismiss: () -> Unit
 ) {
-    val isGlass = LocalGlassMode.current != GlassMode.None
-    val bannerShape = RoundedCornerShape(14.dp)
-    Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 4.dp)
-            .then(if (isGlass) Modifier.glass(bannerShape) else Modifier)
-            .testTag("home_default_dialer_banner"),
-        shape = bannerShape,
-        colors = CardDefaults.cardColors(
-            containerColor = if (isGlass) MaterialTheme.colorScheme.secondary.copy(alpha = 0.08f)
-            else MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f)
-        )
-    ) {
-        Row(
-            modifier = Modifier.padding(start = 14.dp, top = 8.dp, bottom = 8.dp, end = 2.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "Set DialDuo as Default Phone App",
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                Text(
-                    text = "Enables native SIM call screen and full device call history.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-            TextButton(
-                onClick = onSetDefault,
-                modifier = Modifier.testTag("home_default_dialer_set_button")
-            ) {
-                Text("Set Default")
-            }
-            IconButton(
-                onClick = onDismiss,
-                modifier = Modifier
-                    .minimumInteractiveComponentSize()
-                    .testTag("home_default_dialer_close_button")
-            ) {
-                Icon(
-                    imageVector = Icons.Default.Close,
-                    contentDescription = "Dismiss",
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(16.dp)
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun FullScreenIntentPermissionBanner(onAllow: () -> Unit) {
-    var dismissed by remember { mutableStateOf(false) }
-    if (dismissed) return
-
     val isGlass = LocalGlassMode.current != GlassMode.None
     val bannerShape = RoundedCornerShape(14.dp)
     Card(
@@ -856,7 +777,7 @@ private fun FullScreenIntentPermissionBanner(onAllow: () -> Unit) {
                 Text("Allow")
             }
             IconButton(
-                onClick = { dismissed = true },
+                onClick = onDismiss,
                 modifier = Modifier.size(48.dp)
             ) {
                 Icon(
