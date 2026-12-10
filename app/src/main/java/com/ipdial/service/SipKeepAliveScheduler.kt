@@ -4,6 +4,7 @@ import android.app.AlarmManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.os.Build
 import android.os.SystemClock
 import android.util.Log
 import androidx.work.Constraints
@@ -20,6 +21,16 @@ object SipKeepAliveScheduler {
     private const val UNIQUE_WATCHDOG_WORK = "ipdial_sip_keepalive_watchdog"
     private const val PREFS_NAME = "ipdial_sip_keepalive_prefs"
     private const val KEY_EXPLICIT_STOP = "explicit_stop"
+
+    fun canScheduleExactAlarms(context: Context): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return true
+        val am = context.applicationContext.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return false
+        return try {
+            am.canScheduleExactAlarms()
+        } catch (_: Throwable) {
+            false
+        }
+    }
 
     fun isExplicitlyStopped(context: Context): Boolean {
         return try {
@@ -67,6 +78,18 @@ object SipKeepAliveScheduler {
         val clampedDelayMs = intervalMs.coerceAtLeast(SipKeepAlivePolicy.MIN_WAKE_INTERVAL_MS)
         val triggerAtElapsed = SystemClock.elapsedRealtime() + clampedDelayMs
         try {
+            if (canScheduleExactAlarms(appContext)) {
+                try {
+                    am.setExactAndAllowWhileIdle(
+                        AlarmManager.ELAPSED_REALTIME_WAKEUP,
+                        triggerAtElapsed,
+                        pi
+                    )
+                    return
+                } catch (se: SecurityException) {
+                    Log.w(TAG, "Exact keepalive alarm denied, falling back to inexact: ${se.message}")
+                }
+            }
             am.setAndAllowWhileIdle(
                 AlarmManager.ELAPSED_REALTIME_WAKEUP,
                 triggerAtElapsed,

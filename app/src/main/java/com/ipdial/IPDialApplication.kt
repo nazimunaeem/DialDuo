@@ -12,12 +12,13 @@ class IPDialApplication : Application() {
         super.onCreate()
         android.util.Log.d("IPDialApp", "Application.onCreate")
 
-        // Start SIP foreground service FIRST if mic permission is granted.
+        // Start SIP foreground service when allowed (foreground launch or battery unrestricted),
+        // deferring safely if Android wakes the process in restricted background.
         try {
             if (androidx.core.content.ContextCompat.checkSelfPermission(this, android.Manifest.permission.RECORD_AUDIO) ==
                 android.content.pm.PackageManager.PERMISSION_GRANTED
             ) {
-                com.ipdial.service.SipService.start(this)
+                com.ipdial.service.SipService.startIfAllowed(this)
             }
         } catch (e: Throwable) {
             android.util.Log.e("IPDialApp", "SipService early start failed", e)
@@ -45,6 +46,18 @@ class IPDialApplication : Application() {
                 if (currentAlias != "Default") {
                     com.ipdial.util.AppIconHelper.setAppIcon(this@IPDialApplication, currentAlias)
                 }
+                val hasMic = androidx.core.content.ContextCompat.checkSelfPermission(
+                    this@IPDialApplication,
+                    android.Manifest.permission.RECORD_AUDIO
+                ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+                val enabledSip = repo.accounts.first().any { it.isEnabled }
+                val shouldKeepAlive = com.ipdial.service.SipKeepAlivePolicy.shouldScheduleBackgroundKeepAlive(
+                    hasEnabledAccounts = enabledSip,
+                    isExplicitStop = com.ipdial.service.SipKeepAliveScheduler.isExplicitlyStopped(this@IPDialApplication),
+                    hasRecordAudioPermission = hasMic
+                )
+                com.ipdial.service.SipKeepAliveScheduler.sync(this@IPDialApplication, enabled = shouldKeepAlive)
+
                 val backupSettings = repo.backupSettings.first()
                 com.ipdial.data.backup.BackupScheduler.syncSchedule(this@IPDialApplication, backupSettings)
                 com.ipdial.data.scheduler.CallSchedulerManager.rescheduleAllPending(this@IPDialApplication)

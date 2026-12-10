@@ -37,4 +37,39 @@ object SipKeepAlivePolicy {
         if (lastRefreshAtMs <= 0L) return true
         return (nowMs - lastRefreshAtMs) >= minIntervalMs
     }
+
+    /**
+     * True when the process is allowed to invoke startForegroundService() for SipService.
+     * On Android 12+ (API 31+), background FGS starts are restricted unless the app is
+     * battery-unrestricted or launched from a system-exempted background trigger.
+     */
+    fun canStartForegroundFromBackground(
+        sdkInt: Int,
+        isAppForeground: Boolean,
+        isIgnoringBatteryOptimizations: Boolean,
+        fromAllowlistedTrigger: Boolean = false
+    ): Boolean =
+        sdkInt < 31 ||
+            isAppForeground ||
+            isIgnoringBatteryOptimizations ||
+            fromAllowlistedTrigger
+
+    /**
+     * Only defer startForeground() when SipService is NOT already running in foreground
+     * and the OS would throw ForegroundServiceStartNotAllowedException.
+     */
+    fun shouldDelayForegroundStart(
+        sdkInt: Int,
+        isAppForeground: Boolean,
+        isIgnoringBatteryOptimizations: Boolean,
+        fromAllowlistedTrigger: Boolean,
+        isServiceAlreadyForeground: Boolean
+    ): Boolean =
+        !isServiceAlreadyForeground &&
+            !canStartForegroundFromBackground(
+                sdkInt = sdkInt,
+                isAppForeground = isAppForeground,
+                isIgnoringBatteryOptimizations = isIgnoringBatteryOptimizations,
+                fromAllowlistedTrigger = fromAllowlistedTrigger
+            )
 }

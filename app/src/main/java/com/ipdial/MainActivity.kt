@@ -19,7 +19,6 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -197,6 +196,20 @@ object AppState {
 
 class MainActivity : ComponentActivity() {
 
+    companion object {
+        private const val KEY_STARTUP_FLOW_RAN = "startup_flow_ran"
+    }
+
+    private var startupPermissionFlowRan = false
+
+    private val defaultDialerLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) {
+        vm.refreshSimAccounts()
+        vm.refreshCallHistory()
+        requestRequiredPermissions()
+    }
+
     private val permissionsLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) { results ->
@@ -214,6 +227,7 @@ class MainActivity : ComponentActivity() {
         if (results[Manifest.permission.RECORD_AUDIO] == true) {
             startSipServiceIfPermitted()
         }
+        checkBatteryOptimizationsIfNeeded()
     }
 
     private val vm: SipViewModel by viewModels()
@@ -397,7 +411,40 @@ class MainActivity : ComponentActivity() {
             }
         }
         
-        requestRequiredPermissions()
+        startupPermissionFlowRan = savedInstanceState?.getBoolean(KEY_STARTUP_FLOW_RAN, false) ?: false
+        val isCallOrAlertLaunch = isCallScreenVisible(currentLiveSession()) ||
+            isScheduledAlertPresentationActive(intent?.action) ||
+            intent?.action == Intent.ACTION_CALL ||
+            intent?.action == WidgetContract.ACTION_WIDGET_CALL ||
+            com.ipdial.service.IncomingCallPresentationHelper.isCallLaunchAction(intent?.action)
+        syncAlreadyGrantedStartupState()
+
+        val defaultDialerIntent = com.ipdial.service.sim.DefaultDialerHelper.createRequestDefaultDialerIntent(
+            this,
+            allowSettingsFallback = false
+        )
+        when (
+            com.ipdial.service.sim.DefaultDialerHelper.resolveStartupOnboardingStep(
+                alreadyRanThisLaunch = startupPermissionFlowRan,
+                isCallOrAlertLaunch = isCallOrAlertLaunch,
+                isDefaultDialer = com.ipdial.service.sim.DefaultDialerHelper.isDefaultDialer(this),
+                hasStartupPromptIntent = defaultDialerIntent != null
+            )
+        ) {
+            com.ipdial.service.sim.DefaultDialerHelper.StartupOnboardingStep.ASK_DEFAULT_DIALER -> {
+                startupPermissionFlowRan = true
+                try {
+                    defaultDialerLauncher.launch(defaultDialerIntent!!)
+                } catch (_: Throwable) {
+                    requestRequiredPermissions()
+                }
+            }
+            com.ipdial.service.sim.DefaultDialerHelper.StartupOnboardingStep.ASK_REQUIRED_PERMISSIONS -> {
+                startupPermissionFlowRan = true
+                requestRequiredPermissions()
+            }
+            com.ipdial.service.sim.DefaultDialerHelper.StartupOnboardingStep.SYNC_ONLY -> Unit
+        }
         handleIntent(intent)
 
         setContent {
@@ -455,10 +502,15 @@ class MainActivity : ComponentActivity() {
                             Button(onClick = {
                                 showBatteryDialog.value = false
                                 try {
-                                    val intent = Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
-                                        data = android.net.Uri.fromParts("package", packageName, null)
+                                    val batteryIntent = Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+                                    val target = if (batteryIntent.resolveActivity(packageManager) != null) {
+                                        batteryIntent
+                                    } else {
+                                        Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                                            data = android.net.Uri.fromParts("package", packageName, null)
+                                        }
                                     }
-                                    startActivity(intent)
+                                    startActivity(target)
                                 } catch (_: Throwable) {}
                             }) {
                                 Text("Open Settings")
@@ -677,6 +729,29 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putBoolean(KEY_STARTUP_FLOW_RAN, startupPermissionFlowRan)
+    }
+
+    private fun syncAlreadyGrantedStartupState() {
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED) {
+            vm.syncContacts()
+        }
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+            startSipServiceIfPermitted()
+        }
+    }
+
+    private fun checkBatteryOptimizationsIfNeeded() {
+        lifecycleScope.launch {
+            val shown = vm.repo.batteryNoticeShown.first()
+            if (!shown) {
+                checkBatteryOptimizations()
+            }
+        }
+    }
+
     private fun requestRequiredPermissions() {
         val required = mutableListOf(
             Manifest.permission.RECORD_AUDIO,
@@ -694,21 +769,11 @@ class MainActivity : ComponentActivity() {
         val missing = required.filter {
             ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED
         }
-        if (ContextCompat.checkSelfPermission(this, Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED) {
-            vm.syncContacts()
-        }
-        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-            startSipServiceIfPermitted()
-        }
+        syncAlreadyGrantedStartupState()
         if (missing.isNotEmpty()) {
             permissionsLauncher.launch(missing.toTypedArray())
-        }
-
-        lifecycleScope.launch {
-            val shown = vm.repo.batteryNoticeShown.first()
-            if (!shown) {
-                checkBatteryOptimizations()
-            }
+        } else {
+            checkBatteryOptimizationsIfNeeded()
         }
     }
 
@@ -1006,22 +1071,14 @@ fun IPDialApp(
     }
 
     val showingInAppOverlay = inAppCallVisible && isHostedInMain && callSession != null
-    val backgroundOverlayBlur by animateDpAsState(
-        targetValue = when {
-            showingInAppOverlay -> if (isGlass) 36.dp else 20.dp
-            else -> 0.dp
-        },
-        animationSpec = tween(durationMillis = 220),
-        label = "callOverlayBgBlur"
-    )
 
     Box(modifier = Modifier.fillMaxSize()) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .then(
-                    if (backgroundOverlayBlur > 0.dp) {
-                        Modifier.blur(backgroundOverlayBlur, BlurredEdgeTreatment.Rectangle)
+                    if (showingInAppOverlay) {
+                        Modifier.blur(if (isGlass) 28.dp else 18.dp, BlurredEdgeTreatment.Rectangle)
                     } else Modifier
                 )
                 .then(
@@ -1046,26 +1103,7 @@ fun IPDialApp(
                 activeScheduledAlert = activeScheduledAlert,
                 showFullIncomingScreen = showFullIncomingScreen,
                 isMenuOpen = showMenuBottomSheet,
-                showReturnToCallBanner = isCallScreenVisible(callSession) && (!isHostedInMain || !inAppCallVisible),
-                onOpenMenu = { showMenuBottomSheet = true },
-                onShowFullIncoming = {
-                    val activeSession = callSession
-                    if (activeSession != null) {
-                        if (com.ipdial.service.CallPresentationTracker.isCallHostedInMainActivity(activeSession)) {
-                            lastHostedSession = activeSession
-                            showMenuBottomSheet = false
-                            inAppCallVisible = true
-                            com.ipdial.service.CallPresentationTracker.onCallUiForegrounded(activeSession)
-                        } else {
-                            com.ipdial.service.IncomingCallPresentationHelper.launchCallActivity(
-                                context = context,
-                                callId = activeSession.callId,
-                                isIncomingRinging = activeSession.direction == CallDirection.INCOMING &&
-                                    (activeSession.state == CallState.INCOMING || activeSession.state == CallState.EARLY)
-                            )
-                        }
-                    }
-                }
+                onOpenMenu = { showMenuBottomSheet = true }
             )
         }
 
@@ -1191,9 +1229,7 @@ fun AppScaffold(
     activeScheduledAlert: ScheduledCall?,
     showFullIncomingScreen: Boolean,
     isMenuOpen: Boolean = false,
-    showReturnToCallBanner: Boolean = false,
-    onOpenMenu: () -> Unit,
-    onShowFullIncoming: () -> Unit
+    onOpenMenu: () -> Unit
 ) {
     val isGlass = com.ipdial.ui.theme.LocalGlassMode.current != com.ipdial.ui.theme.GlassMode.None
 
@@ -1207,12 +1243,8 @@ fun AppScaffold(
             navController = navController,
             pagerState = pagerState,
             innerPadding = PaddingValues(0.dp),
-            callSession = callSession,
             activeScheduledAlert = activeScheduledAlert,
-            showFullIncomingScreen = showFullIncomingScreen,
-            showReturnToCallBanner = showReturnToCallBanner,
-            onOpenMenu = onOpenMenu,
-            onShowFullIncoming = onShowFullIncoming
+            onOpenMenu = onOpenMenu
         )
 
         if (!isMenuOpen && activeScheduledAlert == null) {
@@ -1244,16 +1276,9 @@ fun AppMainContent(
     navController: androidx.navigation.NavHostController,
     pagerState: PagerState,
     innerPadding: PaddingValues,
-    callSession: CallSession?,
     activeScheduledAlert: ScheduledCall?,
-    showFullIncomingScreen: Boolean,
-    showReturnToCallBanner: Boolean = false,
-    onOpenMenu: () -> Unit,
-    onShowFullIncoming: () -> Unit
+    onOpenMenu: () -> Unit
 ) {
-    val hasActiveCall = isCallScreenVisible(callSession)
-    val conferenceState by vm.conferenceState.collectAsState()
-
     Box(modifier = Modifier.fillMaxSize()) {
         if (activeScheduledAlert != null) {
             ScheduledCallConfirmOverlay(
@@ -1267,73 +1292,6 @@ fun AppMainContent(
             // Keep AppNavHost permanently mounted so History/Dialpad/Contacts state
             // is never destroyed while a call overlay is shown.
             AppNavHost(vm, navController, pagerState, innerPadding, onOpenMenu)
-        }
-
-        if (showReturnToCallBanner && hasActiveCall && callSession != null && activeScheduledAlert == null) {
-            val contacts by vm.contacts.collectAsState()
-            val trueNameCacheIndex by vm.trueNameCacheIndex.collectAsState()
-            val isForegroundConference = conferenceState.isInConference &&
-                (callSession.isConference || conferenceState.primaryLeg?.inConference == true)
-            val label = if (isForegroundConference) {
-                com.ipdial.service.CallConferencePolicy.formatParticipantNamesSummary(conferenceState.conferenceParticipants)
-                    .ifBlank { "Conference (${conferenceState.conferenceParticipants.size})" }
-            } else {
-                val cleanNum = vm.cleanUri(callSession.remoteUri)
-                val matchedContact = if (cleanNum.count { it.isDigit() } >= 3) {
-                    vm.findContactByNumber(cleanNum, contacts)
-                } else null
-                val resolved = remember(
-                    callSession.remoteUri,
-                    callSession.remoteDisplayName,
-                    matchedContact,
-                    trueNameCacheIndex
-                ) {
-                    vm.resolveCallerDisplay(callSession.remoteUri, callSession.remoteDisplayName, matchedContact)
-                }
-                if (resolved.isTrueName) {
-                    com.ipdial.data.truename.TrueNameUtils.formatTrueNameDisplay(resolved.name)
-                } else {
-                    resolved.name
-                }
-            }
-            val statusLabel = when {
-                conferenceState.callWaitingLeg != null -> "Call waiting"
-                isForegroundConference -> com.ipdial.service.CallConferencePolicy.formatConferenceTitle(conferenceState.conferenceParticipants)
-                callSession.state == CallState.INCOMING || callSession.state == CallState.EARLY -> "Incoming call"
-                callSession.state == CallState.CONFIRMED -> if (callSession.isOnHold) "On hold" else "Ongoing call"
-                else -> "Calling"
-            }
-            Surface(
-                onClick = onShowFullIncoming,
-                shape = RoundedCornerShape(24.dp),
-                color = com.ipdial.ui.theme.ForestGreen,
-                contentColor = Color.White,
-                shadowElevation = 6.dp,
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .navigationBarsPadding()
-                    .padding(bottom = 72.dp, start = 20.dp, end = 20.dp)
-                    .testTag("return_to_call_banner")
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Call,
-                        contentDescription = "Return to active call",
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(Modifier.width(10.dp))
-                    Text(
-                        text = "$statusLabel · $label · Tap to return",
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
         }
     }
 }
@@ -1357,6 +1315,9 @@ fun MainPagerScreen(
                 coroutineScope.launch {
                     pagerState.animateScrollToPage(3)
                 }
+            },
+            onReverifySim = { operatorId, msisdn ->
+                navController.navigate(NavDest.OperatorLogin.route(operatorId, msisdn))
             }
         )
 

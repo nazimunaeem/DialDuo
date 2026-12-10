@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -35,29 +36,24 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.BlurredEdgeTreatment
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Outline
-import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PointMode
 import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.graphics.addOutline
-import androidx.compose.ui.graphics.asAndroidPath
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
-import androidx.compose.ui.graphics.nativeCanvas
-import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
@@ -367,6 +363,27 @@ private fun insetOutline(outline: Outline, insetPx: Float): Outline = when (outl
     is Outline.Generic -> outline
 }
 
+private fun collectDottedGlassGridPoints(
+    size: Size,
+    stepPx: Float,
+    originPx: Float
+): List<Offset> {
+    if (stepPx <= 0f || size.width <= 0f || size.height <= 0f) return emptyList()
+    val cols = ((size.width - originPx) / stepPx).toInt().coerceAtLeast(0) + 1
+    val rows = ((size.height - originPx) / stepPx).toInt().coerceAtLeast(0) + 1
+    val points = ArrayList<Offset>(cols * rows)
+    var y = originPx
+    while (y < size.height) {
+        var x = originPx
+        while (x < size.width) {
+            points.add(Offset(x, y))
+            x += stepPx
+        }
+        y += stepPx
+    }
+    return points
+}
+
 private fun DrawScope.drawDottedGlassGrid(
     dotColor: Color,
     spacingDp: Dp = 30.dp,
@@ -375,20 +392,15 @@ private fun DrawScope.drawDottedGlassGrid(
 ) {
     val step = spacingDp.toPx()
     if (step <= 0f) return
-    val origin = originOffsetDp.toPx()
-    val radius = dotRadiusDp.toPx()
-    var y = origin
-    while (y < size.height) {
-        var x = origin
-        while (x < size.width) {
-            drawCircle(
-                color = dotColor,
-                radius = radius,
-                center = Offset(x, y)
-            )
-            x += step
-        }
-        y += step
+    val points = collectDottedGlassGridPoints(size, step, originOffsetDp.toPx())
+    if (points.isNotEmpty()) {
+        drawPoints(
+            points = points,
+            pointMode = PointMode.Points,
+            color = dotColor,
+            strokeWidth = dotRadiusDp.toPx() * 2f,
+            cap = StrokeCap.Round
+        )
     }
 }
 
@@ -397,96 +409,95 @@ fun GlassBackground(mode: GlassMode) {
     if (mode == GlassMode.None) return
 
     val obsidian = mode == GlassMode.Obsidian
-    Canvas(modifier = Modifier.fillMaxSize()) {
-        val w = size.width
-        val h = size.height
-        if (w <= 0f || h <= 0f) return@Canvas
-
-        // Serene layered base gradient creating atmospheric depth
-        drawRect(
-            brush = Brush.linearGradient(
-                colors = if (obsidian) {
-                    listOf(Color(0xFF070D1A), Color(0xFF0A1324), Color(0xFF110D1C))
-                } else {
-                    listOf(Color(0xFFEBF3FC), Color(0xFFF1EFF7), Color(0xFFE7EFFA))
-                },
-                start = Offset.Zero,
-                end = Offset(w, h)
-            )
-        )
-
-        // Upper-left serene sapphire-blue glow (shines softly through frosted cards/buttons)
-        drawRect(
-            brush = Brush.radialGradient(
-                colors = if (obsidian) {
-                    listOf(Color(0xFF1D4ED8).copy(alpha = 0.34f), Color.Transparent)
-                } else {
-                    listOf(Color(0xFF3B82F6).copy(alpha = 0.24f), Color.Transparent)
-                },
-                center = Offset(w * 0.14f, h * 0.14f),
-                radius = maxOf(w, h) * 0.64f
-            )
-        )
-
-        // Center-right warm ruby/crimson atmospheric depth layer (never overly bright)
-        drawRect(
-            brush = Brush.radialGradient(
-                colors = if (obsidian) {
-                    listOf(Color(0xFFBE123C).copy(alpha = 0.26f), Color.Transparent)
-                } else {
-                    listOf(Color(0xFFE11D48).copy(alpha = 0.15f), Color.Transparent)
-                },
-                center = Offset(w * 0.86f, h * 0.42f),
-                radius = maxOf(w, h) * 0.58f
-            )
-        )
-
-        // Lower-left secondary cobalt & rose-blue chromatic bounce
-        drawRect(
-            brush = Brush.radialGradient(
-                colors = if (obsidian) {
-                    listOf(Color(0xFF2563EB).copy(alpha = 0.24f), Color.Transparent)
-                } else {
-                    listOf(Color(0xFF60A5FA).copy(alpha = 0.20f), Color.Transparent)
-                },
-                center = Offset(w * 0.22f, h * 0.84f),
-                radius = maxOf(w, h) * 0.62f
-            )
-        )
-
-        // Subtle lower-right soft crimson warmth for multi-layer depth
-        drawRect(
-            brush = Brush.radialGradient(
-                colors = if (obsidian) {
-                    listOf(Color(0xFF9F1239).copy(alpha = 0.20f), Color.Transparent)
-                } else {
-                    listOf(Color(0xFFFB7185).copy(alpha = 0.14f), Color.Transparent)
-                },
-                center = Offset(w * 0.78f, h * 0.88f),
-                radius = maxOf(w, h) * 0.50f
-            )
-        )
-
-        // Serene top-down soft diffusion veil keeping foreground contrast effortless
-        drawRect(
-            brush = Brush.verticalGradient(
-                colors = if (obsidian) {
-                    listOf(Color.White.copy(alpha = 0.03f), Color.Transparent, Color.Black.copy(alpha = 0.24f))
-                } else {
-                    listOf(Color.White.copy(alpha = 0.40f), Color.Transparent, Color(0xFFCBD5E1).copy(alpha = 0.14f))
+    Spacer(
+        modifier = Modifier
+            .fillMaxSize()
+            .drawWithCache {
+                val w = size.width
+                val h = size.height
+                if (w <= 0f || h <= 0f) {
+                    return@drawWithCache onDrawBehind {}
                 }
-            )
-        )
+                val baseBrush = Brush.linearGradient(
+                    colors = if (obsidian) {
+                        listOf(Color(0xFF070D1A), Color(0xFF0A1324), Color(0xFF110D1C))
+                    } else {
+                        listOf(Color(0xFFEBF3FC), Color(0xFFF1EFF7), Color(0xFFE7EFFA))
+                    },
+                    start = Offset.Zero,
+                    end = Offset(w, h)
+                )
+                val maxDim = maxOf(w, h)
+                val glow1 = Brush.radialGradient(
+                    colors = if (obsidian) {
+                        listOf(Color(0xFF1D4ED8).copy(alpha = 0.34f), Color.Transparent)
+                    } else {
+                        listOf(Color(0xFF3B82F6).copy(alpha = 0.24f), Color.Transparent)
+                    },
+                    center = Offset(w * 0.14f, h * 0.14f),
+                    radius = maxDim * 0.64f
+                )
+                val glow2 = Brush.radialGradient(
+                    colors = if (obsidian) {
+                        listOf(Color(0xFFBE123C).copy(alpha = 0.26f), Color.Transparent)
+                    } else {
+                        listOf(Color(0xFFE11D48).copy(alpha = 0.15f), Color.Transparent)
+                    },
+                    center = Offset(w * 0.86f, h * 0.42f),
+                    radius = maxDim * 0.58f
+                )
+                val glow3 = Brush.radialGradient(
+                    colors = if (obsidian) {
+                        listOf(Color(0xFF2563EB).copy(alpha = 0.24f), Color.Transparent)
+                    } else {
+                        listOf(Color(0xFF60A5FA).copy(alpha = 0.20f), Color.Transparent)
+                    },
+                    center = Offset(w * 0.22f, h * 0.84f),
+                    radius = maxDim * 0.62f
+                )
+                val glow4 = Brush.radialGradient(
+                    colors = if (obsidian) {
+                        listOf(Color(0xFF9F1239).copy(alpha = 0.20f), Color.Transparent)
+                    } else {
+                        listOf(Color(0xFFFB7185).copy(alpha = 0.14f), Color.Transparent)
+                    },
+                    center = Offset(w * 0.78f, h * 0.88f),
+                    radius = maxDim * 0.50f
+                )
+                val veilBrush = Brush.verticalGradient(
+                    colors = if (obsidian) {
+                        listOf(Color.White.copy(alpha = 0.03f), Color.Transparent, Color.Black.copy(alpha = 0.24f))
+                    } else {
+                        listOf(Color.White.copy(alpha = 0.40f), Color.Transparent, Color(0xFFCBD5E1).copy(alpha = 0.14f))
+                    }
+                )
+                val dotColor = if (obsidian) {
+                    Color.White.copy(alpha = 0.075f)
+                } else {
+                    Color.Black.copy(alpha = 0.11f)
+                }
+                val dotStrokePx = 2.dp.toPx()
+                val dotPoints = collectDottedGlassGridPoints(size, 30.dp.toPx(), 2.dp.toPx())
 
-        // Architectural 30dp dotted grid pattern matching SVG #dottedGrid (adapted subtly for Quartz & Obsidian)
-        drawDottedGlassGrid(
-            dotColor = if (obsidian) {
-                Color.White.copy(alpha = 0.075f)
-            } else {
-                Color.Black.copy(alpha = 0.11f)
+                onDrawBehind {
+                    drawRect(brush = baseBrush)
+                    drawRect(brush = glow1)
+                    drawRect(brush = glow2)
+                    drawRect(brush = glow3)
+                    drawRect(brush = glow4)
+                    drawRect(brush = veilBrush)
+                    if (dotPoints.isNotEmpty()) {
+                        drawPoints(
+                            points = dotPoints,
+                            pointMode = PointMode.Points,
+                            color = dotColor,
+                            strokeWidth = dotStrokePx,
+                            cap = StrokeCap.Round
+                        )
+                    }
+                }
             }
-        )
-    }
+    )
 }
 
 fun glassFallbackSurfaceColor(mode: GlassMode): Color = when (mode) {
@@ -507,62 +518,45 @@ fun GlassCallBackdrop(
     if (mode == GlassMode.None) return
 
     val obsidian = mode == GlassMode.Obsidian
-    Box(modifier = modifier.fillMaxSize()) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(
-                    if (obsidian) Color(0xEE070C17) else Color(0xECEBF2FB)
-                )
-        )
-
-        Canvas(
-            modifier = Modifier
-                .fillMaxSize()
-                .blur(72.dp, BlurredEdgeTreatment.Rectangle)
-        ) {
-            val w = size.width
-            val h = size.height
-            if (w <= 0f || h <= 0f) return@Canvas
-
-            drawRect(
-                brush = Brush.radialGradient(
+    val baseFill = if (obsidian) Color(0xEE070C17) else Color(0xECEBF2FB)
+    Spacer(
+        modifier = modifier
+            .fillMaxSize()
+            .drawWithCache {
+                val w = size.width
+                val h = size.height
+                if (w <= 0f || h <= 0f) {
+                    return@drawWithCache onDrawBehind {}
+                }
+                val maxDim = maxOf(w, h)
+                val glow1 = Brush.radialGradient(
                     colors = if (obsidian) {
-                        listOf(Color(0xFF1D4ED8).copy(alpha = 0.36f), Color.Transparent)
+                        listOf(Color(0xFF1D4ED8).copy(alpha = 0.34f), Color.Transparent)
                     } else {
-                        listOf(Color(0xFF3B82F6).copy(alpha = 0.28f), Color.Transparent)
+                        listOf(Color(0xFF3B82F6).copy(alpha = 0.26f), Color.Transparent)
                     },
                     center = Offset(w * 0.18f, h * 0.16f),
-                    radius = maxOf(w, h) * 0.64f
+                    radius = maxDim * 0.72f
                 )
-            )
-            drawRect(
-                brush = Brush.radialGradient(
+                val glow2 = Brush.radialGradient(
                     colors = if (obsidian) {
-                        listOf(Color(0xFFBE123C).copy(alpha = 0.30f), Color.Transparent)
+                        listOf(Color(0xFFBE123C).copy(alpha = 0.28f), Color.Transparent)
                     } else {
-                        listOf(Color(0xFFE11D48).copy(alpha = 0.18f), Color.Transparent)
+                        listOf(Color(0xFFE11D48).copy(alpha = 0.17f), Color.Transparent)
                     },
                     center = Offset(w * 0.84f, h * 0.44f),
-                    radius = maxOf(w, h) * 0.58f
+                    radius = maxDim * 0.66f
                 )
-            )
-            drawRect(
-                brush = Brush.radialGradient(
+                val glow3 = Brush.radialGradient(
                     colors = if (obsidian) {
-                        listOf(Color(0xFF2563EB).copy(alpha = 0.26f), Color.Transparent)
+                        listOf(Color(0xFF2563EB).copy(alpha = 0.24f), Color.Transparent)
                     } else {
-                        listOf(Color(0xFF60A5FA).copy(alpha = 0.22f), Color.Transparent)
+                        listOf(Color(0xFF60A5FA).copy(alpha = 0.20f), Color.Transparent)
                     },
                     center = Offset(w * 0.22f, h * 0.84f),
-                    radius = maxOf(w, h) * 0.64f
+                    radius = maxDim * 0.72f
                 )
-            )
-        }
-
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            drawRect(
-                brush = Brush.verticalGradient(
+                val veilBrush = Brush.verticalGradient(
                     colors = if (obsidian) {
                         listOf(
                             Color.White.copy(alpha = 0.04f),
@@ -577,16 +571,32 @@ fun GlassCallBackdrop(
                         )
                     }
                 )
-            )
-            drawDottedGlassGrid(
-                dotColor = if (obsidian) {
+                val dotColor = if (obsidian) {
                     Color.White.copy(alpha = 0.04f)
                 } else {
                     Color.Black.copy(alpha = 0.055f)
                 }
-            )
-        }
-    }
+                val dotStrokePx = 2.dp.toPx()
+                val dotPoints = collectDottedGlassGridPoints(size, 30.dp.toPx(), 2.dp.toPx())
+
+                onDrawBehind {
+                    drawRect(color = baseFill)
+                    drawRect(brush = glow1)
+                    drawRect(brush = glow2)
+                    drawRect(brush = glow3)
+                    drawRect(brush = veilBrush)
+                    if (dotPoints.isNotEmpty()) {
+                        drawPoints(
+                            points = dotPoints,
+                            pointMode = PointMode.Points,
+                            color = dotColor,
+                            strokeWidth = dotStrokePx,
+                            cap = StrokeCap.Round
+                        )
+                    }
+                }
+            }
+    )
 }
 
 private data class PastelGlassButtonSpec(
@@ -824,116 +834,84 @@ fun GlassBlurredButtonBackdrop(
         Color.White.copy(alpha = if (isQuartz) 0.30f else 0.14f)
     )
 
-    val shadowBlur = edgeBlurRadius.coerceIn(7.dp, 13.dp)
+    val hwShadowElevation = (edgeBlurRadius * 0.42f).coerceIn(3.dp, 6.dp)
     val rimStroke = (rimBlurRadius.value * 0.44f).coerceIn(1.1f, 1.55f).dp
 
-    Box(modifier = modifier) {
-        // CSS button-shadow layer
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .zIndex(0f)
-                .drawWithCache {
-                    val outline = shape.createOutline(size, layoutDirection, this)
-                    val path = Path().apply { addOutline(outline) }.asAndroidPath()
-                    val offsetY = 2.5.dp.toPx()
-                    val shadowPaint = android.graphics.Paint().apply {
-                        isAntiAlias = true
-                        style = android.graphics.Paint.Style.FILL
-                        color = depthShadowColor.toArgb()
-                        maskFilter = android.graphics.BlurMaskFilter(
-                            shadowBlur.toPx(),
-                            android.graphics.BlurMaskFilter.Blur.NORMAL
-                        )
-                    }
-                    val auraPaint = android.graphics.Paint().apply {
-                        isAntiAlias = true
-                        style = android.graphics.Paint.Style.STROKE
-                        strokeWidth = 2.2.dp.toPx()
-                        color = auraGlowColor.toArgb()
-                        maskFilter = android.graphics.BlurMaskFilter(
-                            (shadowBlur * 0.7f).toPx(),
-                            android.graphics.BlurMaskFilter.Blur.NORMAL
-                        )
-                    }
-                    onDrawBehind {
-                        drawIntoCanvas { canvas ->
-                            canvas.nativeCanvas.save()
-                            canvas.nativeCanvas.translate(0f, offsetY)
-                            canvas.nativeCanvas.drawPath(path, shadowPaint)
-                            canvas.nativeCanvas.restore()
-                            canvas.nativeCanvas.drawPath(path, auraPaint)
-                        }
-                    }
-                }
-        )
-        // Frosted glass surface with fixed -75deg (--angle-1) sheen & -45deg (--angle-2) Fresnel rim
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .zIndex(0.5f)
-                .drawWithCache {
-                    val outline = shape.createOutline(size, layoutDirection, this)
-                    val (a1Start, a1End) = angledLinearGradientOffsets(
-                        size.width,
-                        size.height,
-                        LIQUID_GLASS_ANGLE_1_DEG
-                    )
-                    val (a2Start, a2End) = angledLinearGradientOffsets(
-                        size.width,
-                        size.height,
-                        LIQUID_GLASS_ANGLE_2_DEG
-                    )
-                    val frostBrush = Brush.linearGradient(
-                        colors = frostColors,
-                        start = a1Start,
-                        end = a1End
-                    )
-                    val sheenBrush = Brush.linearGradient(
-                        0.0f to Color.White.copy(alpha = if (isQuartz) 0.44f else 0.20f),
-                        0.38f to Color.White.copy(alpha = if (isQuartz) 0.08f else 0.04f),
-                        0.72f to Color.Transparent,
-                        1.0f to Color.White.copy(alpha = if (isQuartz) 0.22f else 0.09f),
-                        start = a1Start,
-                        end = a1End
-                    )
-                    val fresnelRimBrush = Brush.linearGradient(
-                        colors = fresnelRimColors,
-                        start = a2Start,
-                        end = a2End
-                    )
-                    val innerEdgeBrush = Brush.linearGradient(
-                        colors = innerEdgeColors,
-                        start = a1Start,
-                        end = a1End
-                    )
-                    val rimPx = rimStroke.toPx()
-                    val innerPx = 0.65.dp.toPx()
-                    val outerOutline = insetOutline(outline, rimPx * 0.5f)
-                    val innerOutline = insetOutline(outline, rimPx + innerPx * 0.5f)
+    Spacer(
+        modifier = modifier
+            .graphicsLayer {
+                this.shape = shape
+                this.shadowElevation = hwShadowElevation.toPx()
+                this.ambientShadowColor = depthShadowColor
+                this.spotShadowColor = depthShadowColor
+            }
+            .drawWithCache {
+                val outline = shape.createOutline(size, layoutDirection, this)
+                val (a1Start, a1End) = angledLinearGradientOffsets(
+                    size.width,
+                    size.height,
+                    LIQUID_GLASS_ANGLE_1_DEG
+                )
+                val (a2Start, a2End) = angledLinearGradientOffsets(
+                    size.width,
+                    size.height,
+                    LIQUID_GLASS_ANGLE_2_DEG
+                )
+                val frostBrush = Brush.linearGradient(
+                    colors = frostColors,
+                    start = a1Start,
+                    end = a1End
+                )
+                val sheenBrush = Brush.linearGradient(
+                    0.0f to Color.White.copy(alpha = if (isQuartz) 0.44f else 0.20f),
+                    0.38f to Color.White.copy(alpha = if (isQuartz) 0.08f else 0.04f),
+                    0.72f to Color.Transparent,
+                    1.0f to Color.White.copy(alpha = if (isQuartz) 0.22f else 0.09f),
+                    start = a1Start,
+                    end = a1End
+                )
+                val fresnelRimBrush = Brush.linearGradient(
+                    colors = fresnelRimColors,
+                    start = a2Start,
+                    end = a2End
+                )
+                val innerEdgeBrush = Brush.linearGradient(
+                    colors = innerEdgeColors,
+                    start = a1Start,
+                    end = a1End
+                )
+                val rimPx = rimStroke.toPx()
+                val innerPx = 0.65.dp.toPx()
+                val auraPx = 1.6.dp.toPx()
+                val outerOutline = insetOutline(outline, rimPx * 0.5f)
+                val innerOutline = insetOutline(outline, rimPx + innerPx * 0.5f)
 
-                    onDrawBehind {
-                        drawOutline(outline = outline, brush = frostBrush)
-                        drawOutline(outline = outline, brush = sheenBrush)
-                        drawOutline(
-                            outline = innerOutline,
-                            brush = innerEdgeBrush,
-                            style = Stroke(width = innerPx)
-                        )
-                        drawOutline(
-                            outline = outerOutline,
-                            brush = fresnelRimBrush,
-                            style = Stroke(width = rimPx)
-                        )
-                    }
+                onDrawBehind {
+                    drawOutline(
+                        outline = outline,
+                        color = auraGlowColor,
+                        style = Stroke(width = auraPx)
+                    )
+                    drawOutline(outline = outline, brush = frostBrush)
+                    drawOutline(outline = outline, brush = sheenBrush)
+                    drawOutline(
+                        outline = innerOutline,
+                        brush = innerEdgeBrush,
+                        style = Stroke(width = innerPx)
+                    )
+                    drawOutline(
+                        outline = outerOutline,
+                        brush = fresnelRimBrush,
+                        style = Stroke(width = rimPx)
+                    )
                 }
-        )
-    }
+            }
+    )
 }
 
 /**
  * Rich frosted glass action button backdrop (e.g. Call, Answer, End Call, Decline, Primary actions)
- * preserving distinct action colors with fixed -75deg (--angle-1) sheen, soft button-shadow depth,
+ * preserving distinct action colors with fixed -75deg (--angle-1) sheen, hardware elevation shadow,
  * and fixed -45deg (--angle-2) dual-rim Fresnel catchlight.
  */
 @Composable
@@ -947,111 +925,86 @@ fun GlassColoredButtonBackdrop(
 ) {
     val mode = LocalGlassMode.current
     if (mode == GlassMode.None) {
-        Box(modifier = modifier.clip(shape).background(color))
+        Spacer(modifier = modifier.graphicsLayer { this.shape = shape; clip = true }.background(color))
         return
     }
 
     val isQuartz = mode == GlassMode.Quartz
     val spec = resolvePastelGlassSpec(color, isQuartz = isQuartz)
     val outerRimWidth = if (isQuartz) 1.65.dp else 1.55.dp
-    val shadowBlur = edgeBlurRadius.coerceIn(7.dp, 12.dp)
+    val hwShadowElevation = (edgeBlurRadius * 0.42f).coerceIn(3.5.dp, 6.dp)
 
-    Box(modifier = modifier) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .zIndex(0f)
-                .drawWithCache {
-                    val outline = shape.createOutline(size, layoutDirection, this)
-                    val path = Path().apply { addOutline(outline) }.asAndroidPath()
-                    val offsetY = 2.5.dp.toPx()
-                    val shadowPaint = android.graphics.Paint().apply {
-                        isAntiAlias = true
-                        style = android.graphics.Paint.Style.FILL
-                        setColor(spec.shadowColor.toArgb())
-                        maskFilter = android.graphics.BlurMaskFilter(
-                            shadowBlur.toPx(),
-                            android.graphics.BlurMaskFilter.Blur.NORMAL
-                        )
-                    }
-                    onDrawBehind {
-                        drawIntoCanvas { canvas ->
-                            canvas.nativeCanvas.save()
-                            canvas.nativeCanvas.translate(0f, offsetY)
-                            canvas.nativeCanvas.drawPath(path, shadowPaint)
-                            canvas.nativeCanvas.restore()
-                        }
-                    }
-                }
-        )
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .zIndex(0.5f)
-                .drawWithCache {
-                    val outline = shape.createOutline(size, layoutDirection, this)
-                    val (a1Start, a1End) = angledLinearGradientOffsets(
-                        size.width,
-                        size.height,
-                        LIQUID_GLASS_ANGLE_1_DEG
-                    )
-                    val (a2Start, a2End) = angledLinearGradientOffsets(
-                        size.width,
-                        size.height,
-                        LIQUID_GLASS_ANGLE_2_DEG
-                    )
-                    val bodyBrush = Brush.linearGradient(
-                        colors = spec.gradientColors,
-                        start = a1Start,
-                        end = a1End
-                    )
-                    val sheenBrush = Brush.linearGradient(
-                        0.0f to Color.White.copy(alpha = if (isQuartz) 0.40f else 0.30f),
-                        0.40f to Color.White.copy(alpha = 0.06f),
-                        0.78f to Color.Transparent,
-                        1.0f to Color.White.copy(alpha = 0.16f),
-                        start = a1Start,
-                        end = a1End
-                    )
-                    val sharpOuterRimBrush = Brush.linearGradient(
-                        colors = spec.rimColors,
-                        start = a2Start,
-                        end = a2End
-                    )
-                    val innerCatchlightBrush = Brush.linearGradient(
-                        colors = spec.innerRimColors,
-                        start = a1Start,
-                        end = a1End
-                    )
-                    val rimPx = outerRimWidth.toPx()
-                    val innerPx = 0.85.dp.toPx()
-                    val hairlinePx = 0.55.dp.toPx()
-                    val outerOutline = insetOutline(outline, rimPx * 0.5f)
-                    val innerOutline = insetOutline(outline, rimPx + innerPx * 0.5f)
-                    val hairlineColor = Color.Black.copy(alpha = if (isQuartz) 0.16f else 0.32f)
+    Spacer(
+        modifier = modifier
+            .graphicsLayer {
+                this.shape = shape
+                this.shadowElevation = hwShadowElevation.toPx()
+                this.ambientShadowColor = spec.shadowColor
+                this.spotShadowColor = spec.shadowColor
+            }
+            .drawWithCache {
+                val outline = shape.createOutline(size, layoutDirection, this)
+                val (a1Start, a1End) = angledLinearGradientOffsets(
+                    size.width,
+                    size.height,
+                    LIQUID_GLASS_ANGLE_1_DEG
+                )
+                val (a2Start, a2End) = angledLinearGradientOffsets(
+                    size.width,
+                    size.height,
+                    LIQUID_GLASS_ANGLE_2_DEG
+                )
+                val bodyBrush = Brush.linearGradient(
+                    colors = spec.gradientColors,
+                    start = a1Start,
+                    end = a1End
+                )
+                val sheenBrush = Brush.linearGradient(
+                    0.0f to Color.White.copy(alpha = if (isQuartz) 0.40f else 0.30f),
+                    0.40f to Color.White.copy(alpha = 0.06f),
+                    0.78f to Color.Transparent,
+                    1.0f to Color.White.copy(alpha = 0.16f),
+                    start = a1Start,
+                    end = a1End
+                )
+                val sharpOuterRimBrush = Brush.linearGradient(
+                    colors = spec.rimColors,
+                    start = a2Start,
+                    end = a2End
+                )
+                val innerCatchlightBrush = Brush.linearGradient(
+                    colors = spec.innerRimColors,
+                    start = a1Start,
+                    end = a1End
+                )
+                val rimPx = outerRimWidth.toPx()
+                val innerPx = 0.85.dp.toPx()
+                val hairlinePx = 0.55.dp.toPx()
+                val outerOutline = insetOutline(outline, rimPx * 0.5f)
+                val innerOutline = insetOutline(outline, rimPx + innerPx * 0.5f)
+                val hairlineColor = Color.Black.copy(alpha = if (isQuartz) 0.16f else 0.32f)
 
-                    onDrawBehind {
-                        drawOutline(outline = outline, brush = bodyBrush)
-                        drawOutline(outline = outline, brush = sheenBrush)
-                        drawOutline(
-                            outline = innerOutline,
-                            brush = innerCatchlightBrush,
-                            style = Stroke(width = innerPx)
-                        )
-                        drawOutline(
-                            outline = outerOutline,
-                            brush = sharpOuterRimBrush,
-                            style = Stroke(width = rimPx)
-                        )
-                        drawOutline(
-                            outline = outline,
-                            color = hairlineColor,
-                            style = Stroke(width = hairlinePx)
-                        )
-                    }
+                onDrawBehind {
+                    drawOutline(outline = outline, brush = bodyBrush)
+                    drawOutline(outline = outline, brush = sheenBrush)
+                    drawOutline(
+                        outline = innerOutline,
+                        brush = innerCatchlightBrush,
+                        style = Stroke(width = innerPx)
+                    )
+                    drawOutline(
+                        outline = outerOutline,
+                        brush = sharpOuterRimBrush,
+                        style = Stroke(width = rimPx)
+                    )
+                    drawOutline(
+                        outline = outline,
+                        color = hairlineColor,
+                        style = Stroke(width = hairlinePx)
+                    )
                 }
-        )
-    }
+            }
+    )
 }
 
 /**
@@ -1377,41 +1330,13 @@ fun Modifier.glass(
     )
 
     return this
-        .drawWithCache {
-            val outline = shape.createOutline(size, layoutDirection, this)
-            val outlinePath = Path().apply { addOutline(outline) }
-            val androidPath = outlinePath.asAndroidPath()
-            val offsetY = 2.dp.toPx()
-            val outerBlurPaint = android.graphics.Paint().apply {
-                isAntiAlias = true
-                style = android.graphics.Paint.Style.FILL
-                color = blurryHaloColor.toArgb()
-                maskFilter = android.graphics.BlurMaskFilter(
-                    12.dp.toPx(),
-                    android.graphics.BlurMaskFilter.Blur.NORMAL
-                )
-            }
-            val innerBloomPaint = android.graphics.Paint().apply {
-                isAntiAlias = true
-                style = android.graphics.Paint.Style.STROKE
-                strokeWidth = 2.dp.toPx()
-                color = blurryHighlightColor.toArgb()
-                maskFilter = android.graphics.BlurMaskFilter(
-                    6.dp.toPx(),
-                    android.graphics.BlurMaskFilter.Blur.NORMAL
-                )
-            }
-            onDrawBehind {
-                drawIntoCanvas { canvas ->
-                    canvas.nativeCanvas.save()
-                    canvas.nativeCanvas.translate(0f, offsetY)
-                    canvas.nativeCanvas.drawPath(androidPath, outerBlurPaint)
-                    canvas.nativeCanvas.restore()
-                    canvas.nativeCanvas.drawPath(androidPath, innerBloomPaint)
-                }
-            }
+        .graphicsLayer {
+            this.shape = shape
+            this.clip = true
+            this.shadowElevation = if (borderWidth > 0.dp) 4.dp.toPx() else 0f
+            this.ambientShadowColor = blurryHaloColor
+            this.spotShadowColor = blurryHaloColor
         }
-        .clip(shape)
         .drawWithCache {
             val outline = shape.createOutline(size, layoutDirection, this)
             val (a1Start, a1End) = angledLinearGradientOffsets(
@@ -1439,6 +1364,7 @@ fun Modifier.glass(
             )
             val borderPx = sharpBorderWidth.toPx()
             val innerPx = 0.6.dp.toPx()
+            val highlightPx = 1.4.dp.toPx()
             val outerOutline = insetOutline(outline, borderPx * 0.5f)
             val innerOutline = insetOutline(outline, borderPx + innerPx * 0.5f)
             val sharpSpecularBorder = Brush.linearGradient(
@@ -1458,6 +1384,11 @@ fun Modifier.glass(
                 if (borderPx > 0f) {
                     drawOutline(
                         outline = innerOutline,
+                        color = blurryHighlightColor,
+                        style = Stroke(width = highlightPx)
+                    )
+                    drawOutline(
+                        outline = innerOutline,
                         brush = innerCatchlight,
                         style = Stroke(width = innerPx)
                     )
@@ -1472,7 +1403,7 @@ fun Modifier.glass(
 }
 
 /**
- * Translucent frosted glass header bar with a soft blurry edge glow and crisp specular bottom hairline.
+ * Translucent frosted glass header bar with a soft gradient glow and crisp specular bottom hairline.
  */
 @Composable
 fun Modifier.glassTopBar(borderWidth: Dp = 0.8.dp): Modifier {
@@ -1495,29 +1426,27 @@ fun Modifier.glassTopBar(borderWidth: Dp = 0.8.dp): Modifier {
             )
         )
     }
-    val blurryLineColor = if (isQuartz) Color(0xFF64748B).copy(alpha = 0.16f) else Color.White.copy(alpha = 0.22f)
+    val blurryLineColor = if (isQuartz) Color(0xFF64748B).copy(alpha = 0.14f) else Color.White.copy(alpha = 0.18f)
     val hairline = if (isQuartz) Color(0xFF0F172A).copy(alpha = 0.16f) else Color.White.copy(alpha = 0.28f)
     val sharpStroke = borderWidth.coerceAtLeast(0.75.dp)
 
     return this
         .background(fillBrush)
         .drawWithCache {
-            val blurPaint = android.graphics.Paint().apply {
-                isAntiAlias = true
-                style = android.graphics.Paint.Style.STROKE
-                strokeWidth = 2.4.dp.toPx()
-                color = blurryLineColor.toArgb()
-                maskFilter = android.graphics.BlurMaskFilter(
-                    4.dp.toPx(),
-                    android.graphics.BlurMaskFilter.Blur.NORMAL
-                )
-            }
+            val glowHeightPx = 4.dp.toPx()
+            val glowBrush = Brush.verticalGradient(
+                colors = listOf(Color.Transparent, blurryLineColor),
+                startY = (size.height - glowHeightPx).coerceAtLeast(0f),
+                endY = size.height
+            )
             onDrawBehind {
                 val stroke = sharpStroke.toPx()
                 val y = size.height - stroke / 2f
-                drawIntoCanvas { canvas ->
-                    canvas.nativeCanvas.drawLine(0f, y, size.width, y, blurPaint)
-                }
+                drawRect(
+                    brush = glowBrush,
+                    topLeft = Offset(0f, (size.height - glowHeightPx).coerceAtLeast(0f)),
+                    size = Size(size.width, glowHeightPx)
+                )
                 drawLine(
                     color = hairline,
                     start = Offset(0f, y),
@@ -1529,7 +1458,7 @@ fun Modifier.glassTopBar(borderWidth: Dp = 0.8.dp): Modifier {
 }
 
 /**
- * Translucent frosted bottom panel (e.g. dialpad drawer) with soft blurry edge glow and crisp top specular rim.
+ * Translucent frosted bottom panel (e.g. dialpad drawer) with soft edge glow and crisp top specular rim.
  */
 @Composable
 fun Modifier.glassBottomPanel(
@@ -1577,9 +1506,9 @@ fun Modifier.glassBottomPanel(
         )
     }
     val blurryRimColor = if (isQuartz) {
-        Color.White.copy(alpha = 0.58f * rimScale)
+        Color.White.copy(alpha = 0.42f * rimScale)
     } else {
-        Color.White.copy(alpha = 0.24f * rimScale)
+        Color.White.copy(alpha = 0.18f * rimScale)
     }
     val topRim = if (isQuartz) {
         Color.White.copy(alpha = 0.88f * rimScale)
@@ -1595,22 +1524,20 @@ fun Modifier.glassBottomPanel(
                 Modifier
             } else {
                 Modifier.drawWithCache {
-                    val blurPaint = android.graphics.Paint().apply {
-                        isAntiAlias = true
-                        style = android.graphics.Paint.Style.STROKE
-                        strokeWidth = 2.4.dp.toPx()
-                        color = blurryRimColor.toArgb()
-                        maskFilter = android.graphics.BlurMaskFilter(
-                            4.dp.toPx(),
-                            android.graphics.BlurMaskFilter.Blur.NORMAL
-                        )
-                    }
+                    val glowHeightPx = 4.dp.toPx()
+                    val glowBrush = Brush.verticalGradient(
+                        colors = listOf(blurryRimColor, Color.Transparent),
+                        startY = 0f,
+                        endY = glowHeightPx
+                    )
                     onDrawBehind {
                         val stroke = sharpStroke.toPx()
                         val y = stroke / 2f
-                        drawIntoCanvas { canvas ->
-                            canvas.nativeCanvas.drawLine(0f, y, size.width, y, blurPaint)
-                        }
+                        drawRect(
+                            brush = glowBrush,
+                            topLeft = Offset.Zero,
+                            size = Size(size.width, glowHeightPx)
+                        )
                         drawLine(
                             color = topRim,
                             start = Offset(0f, y),

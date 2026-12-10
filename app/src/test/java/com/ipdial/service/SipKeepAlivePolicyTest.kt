@@ -81,4 +81,79 @@ class SipKeepAlivePolicyTest {
         assertFalse(SipKeepAlivePolicy.shouldTriggerProactiveRefresh(lastRefreshAtMs = 100_000L, nowMs = 159_999L))
         assertTrue(SipKeepAlivePolicy.shouldTriggerProactiveRefresh(lastRefreshAtMs = 100_000L, nowMs = 160_000L))
     }
+
+    @Test
+    fun canStartForegroundFromBackground_allowsPreSForegroundBatteryExemptionAndAllowlistedTriggers() {
+        assertTrue(
+            SipKeepAlivePolicy.canStartForegroundFromBackground(
+                sdkInt = 30,
+                isAppForeground = false,
+                isIgnoringBatteryOptimizations = false,
+                fromAllowlistedTrigger = false
+            )
+        )
+        assertFalse(
+            SipKeepAlivePolicy.canStartForegroundFromBackground(
+                sdkInt = 34,
+                isAppForeground = false,
+                isIgnoringBatteryOptimizations = false,
+                fromAllowlistedTrigger = false
+            )
+        )
+        assertTrue(
+            SipKeepAlivePolicy.canStartForegroundFromBackground(
+                sdkInt = 34,
+                isAppForeground = true,
+                isIgnoringBatteryOptimizations = false,
+                fromAllowlistedTrigger = false
+            )
+        )
+        assertTrue(
+            SipKeepAlivePolicy.canStartForegroundFromBackground(
+                sdkInt = 34,
+                isAppForeground = false,
+                isIgnoringBatteryOptimizations = true,
+                fromAllowlistedTrigger = false
+            )
+        )
+        assertTrue(
+            SipKeepAlivePolicy.canStartForegroundFromBackground(
+                sdkInt = 34,
+                isAppForeground = false,
+                isIgnoringBatteryOptimizations = false,
+                fromAllowlistedTrigger = true
+            )
+        )
+    }
+
+    @Test
+    fun shouldDelayForegroundStart_skipsDelayWhenAlreadyForegroundOrExempt() {
+        assertFalse(
+            SipKeepAlivePolicy.shouldDelayForegroundStart(
+                sdkInt = 34,
+                isAppForeground = false,
+                isIgnoringBatteryOptimizations = false,
+                fromAllowlistedTrigger = false,
+                isServiceAlreadyForeground = true
+            )
+        )
+        assertFalse(
+            SipKeepAlivePolicy.shouldDelayForegroundStart(
+                sdkInt = 34,
+                isAppForeground = false,
+                isIgnoringBatteryOptimizations = true,
+                fromAllowlistedTrigger = false,
+                isServiceAlreadyForeground = false
+            )
+        )
+        assertTrue(
+            SipKeepAlivePolicy.shouldDelayForegroundStart(
+                sdkInt = 34,
+                isAppForeground = false,
+                isIgnoringBatteryOptimizations = false,
+                fromAllowlistedTrigger = false,
+                isServiceAlreadyForeground = false
+            )
+        )
+    }
 }

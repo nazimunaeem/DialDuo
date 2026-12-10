@@ -49,4 +49,53 @@ class DefaultDialerHelperTest {
             )
         )
     }
+
+    @Test
+    fun resolveStartupOnboardingStep_asksDefaultDialerFirstThenPermissions() {
+        org.junit.Assert.assertEquals(
+            DefaultDialerHelper.StartupOnboardingStep.ASK_DEFAULT_DIALER,
+            DefaultDialerHelper.resolveStartupOnboardingStep(
+                alreadyRanThisLaunch = false,
+                isCallOrAlertLaunch = false,
+                isDefaultDialer = false,
+                hasStartupPromptIntent = true
+            )
+        )
+        org.junit.Assert.assertEquals(
+            DefaultDialerHelper.StartupOnboardingStep.ASK_REQUIRED_PERMISSIONS,
+            DefaultDialerHelper.resolveStartupOnboardingStep(
+                alreadyRanThisLaunch = false,
+                isCallOrAlertLaunch = false,
+                isDefaultDialer = true,
+                hasStartupPromptIntent = false
+            )
+        )
+        org.junit.Assert.assertEquals(
+            DefaultDialerHelper.StartupOnboardingStep.ASK_REQUIRED_PERMISSIONS,
+            DefaultDialerHelper.resolveStartupOnboardingStep(
+                alreadyRanThisLaunch = false,
+                isCallOrAlertLaunch = false,
+                isDefaultDialer = false,
+                hasStartupPromptIntent = false
+            )
+        )
+        org.junit.Assert.assertEquals(
+            DefaultDialerHelper.StartupOnboardingStep.SYNC_ONLY,
+            DefaultDialerHelper.resolveStartupOnboardingStep(
+                alreadyRanThisLaunch = true,
+                isCallOrAlertLaunch = false,
+                isDefaultDialer = false,
+                hasStartupPromptIntent = true
+            )
+        )
+        org.junit.Assert.assertEquals(
+            DefaultDialerHelper.StartupOnboardingStep.SYNC_ONLY,
+            DefaultDialerHelper.resolveStartupOnboardingStep(
+                alreadyRanThisLaunch = false,
+                isCallOrAlertLaunch = true,
+                isDefaultDialer = false,
+                hasStartupPromptIntent = true
+            )
+        )
+    }
 }

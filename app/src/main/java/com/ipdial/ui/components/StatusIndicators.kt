@@ -1,12 +1,18 @@
 package com.ipdial.ui.components
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -28,6 +34,7 @@ import androidx.compose.material.icons.filled.Checklist
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -47,6 +54,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -82,6 +90,7 @@ fun TopBarBalanceChip(
     account: SipAccount?,
     vm: SipViewModel?,
     onClick: (() -> Unit)? = null,
+    onReverifySim: ((operatorId: String, msisdn: String) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     if (vm == null) return
@@ -161,6 +170,26 @@ fun TopBarBalanceChip(
         selectedItems.map { it.sourceId }.distinct().size
     }
 
+    val expiredSimGroups = remember(groups) {
+        HeaderBalanceResolver.expiredSimGroups(groups)
+    }
+    val hasExpiredSim = expiredSimGroups.isNotEmpty()
+    val blinkAlpha = if (hasExpiredSim) {
+        val transition = rememberInfiniteTransition(label = "expired_sim_blink")
+        val anim by transition.animateFloat(
+            initialValue = 1f,
+            targetValue = 0.2f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 550),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "expired_sim_alpha"
+        )
+        anim
+    } else {
+        1f
+    }
+
     val isGlass = LocalGlassMode.current != GlassMode.None
     val shape = RoundedCornerShape(16.dp)
 
@@ -186,10 +215,27 @@ fun TopBarBalanceChip(
 
             Surface(
                 shape = shape,
-                color = if (isGlass) Color.Transparent else MaterialTheme.colorScheme.primary.copy(alpha = 0.09f),
+                color = if (isGlass) {
+                    Color.Transparent
+                } else if (hasExpiredSim) {
+                    DotRed.copy(alpha = 0.08f)
+                } else {
+                    MaterialTheme.colorScheme.primary.copy(alpha = 0.09f)
+                },
                 modifier = Modifier
                     .widthIn(max = maxWidth)
                     .then(if (isGlass) Modifier.glass(shape, borderWidth = 0.5.dp, alpha = 0.45f) else Modifier)
+                    .then(
+                        if (hasExpiredSim) {
+                            Modifier.border(
+                                width = 1.dp,
+                                color = DotRed.copy(alpha = 0.85f * blinkAlpha),
+                                shape = shape
+                            )
+                        } else {
+                            Modifier
+                        }
+                    )
                     .clip(shape)
                     .clickable {
                         vm.refreshHeaderSelectedBalances(context)
@@ -198,31 +244,61 @@ fun TopBarBalanceChip(
                     .testTag("top_bar_balance_chip")
             ) {
                 if (selectedItems.isEmpty()) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Tune,
-                            contentDescription = "Select header balances",
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(14.dp)
-                        )
-                        Text(
-                            text = "Balance",
-                            style = MaterialTheme.typography.labelMedium.copy(
-                                fontWeight = FontWeight.SemiBold,
-                                fontSize = 12.sp
-                            ),
-                            color = MaterialTheme.colorScheme.primary,
-                            maxLines = 1
-                        )
+                    if (hasExpiredSim) {
+                        val tags = expiredSimGroups.map { it.shortTag }.distinct().joinToString("/")
+                        Row(
+                            modifier = Modifier
+                                .padding(horizontal = 10.dp, vertical = 6.dp)
+                                .graphicsLayer { alpha = blinkAlpha }
+                                .testTag("header_expired_sim_badge"),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.WarningAmber,
+                                contentDescription = "SIM session expired, tap to re-verify",
+                                tint = DotRed,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = "$tags Re-verify",
+                                style = MaterialTheme.typography.labelMedium.copy(
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 11.sp
+                                ),
+                                color = DotRed,
+                                maxLines = 1
+                            )
+                        }
+                    } else {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Tune,
+                                contentDescription = "Select header balances",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = "Balance",
+                                style = MaterialTheme.typography.labelMedium.copy(
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 12.sp
+                                ),
+                                color = MaterialTheme.colorScheme.primary,
+                                maxLines = 1
+                            )
+                        }
                     }
                 } else {
                     val safePage = pageIndex.coerceIn(0, (pages.size - 1).coerceAtLeast(0))
                     val currentPage = pages[safePage]
                     val isMultiRow = currentPage.size > 2
+                    val visibleExpiredSourceIds = currentPage.filter { it.requiresReauth }.map { it.sourceId }.toSet()
+                    val hiddenExpiredGroups = expiredSimGroups.filter { it.sourceId !in visibleExpiredSourceIds }
 
                     Column(
                         modifier = Modifier.padding(
@@ -231,32 +307,72 @@ fun TopBarBalanceChip(
                         ),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        AnimatedContent(
-                            targetState = currentPage,
-                            transitionSpec = {
-                                (slideInVertically { it / 2 } + fadeIn()) togetherWith
-                                    (slideOutVertically { -it / 2 } + fadeOut())
-                            },
-                            label = "header_balance_ticker"
-                        ) { visibleItems ->
-                            val rows = visibleItems.chunked(2)
-                            Column(
-                                verticalArrangement = Arrangement.spacedBy(2.dp),
-                                horizontalAlignment = Alignment.End
-                            ) {
-                                rows.forEach { rowItems ->
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        rowItems.forEach { item ->
-                                            HeaderBalanceChipEntry(
-                                                item = item,
-                                                showSourceTag = item.isSim || distinctSourceCount > 1,
-                                                compact = visibleItems.size > 2
-                                            )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            AnimatedContent(
+                                targetState = currentPage,
+                                transitionSpec = {
+                                    (slideInVertically { it / 2 } + fadeIn()) togetherWith
+                                        (slideOutVertically { -it / 2 } + fadeOut())
+                                },
+                                label = "header_balance_ticker"
+                            ) { visibleItems ->
+                                val rows = visibleItems.chunked(2)
+                                Column(
+                                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                                    horizontalAlignment = Alignment.End
+                                ) {
+                                    rows.forEach { rowItems ->
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            rowItems.forEach { item ->
+                                                HeaderBalanceChipEntry(
+                                                    item = item,
+                                                    showSourceTag = item.isSim || distinctSourceCount > 1,
+                                                    compact = visibleItems.size > 2,
+                                                    blinkAlpha = if (item.requiresReauth) blinkAlpha else 1f
+                                                )
+                                            }
                                         }
                                     }
+                                }
+                            }
+
+                            if (hiddenExpiredGroups.isNotEmpty() || visibleExpiredSourceIds.isNotEmpty()) {
+                                val badgeLabel = if (hiddenExpiredGroups.isNotEmpty()) {
+                                    hiddenExpiredGroups.map { it.shortTag }.distinct().joinToString("/") + " !"
+                                } else {
+                                    "Re-verify"
+                                }
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                    modifier = Modifier
+                                        .graphicsLayer { alpha = blinkAlpha }
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(DotRed.copy(alpha = 0.16f))
+                                        .padding(horizontal = 5.dp, vertical = 2.dp)
+                                        .testTag("header_expired_sim_badge")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.WarningAmber,
+                                        contentDescription = "Session expired, tap to re-verify",
+                                        tint = DotRed,
+                                        modifier = Modifier.size(11.dp)
+                                    )
+                                    Text(
+                                        text = badgeLabel,
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontWeight = FontWeight.ExtraBold,
+                                            fontSize = 9.sp
+                                        ),
+                                        color = DotRed,
+                                        maxLines = 1
+                                    )
                                 }
                             }
                         }
@@ -320,6 +436,54 @@ fun TopBarBalanceChip(
             }
 
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+
+            if (expiredSimGroups.isNotEmpty()) {
+                expiredSimGroups.forEach { expiredGroup ->
+                    val opId = HeaderBalanceResolver.operatorIdForSource(expiredGroup.sourceId)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                menuExpanded = false
+                                if (onReverifySim != null && opId.isNotBlank()) {
+                                    onReverifySim(opId, expiredGroup.rawMsisdn)
+                                } else {
+                                    onClick?.invoke()
+                                }
+                            }
+                            .background(DotRed.copy(alpha = 0.11f))
+                            .padding(horizontal = 14.dp, vertical = 9.dp)
+                            .testTag("top_bar_reverify_${expiredGroup.sourceId}"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.WarningAmber,
+                            contentDescription = "Session expired",
+                            tint = DotRed,
+                            modifier = Modifier
+                                .size(16.dp)
+                                .graphicsLayer { alpha = blinkAlpha }
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "${expiredGroup.title} (${expiredGroup.subtitle})",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.error,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = "Session expired • Tap to re-verify",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.error.copy(alpha = 0.85f),
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+            }
 
             if (selectedItems.isEmpty()) {
                 Text(
@@ -437,9 +601,10 @@ fun TopBarBalanceChip(
 private fun HeaderBalanceChipEntry(
     item: HeaderBalanceOptionItem,
     showSourceTag: Boolean,
-    compact: Boolean = false
+    compact: Boolean = false,
+    blinkAlpha: Float = 1f
 ) {
-    val accent = Color(item.accentHex)
+    val accent = if (item.requiresReauth) DotRed else Color(item.accentHex)
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(if (compact) 3.dp else 4.dp)
@@ -447,18 +612,20 @@ private fun HeaderBalanceChipEntry(
         Box(
             modifier = Modifier
                 .size(if (compact) 5.dp else 6.dp)
+                .graphicsLayer { alpha = blinkAlpha }
                 .clip(CircleShape)
                 .background(accent)
         )
         if (showSourceTag) {
             Text(
-                text = item.shortTag,
+                text = if (item.requiresReauth) "${item.shortTag}!" else item.shortTag,
                 style = MaterialTheme.typography.labelSmall.copy(
                     fontWeight = FontWeight.Bold,
                     fontSize = if (compact) 9.sp else 10.sp
                 ),
                 color = accent,
-                maxLines = 1
+                maxLines = 1,
+                modifier = if (item.requiresReauth) Modifier.graphicsLayer { alpha = blinkAlpha } else Modifier
             )
         }
         Text(
@@ -467,7 +634,7 @@ private fun HeaderBalanceChipEntry(
                 fontWeight = FontWeight.Bold,
                 fontSize = if (compact) 11.sp else 12.sp
             ),
-            color = MaterialTheme.colorScheme.onSurface,
+            color = if (item.requiresReauth) DotRed else MaterialTheme.colorScheme.onSurface,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )

@@ -553,7 +553,7 @@ fun showCallNotificationStatic(
                     callerNameOverride = callerName,
                     conferenceState = SipEngine.sipConferenceState.value
                 )
-                nm.notify(NOTIF_ID_SERVICE, notif)
+                nm.notify(NOTIF_ID_ONGOING_CALL, notif)
             } catch (t: Throwable) {
                 Log.w("SipService", "Failed to post ongoing SIP call notification: ${t.message}")
             }

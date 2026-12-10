@@ -31,6 +31,56 @@ import kotlinx.coroutines.withContext
 class SipService : Service() {
 
     companion object {
+        @Volatile
+        var isForegroundRunning: Boolean = false
+            private set
+
+        internal fun isIgnoringBatteryOptimizations(context: Context): Boolean {
+            val pm = context.applicationContext.getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager
+                ?: return false
+            return try {
+                pm.isIgnoringBatteryOptimizations(context.packageName)
+            } catch (_: Throwable) {
+                false
+            }
+        }
+
+        fun startIfAllowed(context: Context) {
+            if (androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.RECORD_AUDIO) !=
+                android.content.pm.PackageManager.PERMISSION_GRANTED
+            ) {
+                return
+            }
+            if (SipKeepAliveScheduler.isExplicitlyStopped(context)) return
+            val canStartFg = SipKeepAlivePolicy.canStartForegroundFromBackground(
+                sdkInt = Build.VERSION.SDK_INT,
+                isAppForeground = com.ipdial.AppState.isForeground,
+                isIgnoringBatteryOptimizations = isIgnoringBatteryOptimizations(context),
+                fromAllowlistedTrigger = false
+            )
+            if (canStartFg || isForegroundRunning) {
+                start(context, delayStartForeground = false)
+            } else {
+                Log.d("SipService", "startIfAllowed: process in restricted background; relying on keep-alive alarms until foreground or battery exemption")
+            }
+        }
+
+        fun startFromBackgroundTrigger(context: Context) {
+            if (androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.RECORD_AUDIO) !=
+                android.content.pm.PackageManager.PERMISSION_GRANTED
+            ) {
+                return
+            }
+            if (SipKeepAliveScheduler.isExplicitlyStopped(context)) return
+            val canStartFg = SipKeepAlivePolicy.canStartForegroundFromBackground(
+                sdkInt = Build.VERSION.SDK_INT,
+                isAppForeground = com.ipdial.AppState.isForeground,
+                isIgnoringBatteryOptimizations = isIgnoringBatteryOptimizations(context),
+                fromAllowlistedTrigger = true
+            )
+            start(context, delayStartForeground = !isForegroundRunning && !canStartFg)
+        }
+
         fun start(context: Context, delayStartForeground: Boolean = false) {
             if (androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.RECORD_AUDIO) !=
                 android.content.pm.PackageManager.PERMISSION_GRANTED
@@ -41,11 +91,11 @@ class SipService : Service() {
             SipKeepAliveScheduler.setExplicitlyStopped(context, false)
             val intent = Intent(context, SipService::class.java).apply {
                 action = ACTION_START
-                if (delayStartForeground) {
+                if (delayStartForeground && !isForegroundRunning) {
                     putExtra("delayStartForeground", true)
                 }
             }
-            if (delayStartForeground) {
+            if (delayStartForeground && !isForegroundRunning) {
                 try {
                     context.startService(intent)
                 } catch (e: Exception) {
@@ -75,14 +125,20 @@ class SipService : Service() {
             }
         }
 
-        fun pokeKeepAlive(context: Context) {
+        fun pokeKeepAlive(context: Context, fromAllowlistedTrigger: Boolean = false) {
             if (SipKeepAliveScheduler.isExplicitlyStopped(context)) return
             if (androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.RECORD_AUDIO) !=
                 android.content.pm.PackageManager.PERMISSION_GRANTED
             ) {
                 return
             }
-            val delayFg = !com.ipdial.AppState.isForeground && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+            val delayFg = SipKeepAlivePolicy.shouldDelayForegroundStart(
+                sdkInt = Build.VERSION.SDK_INT,
+                isAppForeground = com.ipdial.AppState.isForeground,
+                isIgnoringBatteryOptimizations = isIgnoringBatteryOptimizations(context),
+                fromAllowlistedTrigger = fromAllowlistedTrigger,
+                isServiceAlreadyForeground = isForegroundRunning
+            )
             val intent = Intent(context, SipService::class.java).apply {
                 action = ACTION_KEEPALIVE_TICK
                 if (delayFg) {
@@ -90,14 +146,22 @@ class SipService : Service() {
                 }
             }
             try {
-                if (delayFg) {
+                if (isForegroundRunning || delayFg) {
                     context.startService(intent)
                 } else {
                     context.startForegroundService(intent)
                 }
             } catch (e: Exception) {
-                Log.d("SipService", "pokeKeepAlive start deferred (${e.message}), refreshing active engine directly")
-                SipEngine.ensureKeepAliveRefresh("background alarm")
+                Log.d("SipService", "pokeKeepAlive FGS/service start fallback (${e.message}), trying direct service/refresh")
+                try {
+                    val fallbackIntent = Intent(context, SipService::class.java).apply {
+                        action = ACTION_KEEPALIVE_TICK
+                        if (!isForegroundRunning) putExtra("delayStartForeground", true)
+                    }
+                    context.startService(fallbackIntent)
+                } catch (_: Exception) {
+                    SipEngine.ensureKeepAliveRefresh("background alarm")
+                }
             }
         }
 
@@ -744,15 +808,20 @@ class SipService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        val delayFg = intent?.getBooleanExtra("delayStartForeground", false) ?: false
+        val requestedDelayFg = intent?.getBooleanExtra("delayStartForeground", false) ?: false
+        val delayFg = requestedDelayFg &&
+            lastForegroundMode == null &&
+            !com.ipdial.AppState.isForeground &&
+            !isIgnoringBatteryOptimizations(this)
 
         if (delayFg) {
             Log.d("SipService", "onStartCommand with delayStartForeground — deferring FGS promotion")
             deferForegroundJob?.cancel()
             deferForegroundJob = scope.launch {
                 while (true) {
-                    if (com.ipdial.AppState.isForeground) {
-                        Log.d("SipService", "App is now foreground, promoting to FGS")
+                    if (lastForegroundMode != null) break
+                    if (com.ipdial.AppState.isForeground || isIgnoringBatteryOptimizations(this@SipService)) {
+                        Log.d("SipService", "App/battery exemption active — promoting SipService to FGS")
                         startServiceForeground()
                         break
                     }
@@ -862,9 +931,10 @@ class SipService : Service() {
             }
             ACTION_KEEPALIVE_TICK -> {
                 if (::wakeLockManager.isInitialized) {
-                    wakeLockManager.acquireRegistrationWakeLock(timeoutMs = 12_000L)
+                    wakeLockManager.acquireRegistrationWakeLock(timeoutMs = 15_000L)
                 }
                 scope.launch(Dispatchers.IO) {
+                    engineReady.await()
                     val now = System.currentTimeMillis()
                     if (SipKeepAlivePolicy.shouldTriggerProactiveRefresh(lastKeepAliveRefreshAtMs, now)) {
                         lastKeepAliveRefreshAtMs = now
@@ -1447,7 +1517,13 @@ class SipService : Service() {
                     val speakerChanged = session.isSpeaker != lastSession?.isSpeaker
 
                     lastSession = session
-                    CallPresentationTracker.onCallStarted(session, com.ipdial.AppState.isMainActivityActive)
+                    val hostInMain = SipForegroundPolicy.shouldHostCallInMainActivity(
+                        direction = session.direction,
+                        isMainActivityForeground = com.ipdial.AppState.isMainActivityForeground,
+                        isMainActivityActive = com.ipdial.AppState.isMainActivityActive,
+                        isDeviceLockedOrScreenOff = IncomingCallPresentationHelper.isDeviceLockedOrScreenOff(this@SipService)
+                    )
+                    CallPresentationTracker.onCallStarted(session, hostInMain)
                     if (CallAudioQualityHelper.isSessionHdAudio(session)) {
                         lastWasHdAudio = true
                     }
@@ -1712,6 +1788,9 @@ class SipService : Service() {
 
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? android.app.NotificationManager
         if (promoted) {
+            isForegroundRunning = true
+            deferForegroundJob?.cancel()
+            deferForegroundJob = null
             lastForegroundSignature = signature
             lastForegroundMode = mode
             if (mode != SipForegroundPolicy.ForegroundMode.ACTIVE_CALL) {
@@ -1728,6 +1807,7 @@ class SipService : Service() {
         if (mode != SipForegroundPolicy.ForegroundMode.ACTIVE_CALL &&
             previousMode == SipForegroundPolicy.ForegroundMode.ACTIVE_CALL
         ) {
+            isForegroundRunning = false
             try {
                 androidx.core.app.ServiceCompat.stopForeground(
                     this,
@@ -1767,6 +1847,9 @@ class SipService : Service() {
     }
 
     override fun onDestroy() {
+        isForegroundRunning = false
+        deferForegroundJob?.cancel()
+        deferForegroundJob = null
         if (!isExplicitStop &&
             !SipKeepAliveScheduler.isExplicitlyStopped(this) &&
             activeConfigs.values.any { it.isEnabled }

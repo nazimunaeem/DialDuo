@@ -233,17 +233,35 @@ object GpDashboardParser {
         return title to connType
     }
 
+    private fun extractNextDataJson(pageHtml: String): String? {
+        val idIdx = pageHtml.indexOf("__NEXT_DATA__")
+        if (idIdx >= 0) {
+            val scriptStart = pageHtml.lastIndexOf("<script", startIndex = idIdx, ignoreCase = true)
+            if (scriptStart >= 0 && (idIdx - scriptStart) < 256) {
+                val tagClose = pageHtml.indexOf('>', startIndex = idIdx)
+                if (tagClose > idIdx) {
+                    val scriptEnd = pageHtml.indexOf("</script", startIndex = tagClose + 1, ignoreCase = true)
+                    if (scriptEnd > tagClose) {
+                        val content = pageHtml.substring(tagClose + 1, scriptEnd).trim()
+                        if (content.isNotEmpty()) return content
+                    }
+                }
+            }
+        }
+        return nextDataScriptRegex.find(pageHtml)?.groupValues?.getOrNull(1)?.trim()
+    }
+
     fun parseDashboardHtml(
         pageHtml: String,
         accountTitle: String = "",
         connectionType: String = "",
         fetchedAtMs: Long = System.currentTimeMillis()
     ): GpDashboardParseResult {
-        val match = nextDataScriptRegex.find(pageHtml)
+        val nextDataRaw = extractNextDataJson(pageHtml)
             ?: return GpDashboardParseResult.Failure("Dashboard did not include its Next.js data block.")
 
         val nextDataEl = try {
-            JsonParser.parseString(match.groupValues[1].trim())
+            JsonParser.parseString(nextDataRaw)
         } catch (_: Throwable) {
             return GpDashboardParseResult.Failure("Dashboard returned invalid page data.")
         }

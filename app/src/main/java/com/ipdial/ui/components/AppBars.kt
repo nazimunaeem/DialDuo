@@ -48,6 +48,7 @@ fun IPDialTopBar(
     onOpenDrawer: (() -> Unit)? = null,
     onAddAccount: (() -> Unit)? = null,
     onBalanceClick: (() -> Unit)? = null,
+    onReverifySim: ((operatorId: String, msisdn: String) -> Unit)? = null,
     title: String? = null,
     onBack: (() -> Unit)? = null
 ) {
@@ -163,7 +164,8 @@ fun IPDialTopBar(
                         TopBarBalanceChip(
                             account = activeAccount,
                             vm = vm,
-                            onClick = onBalanceClick
+                            onClick = onBalanceClick,
+                            onReverifySim = onReverifySim
                         )
                     }
                 }

@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Coffee
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
@@ -15,12 +16,17 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 @Composable
-fun SupportKoriBanner(modifier: Modifier = Modifier, onClick: (() -> Unit)? = null) {
+fun SupportKoriBanner(
+    modifier: Modifier = Modifier,
+    onClick: (() -> Unit)? = null,
+    onDismiss: (() -> Unit)? = null
+) {
     val context = LocalContext.current
     Surface(
         onClick = {
@@ -43,7 +49,12 @@ fun SupportKoriBanner(modifier: Modifier = Modifier, onClick: (() -> Unit)? = nu
                         colors = listOf(Color(0xFF1B5E20), Color(0xFF2E7D32), Color(0xFF4CAF50))
                     )
                 )
-                .padding(horizontal = 16.dp, vertical = 12.dp)
+                .padding(
+                    start = 16.dp,
+                    top = 12.dp,
+                    bottom = 12.dp,
+                    end = if (onDismiss != null) 4.dp else 16.dp
+                )
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -93,6 +104,22 @@ fun SupportKoriBanner(modifier: Modifier = Modifier, onClick: (() -> Unit)? = nu
                         ),
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                     )
+                }
+
+                if (onDismiss != null) {
+                    IconButton(
+                        onClick = onDismiss,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("support_kori_close_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Close,
+                            contentDescription = "Close Buy Me a Coffee banner",
+                            tint = Color.White.copy(alpha = 0.92f),
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
                 }
             }
         }

@@ -92,6 +92,15 @@ fun SettingsScreen(
     var canUseFullScreenIntent by remember {
         mutableStateOf(com.ipdial.service.IncomingCallPresentationHelper.canUseFullScreenIntent(context))
     }
+    var isBatteryUnrestricted by remember {
+        val pm = context.getSystemService(android.content.Context.POWER_SERVICE) as? android.os.PowerManager
+        mutableStateOf(
+            try { pm?.isIgnoringBatteryOptimizations(context.packageName) == true } catch (_: Throwable) { true }
+        )
+    }
+    var canScheduleExactKeepAlive by remember {
+        mutableStateOf(com.ipdial.service.SipKeepAliveScheduler.canScheduleExactAlarms(context))
+    }
     val defaultDialerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult()
     ) {
@@ -105,6 +114,11 @@ fun SettingsScreen(
             if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
                 isDefaultDialer = com.ipdial.service.sim.DefaultDialerHelper.isDefaultDialer(context)
                 canUseFullScreenIntent = com.ipdial.service.IncomingCallPresentationHelper.canUseFullScreenIntent(context)
+                val pm = context.getSystemService(android.content.Context.POWER_SERVICE) as? android.os.PowerManager
+                isBatteryUnrestricted = try {
+                    pm?.isIgnoringBatteryOptimizations(context.packageName) == true
+                } catch (_: Throwable) { true }
+                canScheduleExactKeepAlive = com.ipdial.service.SipKeepAliveScheduler.canScheduleExactAlarms(context)
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -746,6 +760,71 @@ fun SettingsScreen(
                         }
                     )
                 }
+            }
+
+            item {
+                val bgReliable = isBatteryUnrestricted && canScheduleExactKeepAlive
+                val bgSubtitle = when {
+                    bgReliable -> "Unrestricted battery & exact keep-alive enabled"
+                    !isBatteryUnrestricted && !canScheduleExactKeepAlive ->
+                        "Battery optimization & exact alarms needed for background SIP"
+                    !isBatteryUnrestricted ->
+                        "Battery optimized — tap to set DialDuo to Unrestricted"
+                    else ->
+                        "Exact keep-alive alarms off — tap to allow Alarms & reminders"
+                }
+                SettingsRow(
+                    icon = Icons.Default.BatteryChargingFull,
+                    title = "Background SIP Calls",
+                    subtitle = bgSubtitle,
+                    trailing = {
+                        if (bgReliable) {
+                            Icon(
+                                imageVector = Icons.Default.CheckCircle,
+                                contentDescription = "Unrestricted",
+                                tint = Color(0xFF2E7D32)
+                            )
+                        }
+                    },
+                    onClick = {
+                        val opened = try {
+                            if (!isBatteryUnrestricted) {
+                                val optIntent = Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+                                val target = if (optIntent.resolveActivity(context.packageManager) != null) {
+                                    optIntent
+                                } else {
+                                    Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                                        data = Uri.fromParts("package", context.packageName, null)
+                                    }
+                                }
+                                context.startActivity(target)
+                                true
+                            } else if (!canScheduleExactKeepAlive && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                                val alarmIntent = Intent(android.provider.Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM).apply {
+                                    data = Uri.fromParts("package", context.packageName, null)
+                                }
+                                context.startActivity(alarmIntent)
+                                true
+                            } else {
+                                context.startActivity(
+                                    Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                                        data = Uri.fromParts("package", context.packageName, null)
+                                    }
+                                )
+                                true
+                            }
+                        } catch (_: Throwable) {
+                            false
+                        }
+                        if (!opened) {
+                            android.widget.Toast.makeText(
+                                context,
+                                "Open App Info → Battery → Unrestricted",
+                                android.widget.Toast.LENGTH_LONG
+                            ).show()
+                        }
+                    }
+                )
             }
 
             item {

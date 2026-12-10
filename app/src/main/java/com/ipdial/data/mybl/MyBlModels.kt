@@ -41,7 +41,8 @@ data class MyBlSession(
     val accessToken: String = "",
     val refreshToken: String = "",
     val lastBalanceJson: String = "",
-    val lastFetchedAtMs: Long = 0L
+    val lastFetchedAtMs: Long = 0L,
+    val requiresReauth: Boolean = false
 ) {
     val isSignedIn: Boolean get() = accessToken.isNotBlank()
 }

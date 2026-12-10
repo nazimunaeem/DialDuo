@@ -5,6 +5,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.os.PowerManager
 import android.util.Log
 import androidx.core.content.ContextCompat
 import com.ipdial.data.repository.AccountRepository
@@ -33,6 +34,16 @@ class SipKeepAliveReceiver : BroadcastReceiver() {
             return
         }
 
+        val receiverWakeLock = try {
+            val pm = appContext.getSystemService(Context.POWER_SERVICE) as? PowerManager
+            pm?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "IPDial:keepalive_receiver")?.apply {
+                setReferenceCounted(false)
+                acquire(15_000L)
+            }
+        } catch (_: Throwable) {
+            null
+        }
+
         val pendingResult = goAsync()
         CoroutineScope(Dispatchers.IO).launch {
             try {
@@ -52,12 +63,15 @@ class SipKeepAliveReceiver : BroadcastReceiver() {
                 )
                 SipKeepAliveScheduler.scheduleNextAlarm(appContext, nextInterval)
 
-                // Nudge running SipService (or trigger delayed/safe startup) so SIP sockets and
-                // NAT bindings refresh cleanly during Doze maintenance ticks.
-                SipService.pokeKeepAlive(appContext)
+                // Nudge running SipService (or start/promote safely when allowed) so SIP sockets
+                // and NAT bindings refresh cleanly during Doze maintenance ticks.
+                SipService.pokeKeepAlive(appContext, fromAllowlistedTrigger = true)
             } catch (t: Throwable) {
                 Log.w("SipKeepAliveReceiver", "Keep-alive tick failed: ${t.message}")
             } finally {
+                try {
+                    if (receiverWakeLock?.isHeld == true) receiverWakeLock.release()
+                } catch (_: Throwable) {}
                 pendingResult.finish()
             }
         }

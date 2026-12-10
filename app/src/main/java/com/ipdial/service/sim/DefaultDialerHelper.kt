@@ -73,7 +73,30 @@ object DefaultDialerHelper {
         return if (intent.resolveActivity(context.packageManager) != null) intent else null
     }
 
-    fun createRequestDefaultDialerIntent(context: Context): Intent? {
+    enum class StartupOnboardingStep {
+        ASK_DEFAULT_DIALER,
+        ASK_REQUIRED_PERMISSIONS,
+        SYNC_ONLY
+    }
+
+    fun resolveStartupOnboardingStep(
+        alreadyRanThisLaunch: Boolean,
+        isCallOrAlertLaunch: Boolean,
+        isDefaultDialer: Boolean,
+        hasStartupPromptIntent: Boolean
+    ): StartupOnboardingStep {
+        if (alreadyRanThisLaunch || isCallOrAlertLaunch) return StartupOnboardingStep.SYNC_ONLY
+        return if (!isDefaultDialer && hasStartupPromptIntent) {
+            StartupOnboardingStep.ASK_DEFAULT_DIALER
+        } else {
+            StartupOnboardingStep.ASK_REQUIRED_PERMISSIONS
+        }
+    }
+
+    fun createRequestDefaultDialerIntent(
+        context: Context,
+        allowSettingsFallback: Boolean = true
+    ): Intent? {
         if (isDefaultDialer(context)) return null
         val pm = context.packageManager
 
@@ -96,6 +119,8 @@ object DefaultDialerHelper {
         if (changeDialerIntent.resolveActivity(pm) != null) {
             return changeDialerIntent
         }
+
+        if (!allowSettingsFallback) return null
 
         val defaultAppsIntent = Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS)
         return if (defaultAppsIntent.resolveActivity(pm) != null) {

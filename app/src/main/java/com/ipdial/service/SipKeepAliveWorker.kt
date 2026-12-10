@@ -53,7 +53,7 @@ class SipKeepAliveWorker(
                 isConnected = true
             )
             SipKeepAliveScheduler.scheduleNextAlarm(appContext, interval)
-            SipService.pokeKeepAlive(appContext)
+            SipService.pokeKeepAlive(appContext, fromAllowlistedTrigger = false)
             Result.success()
         } catch (t: Throwable) {
             Log.w("SipKeepAliveWorker", "Watchdog tick error: ${t.message}")

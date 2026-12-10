@@ -91,4 +91,48 @@ class HeaderBalanceResolverTest {
         )
         assertTrue(cleared.isEmpty())
     }
+
+    @Test
+    fun buildSourceGroups_propagatesExpiredSimStatusToGroupsAndItems() {
+        val blExpired = MyBlSession(msisdn = "01911223344", accessToken = "tok", requiresReauth = true)
+        val gpLine = com.ipdial.data.gp.GpLineAccount(
+            id = "gp_01711223344",
+            msisdn = "01711223344",
+            accessToken = "gp_tok",
+            requiresReauth = true
+        )
+        val ckLine = com.ipdial.data.cirkle.CirkleLineAccount(
+            id = "ck_01811223344",
+            msisdn = "01811223344",
+            accessToken = "ck_tok",
+            requiresReauth = false
+        )
+        val ttLine = TeletalkLineAccount(id = "tt-1", msisdn = "01511223344", password = "pw")
+        val ttState = TeletalkLineUiState(lineId = "tt-1", requiresReauth = true)
+        val sip = SipAccount(id = "sip-1", label = "SIP", username = "1001", domain = "pbx.example.com")
+
+        val groups = HeaderBalanceResolver.buildSourceGroups(
+            accounts = listOf(sip),
+            balances = emptyMap(),
+            sipBalanceStates = emptyMap(),
+            myBlSession = blExpired,
+            myBlBalance = null,
+            gpLines = listOf(gpLine),
+            gpStates = emptyMap(),
+            robiLines = emptyList(),
+            robiStates = emptyMap(),
+            cirkleLines = listOf(ckLine),
+            cirkleStates = emptyMap(),
+            teletalkLines = listOf(ttLine),
+            teletalkStates = mapOf("tt-1" to ttState)
+        )
+
+        val expired = HeaderBalanceResolver.expiredSimGroups(groups)
+        assertEquals(listOf("banglalink", "gp:gp_01711223344", "teletalk:tt-1"), expired.map { it.sourceId })
+        assertTrue(expired.all { group -> group.items.all { it.requiresReauth } })
+        assertEquals("banglalink", HeaderBalanceResolver.operatorIdForSource("banglalink"))
+        assertEquals("grameenphone", HeaderBalanceResolver.operatorIdForSource("gp:gp_01711223344"))
+        assertEquals("cirkle", HeaderBalanceResolver.operatorIdForSource("cirkle:ck_01811223344"))
+        assertEquals("teletalk", HeaderBalanceResolver.operatorIdForSource("teletalk:tt-1"))
+    }
 }

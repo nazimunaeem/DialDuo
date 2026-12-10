@@ -36,6 +36,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.VerticalDivider
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -215,8 +216,9 @@ fun HomeScreen(
             onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
         }
 
+        val homeDefaultDialerBannerDismissed by vm.homeDefaultDialerBannerDismissed.collectAsState()
         val hasSipAccount = remember(accounts) { accounts.any { it.isEnabled } }
-        if (!isDefaultDialer) {
+        if (!isDefaultDialer && !homeDefaultDialerBannerDismissed) {
             DefaultDialerBanner(
                 onSetDefault = {
                     val intent = com.ipdial.service.sim.DefaultDialerHelper.createRequestDefaultDialerIntent(context)
@@ -229,7 +231,8 @@ fun HomeScreen(
                     } else {
                         Toast.makeText(context, "Open system Default Apps settings to select DialDuo", Toast.LENGTH_SHORT).show()
                     }
-                }
+                },
+                onDismiss = { vm.dismissHomeDefaultDialerBanner() }
             )
         } else if (!canUseFullScreenIntent) {
             FullScreenIntentPermissionBanner(
@@ -753,17 +756,18 @@ private fun SipSetupBanner(onSetup: () -> Unit) {
 }
 
 @Composable
-private fun DefaultDialerBanner(onSetDefault: () -> Unit) {
-    var dismissed by remember { mutableStateOf(false) }
-    if (dismissed) return
-
+private fun DefaultDialerBanner(
+    onSetDefault: () -> Unit,
+    onDismiss: () -> Unit
+) {
     val isGlass = LocalGlassMode.current != GlassMode.None
     val bannerShape = RoundedCornerShape(14.dp)
     Card(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 12.dp, vertical = 4.dp)
-            .then(if (isGlass) Modifier.glass(bannerShape) else Modifier),
+            .then(if (isGlass) Modifier.glass(bannerShape) else Modifier)
+            .testTag("home_default_dialer_banner"),
         shape = bannerShape,
         colors = CardDefaults.cardColors(
             containerColor = if (isGlass) MaterialTheme.colorScheme.secondary.copy(alpha = 0.08f)
@@ -787,15 +791,17 @@ private fun DefaultDialerBanner(onSetDefault: () -> Unit) {
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
-            TextButton(onClick = {
-                dismissed = true
-                onSetDefault()
-            }) {
+            TextButton(
+                onClick = onSetDefault,
+                modifier = Modifier.testTag("home_default_dialer_set_button")
+            ) {
                 Text("Set Default")
             }
             IconButton(
-                onClick = { dismissed = true },
-                modifier = Modifier.size(32.dp)
+                onClick = onDismiss,
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .testTag("home_default_dialer_close_button")
             ) {
                 Icon(
                     imageVector = Icons.Default.Close,

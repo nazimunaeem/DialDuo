@@ -158,4 +158,23 @@ object SipForegroundPolicy {
         return session.direction == CallDirection.INCOMING &&
             (session.state == CallState.INCOMING || session.state == CallState.EARLY)
     }
+
+    /**
+     * Incoming calls only host inside MainActivity when MainActivity is actively
+     * resumed in the foreground and the screen is unlocked and interactive. If the
+     * user is away, in another app, or the screen is locked/off, incoming calls must
+     * present via CallActivity + heads-up/full-screen notification instead.
+     */
+    fun shouldHostCallInMainActivity(
+        direction: CallDirection,
+        isMainActivityForeground: Boolean,
+        isMainActivityActive: Boolean,
+        isDeviceLockedOrScreenOff: Boolean
+    ): Boolean {
+        if (isDeviceLockedOrScreenOff) return false
+        return when (direction) {
+            CallDirection.INCOMING -> isMainActivityForeground
+            CallDirection.OUTGOING -> isMainActivityActive
+        }
+    }
 }

@@ -326,4 +326,53 @@ class SipForegroundPolicyTest {
             )
         )
     }
+
+    @Test
+    fun shouldHostCallInMainActivity_neverHostsLockedOrPausedIncomingCalls() {
+        // Incoming when MainActivity is resumed and unlocked -> can host in MainActivity
+        assertTrue(
+            SipForegroundPolicy.shouldHostCallInMainActivity(
+                direction = CallDirection.INCOMING,
+                isMainActivityForeground = true,
+                isMainActivityActive = true,
+                isDeviceLockedOrScreenOff = false
+            )
+        )
+        // Incoming when MainActivity is only started/paused (e.g., Recents / overlay / backgrounding) -> must use CallActivity/Heads-up
+        assertFalse(
+            SipForegroundPolicy.shouldHostCallInMainActivity(
+                direction = CallDirection.INCOMING,
+                isMainActivityForeground = false,
+                isMainActivityActive = true,
+                isDeviceLockedOrScreenOff = false
+            )
+        )
+        // Incoming when screen is locked or off -> must wake and launch CallActivity
+        assertFalse(
+            SipForegroundPolicy.shouldHostCallInMainActivity(
+                direction = CallDirection.INCOMING,
+                isMainActivityForeground = true,
+                isMainActivityActive = true,
+                isDeviceLockedOrScreenOff = true
+            )
+        )
+        // Outgoing started while MainActivity active & unlocked -> allowed
+        assertTrue(
+            SipForegroundPolicy.shouldHostCallInMainActivity(
+                direction = CallDirection.OUTGOING,
+                isMainActivityForeground = false,
+                isMainActivityActive = true,
+                isDeviceLockedOrScreenOff = false
+            )
+        )
+        // Outgoing on locked/screen-off device -> use CallActivity
+        assertFalse(
+            SipForegroundPolicy.shouldHostCallInMainActivity(
+                direction = CallDirection.OUTGOING,
+                isMainActivityForeground = true,
+                isMainActivityActive = true,
+                isDeviceLockedOrScreenOff = true
+            )
+        )
+    }
 }

@@ -26,7 +26,13 @@ class SipIncomingCallHandler(
         if (isActive) {
             // Wake up CPU and screen immediately so the incoming call appears over the lock screen
             wakeLockManager?.acquireWakeLockForIncoming()
-            CallPresentationTracker.onCallStarted(session, com.ipdial.AppState.isMainActivityForeground)
+            val hostInMain = SipForegroundPolicy.shouldHostCallInMainActivity(
+                direction = session.direction,
+                isMainActivityForeground = com.ipdial.AppState.isMainActivityForeground,
+                isMainActivityActive = com.ipdial.AppState.isMainActivityActive,
+                isDeviceLockedOrScreenOff = IncomingCallPresentationHelper.isDeviceLockedOrScreenOff(context)
+            )
+            CallPresentationTracker.onCallStarted(session, hostInMain)
             com.ipdial.util.SipLogger.log("SipService", "Incoming call received: ${session.remoteUri}")
             scope.launch {
                 val accountsNow = repo.accounts.first()

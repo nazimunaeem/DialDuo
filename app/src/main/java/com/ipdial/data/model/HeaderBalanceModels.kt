@@ -45,7 +45,8 @@ data class HeaderBalanceOptionItem(
     val fullValue: String,
     val compactValue: String,
     val accentHex: Long,
-    val isSim: Boolean
+    val isSim: Boolean,
+    val requiresReauth: Boolean = false
 )
 
 data class HeaderBalanceSourceGroup(
@@ -55,7 +56,9 @@ data class HeaderBalanceSourceGroup(
     val subtitle: String,
     val accentHex: Long,
     val isSim: Boolean,
-    val items: List<HeaderBalanceOptionItem>
+    val items: List<HeaderBalanceOptionItem>,
+    val requiresReauth: Boolean = false,
+    val rawMsisdn: String = ""
 )
 
 object HeaderBalanceResolver {
@@ -89,6 +92,7 @@ object HeaderBalanceResolver {
                 MyBlBalanceParser.formatMsisdnDisplay(myBlSession.msisdn)
             } else "MyBL"
             val sourceId = "banglalink"
+            val blExpired = myBlSession.requiresReauth
             val mainVal = myBlBalance?.mainBalanceText?.takeIf { it.isNotBlank() } ?: "—"
             val dataVal = myBlBalance?.internetTotalText?.takeIf { it.isNotBlank() } ?: "—"
             val minVal = myBlBalance?.voiceTotalText?.takeIf { it.isNotBlank() } ?: "—"
@@ -101,18 +105,22 @@ object HeaderBalanceResolver {
                     subtitle = number,
                     accentHex = ACCENT_BANGLALINK,
                     isSim = true,
+                    requiresReauth = blExpired,
+                    rawMsisdn = myBlSession.msisdn,
                     items = listOf(
-                        option(sourceId, "Banglalink", "BL", HeaderBalanceMetric.MAIN, mainVal, ACCENT_BANGLALINK, isSim = true),
-                        option(sourceId, "Banglalink", "BL", HeaderBalanceMetric.DATA, dataVal, ACCENT_BANGLALINK, isSim = true),
-                        option(sourceId, "Banglalink", "BL", HeaderBalanceMetric.MIN, minVal, ACCENT_BANGLALINK, isSim = true),
-                        option(sourceId, "Banglalink", "BL", HeaderBalanceMetric.SMS, smsVal, ACCENT_BANGLALINK, isSim = true),
+                        option(sourceId, "Banglalink", "BL", HeaderBalanceMetric.MAIN, mainVal, ACCENT_BANGLALINK, isSim = true, requiresReauth = blExpired),
+                        option(sourceId, "Banglalink", "BL", HeaderBalanceMetric.DATA, dataVal, ACCENT_BANGLALINK, isSim = true, requiresReauth = blExpired),
+                        option(sourceId, "Banglalink", "BL", HeaderBalanceMetric.MIN, minVal, ACCENT_BANGLALINK, isSim = true, requiresReauth = blExpired),
+                        option(sourceId, "Banglalink", "BL", HeaderBalanceMetric.SMS, smsVal, ACCENT_BANGLALINK, isSim = true, requiresReauth = blExpired),
                     )
                 )
             )
         }
 
         gpLines.forEach { line ->
-            val summary = gpStates[line.id]?.summary
+            val state = gpStates[line.id]
+            val summary = state?.summary
+            val gpExpired = (state?.requiresReauth == true) || line.requiresReauth
             val number = GpDashboardParser.formatMsisdnDisplay(line.msisdn)
             val sourceId = "gp:${line.id}"
             add(
@@ -123,11 +131,13 @@ object HeaderBalanceResolver {
                     subtitle = number,
                     accentHex = ACCENT_GP,
                     isSim = true,
+                    requiresReauth = gpExpired,
+                    rawMsisdn = line.msisdn,
                     items = listOf(
-                        option(sourceId, "Grameenphone", "GP", HeaderBalanceMetric.MAIN, summary?.mainBalanceText?.ifBlank { "—" } ?: "—", ACCENT_GP, isSim = true),
-                        option(sourceId, "Grameenphone", "GP", HeaderBalanceMetric.DATA, summary?.internetAvailable?.ifBlank { "—" } ?: "—", ACCENT_GP, isSim = true),
-                        option(sourceId, "Grameenphone", "GP", HeaderBalanceMetric.MIN, summary?.voiceDisplay?.ifBlank { "—" } ?: "—", ACCENT_GP, isSim = true),
-                        option(sourceId, "Grameenphone", "GP", HeaderBalanceMetric.SMS, summary?.smsDisplay?.ifBlank { "—" } ?: "—", ACCENT_GP, isSim = true),
+                        option(sourceId, "Grameenphone", "GP", HeaderBalanceMetric.MAIN, summary?.mainBalanceText?.ifBlank { "—" } ?: "—", ACCENT_GP, isSim = true, requiresReauth = gpExpired),
+                        option(sourceId, "Grameenphone", "GP", HeaderBalanceMetric.DATA, summary?.internetAvailable?.ifBlank { "—" } ?: "—", ACCENT_GP, isSim = true, requiresReauth = gpExpired),
+                        option(sourceId, "Grameenphone", "GP", HeaderBalanceMetric.MIN, summary?.voiceDisplay?.ifBlank { "—" } ?: "—", ACCENT_GP, isSim = true, requiresReauth = gpExpired),
+                        option(sourceId, "Grameenphone", "GP", HeaderBalanceMetric.SMS, summary?.smsDisplay?.ifBlank { "—" } ?: "—", ACCENT_GP, isSim = true, requiresReauth = gpExpired),
                     )
                 )
             )
@@ -136,7 +146,9 @@ object HeaderBalanceResolver {
         // Robi balance temporarily unavailable (OTP verification disabled; codebase preserved)
 
         cirkleLines.forEach { line ->
-            val summary = cirkleStates[line.id]?.summary
+            val state = cirkleStates[line.id]
+            val summary = state?.summary
+            val ckExpired = (state?.requiresReauth == true) || line.requiresReauth
             val number = CirkleBalanceParser.formatMsisdnDisplay(line.msisdn)
             val sourceId = "cirkle:${line.id}"
             add(
@@ -147,18 +159,22 @@ object HeaderBalanceResolver {
                     subtitle = number,
                     accentHex = ACCENT_CIRKLE,
                     isSim = true,
+                    requiresReauth = ckExpired,
+                    rawMsisdn = line.msisdn,
                     items = listOf(
-                        option(sourceId, "Cirkle", "CK", HeaderBalanceMetric.MAIN, summary?.mainBalanceDisplay ?: "—", ACCENT_CIRKLE, isSim = true),
-                        option(sourceId, "Cirkle", "CK", HeaderBalanceMetric.DATA, summary?.internetBalanceDisplay ?: "—", ACCENT_CIRKLE, isSim = true),
-                        option(sourceId, "Cirkle", "CK", HeaderBalanceMetric.MIN, summary?.voiceBalanceDisplay ?: "—", ACCENT_CIRKLE, isSim = true),
-                        option(sourceId, "Cirkle", "CK", HeaderBalanceMetric.SMS, summary?.smsBalanceDisplay ?: "—", ACCENT_CIRKLE, isSim = true),
+                        option(sourceId, "Cirkle", "CK", HeaderBalanceMetric.MAIN, summary?.mainBalanceDisplay ?: "—", ACCENT_CIRKLE, isSim = true, requiresReauth = ckExpired),
+                        option(sourceId, "Cirkle", "CK", HeaderBalanceMetric.DATA, summary?.internetBalanceDisplay ?: "—", ACCENT_CIRKLE, isSim = true, requiresReauth = ckExpired),
+                        option(sourceId, "Cirkle", "CK", HeaderBalanceMetric.MIN, summary?.voiceBalanceDisplay ?: "—", ACCENT_CIRKLE, isSim = true, requiresReauth = ckExpired),
+                        option(sourceId, "Cirkle", "CK", HeaderBalanceMetric.SMS, summary?.smsBalanceDisplay ?: "—", ACCENT_CIRKLE, isSim = true, requiresReauth = ckExpired),
                     )
                 )
             )
         }
 
         teletalkLines.forEach { line ->
-            val summary = teletalkStates[line.id]?.summary
+            val state = teletalkStates[line.id]
+            val summary = state?.summary
+            val ttExpired = state?.requiresReauth == true
             val number = TeletalkHtmlParser.formatMsisdnDisplay(line.msisdn)
             val sourceId = "teletalk:${line.id}"
             val mainVal = summary?.mainBalance?.takeIf { it.isNotBlank() && !it.equals("N/A", ignoreCase = true) } ?: "—"
@@ -171,9 +187,11 @@ object HeaderBalanceResolver {
                     subtitle = number,
                     accentHex = ACCENT_TELETALK,
                     isSim = true,
+                    requiresReauth = ttExpired,
+                    rawMsisdn = line.msisdn,
                     items = listOf(
-                        option(sourceId, "Teletalk", "TT", HeaderBalanceMetric.MAIN, mainVal, ACCENT_TELETALK, isSim = true),
-                        option(sourceId, "Teletalk", "TT", HeaderBalanceMetric.DATA, dataVal, ACCENT_TELETALK, isSim = true),
+                        option(sourceId, "Teletalk", "TT", HeaderBalanceMetric.MAIN, mainVal, ACCENT_TELETALK, isSim = true, requiresReauth = ttExpired),
+                        option(sourceId, "Teletalk", "TT", HeaderBalanceMetric.DATA, dataVal, ACCENT_TELETALK, isSim = true, requiresReauth = ttExpired),
                     )
                 )
             )
@@ -225,7 +243,8 @@ object HeaderBalanceResolver {
         metric: HeaderBalanceMetric,
         fullValue: String,
         accentHex: Long,
-        isSim: Boolean
+        isSim: Boolean,
+        requiresReauth: Boolean = false
     ): HeaderBalanceOptionItem {
         val normalizedFull = fullValue.trim().ifBlank { "—" }
         return HeaderBalanceOptionItem(
@@ -237,8 +256,21 @@ object HeaderBalanceResolver {
             fullValue = normalizedFull,
             compactValue = condenseForHeader(normalizedFull, metric),
             accentHex = accentHex,
-            isSim = isSim
+            isSim = isSim,
+            requiresReauth = requiresReauth
         )
+    }
+
+    fun expiredSimGroups(groups: List<HeaderBalanceSourceGroup>): List<HeaderBalanceSourceGroup> =
+        groups.filter { it.isSim && it.requiresReauth }
+
+    fun operatorIdForSource(sourceId: String): String = when {
+        sourceId == "banglalink" -> "banglalink"
+        sourceId.startsWith("gp:") -> "grameenphone"
+        sourceId.startsWith("cirkle:") -> "cirkle"
+        sourceId.startsWith("teletalk:") -> "teletalk"
+        sourceId.startsWith("robi:") -> "robi"
+        else -> ""
     }
 
     fun defaultFallbackKeys(

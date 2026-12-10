@@ -801,9 +801,17 @@ private fun CallHeader(
                     if (isGlass) {
                         Box(
                             modifier = Modifier
-                                .size(avatarSize + 20.dp)
-                                .blur(18.dp, BlurredEdgeTreatment.Unbounded)
-                                .background(avatarColor.copy(alpha = 0.36f), CircleShape)
+                                .size(avatarSize + 36.dp)
+                                .background(
+                                    brush = Brush.radialGradient(
+                                        colors = listOf(
+                                            avatarColor.copy(alpha = 0.34f),
+                                            avatarColor.copy(alpha = 0.14f),
+                                            Color.Transparent
+                                        )
+                                    ),
+                                    shape = CircleShape
+                                )
                         )
                     }
                     if (isActive) {

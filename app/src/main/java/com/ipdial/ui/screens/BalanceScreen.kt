@@ -154,6 +154,7 @@ fun BalanceScreen(
     val headerSelections by vm.headerBalanceSelections.collectAsState()
     val headerCustomized by vm.headerBalanceCustomized.collectAsState()
     val activeSipAccount by vm.activeAccount.collectAsState()
+    val balanceSupportBannerDismissed by vm.balanceSupportBannerDismissed.collectAsState()
 
     var activeDetailTarget by remember { mutableStateOf<BalanceDetailTarget?>(null) }
     var showHeaderPicker by remember { mutableStateOf(false) }
@@ -487,14 +488,16 @@ fun BalanceScreen(
             }
             }
 
-            SupportKoriBanner(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .navigationBarsPadding()
-                    .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 70.dp)
-                    .minimumInteractiveComponentSize()
-                    .testTag("balance_support_kori_banner")
-            )
+            if (!balanceSupportBannerDismissed) {
+                SupportKoriBanner(
+                    onDismiss = { vm.dismissBalanceSupportBanner() },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .navigationBarsPadding()
+                        .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 70.dp)
+                        .testTag("balance_support_kori_banner")
+                )
+            }
         }
     }
 
@@ -786,6 +789,15 @@ private fun MyBlCompactCard(
                 if (!errorMessage.isNullOrBlank()) {
                     Text(
                         text = "$errorMessage • Tap to re-login",
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                        color = MaterialTheme.colorScheme.error,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.clickable(onClick = onRelogin)
+                    )
+                } else if (session.requiresReauth) {
+                    Text(
+                        text = "Session expired • Tap to re-verify",
                         style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
                         color = MaterialTheme.colorScheme.error,
                         maxLines = 1,

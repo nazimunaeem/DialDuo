@@ -120,6 +120,7 @@ import com.ipdial.ui.screens.home.buildGroupedHomeHistory
 import com.ipdial.ui.screens.home.computeMostCalledContacts
 import com.ipdial.widget.AppWidgetUpdater
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -131,6 +132,7 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
@@ -158,6 +160,8 @@ class SipViewModel @JvmOverloads constructor(
     private val contactsRepo = ContactsRepository(app)
     private val scheduledCallRepo = ScheduledCallRepository(app)
     private val trueNameRepo = TrueNameRepository.getInstance(app)
+    private val mainEagerSharing: SharingStarted =
+        if (callUiOnly) SharingStarted.WhileSubscribed(5_000) else SharingStarted.Eagerly
 
     val trueNameSession: StateFlow<TrueNameSessionState> = trueNameRepo.sessionState
     val trueNameEntries: StateFlow<List<TrueNameEntry>> = trueNameRepo.entries
@@ -176,7 +180,7 @@ class SipViewModel @JvmOverloads constructor(
     val sipBalanceStates: StateFlow<Map<String, SipAccountBalanceState>> = _sipBalanceStates.asStateFlow()
 
     val myBlSession: StateFlow<MyBlSession> = repo.myBlSession
-        .stateIn(viewModelScope, SharingStarted.Eagerly, MyBlSession())
+        .stateIn(viewModelScope, mainEagerSharing, MyBlSession())
 
     private val _myBlBalance = MutableStateFlow<MyBlBalanceSummary?>(null)
     val myBlBalance: StateFlow<MyBlBalanceSummary?> = _myBlBalance.asStateFlow()
@@ -197,7 +201,7 @@ class SipViewModel @JvmOverloads constructor(
     val myBlStatusMessage: StateFlow<String?> = _myBlStatusMessage.asStateFlow()
 
     val cirkleLines: StateFlow<List<CirkleLineAccount>> = repo.cirkleLines
-        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+        .stateIn(viewModelScope, mainEagerSharing, emptyList())
 
     private val _cirkleStates = MutableStateFlow<Map<String, CirkleLineUiState>>(emptyMap())
     val cirkleStates: StateFlow<Map<String, CirkleLineUiState>> = _cirkleStates.asStateFlow()
@@ -218,7 +222,7 @@ class SipViewModel @JvmOverloads constructor(
     val cirkleStatusMessage: StateFlow<String?> = _cirkleStatusMessage.asStateFlow()
 
     val teletalkLines: StateFlow<List<TeletalkLineAccount>> = repo.teletalkLines
-        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+        .stateIn(viewModelScope, mainEagerSharing, emptyList())
 
     private val _teletalkStates = MutableStateFlow<Map<String, TeletalkLineUiState>>(emptyMap())
     val teletalkStates: StateFlow<Map<String, TeletalkLineUiState>> = _teletalkStates.asStateFlow()
@@ -233,7 +237,7 @@ class SipViewModel @JvmOverloads constructor(
     val teletalkStatusMessage: StateFlow<String?> = _teletalkStatusMessage.asStateFlow()
 
     val gpLines: StateFlow<List<GpLineAccount>> = repo.gpLines
-        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+        .stateIn(viewModelScope, mainEagerSharing, emptyList())
 
     private val _gpStates = MutableStateFlow<Map<String, GpLineUiState>>(emptyMap())
     val gpStates: StateFlow<Map<String, GpLineUiState>> = _gpStates.asStateFlow()
@@ -254,7 +258,7 @@ class SipViewModel @JvmOverloads constructor(
     val gpStatusMessage: StateFlow<String?> = _gpStatusMessage.asStateFlow()
 
     val robiLines: StateFlow<List<RobiLineAccount>> = repo.robiLines
-        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+        .stateIn(viewModelScope, mainEagerSharing, emptyList())
 
     private val _robiStates = MutableStateFlow<Map<String, RobiLineUiState>>(emptyMap())
     val robiStates: StateFlow<Map<String, RobiLineUiState>> = _robiStates.asStateFlow()
@@ -282,10 +286,10 @@ class SipViewModel @JvmOverloads constructor(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     val headerBalanceSelections: StateFlow<Set<String>> = repo.headerBalanceSelections
-        .stateIn(viewModelScope, SharingStarted.Eagerly, emptySet())
+        .stateIn(viewModelScope, mainEagerSharing, emptySet())
 
     val headerBalanceCustomized: StateFlow<Boolean> = repo.headerBalanceCustomized
-        .stateIn(viewModelScope, SharingStarted.Eagerly, false)
+        .stateIn(viewModelScope, mainEagerSharing, false)
 
     // Audio device state (SIP side; combined with SimCallManager below)
     private val _sipAudioDeviceMode = MutableStateFlow(AudioDeviceMode.EARPIECE)
@@ -315,6 +319,10 @@ class SipViewModel @JvmOverloads constructor(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), true)
     val disableProximitySensor: StateFlow<Boolean> = repo.disableProximitySensor
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
+    val balanceSupportBannerDismissed: StateFlow<Boolean> = repo.balanceSupportBannerDismissed
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), repo.getBalanceSupportBannerDismissedSync())
+    val homeDefaultDialerBannerDismissed: StateFlow<Boolean> = repo.homeDefaultDialerBannerDismissed
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), repo.getHomeDefaultDialerBannerDismissedSync())
 
     val backupSettings: StateFlow<BackupSettings> = repo.backupSettings
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), BackupSettings())
@@ -329,7 +337,7 @@ class SipViewModel @JvmOverloads constructor(
     val isCallMinimized: StateFlow<Boolean> = _isCallMinimized.asStateFlow()
 
     val accounts: StateFlow<List<SipAccount>> = repo.accounts
-        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+        .stateIn(viewModelScope, mainEagerSharing, emptyList())
 
     val globalRingtone: StateFlow<String?> = repo.globalRingtone
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
@@ -365,10 +373,7 @@ class SipViewModel @JvmOverloads constructor(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), "103.129.202.202")
 
     val lastDialedNumber: StateFlow<String?> = repo.lastDialedNumber
-        .stateIn(viewModelScope, SharingStarted.Eagerly, null)
-
-    val deviceId: StateFlow<String> = repo.deviceId.map { it ?: "" }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), "")
+        .stateIn(viewModelScope, mainEagerSharing, null)
 
     private val _inspection = MutableStateFlow(com.ipdial.data.model.ServerInspection())
     val inspection: StateFlow<com.ipdial.data.model.ServerInspection> = _inspection.asStateFlow()
@@ -379,9 +384,14 @@ class SipViewModel @JvmOverloads constructor(
     private val _searchQuery = MutableStateFlow("")
     val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
 
+    @OptIn(FlowPreview::class)
+    private val debouncedSearchQuery: Flow<String> = _searchQuery
+        .debounce { query -> if (query.isBlank()) 0L else 120L }
+        .distinctUntilChanged()
+
     val favoriteContacts: StateFlow<List<Contact>> = contactsRepo.favoriteContacts
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
-    val groupedContacts: StateFlow<Map<Char, List<Contact>>> = combine(contactsRepo.allContacts, _searchQuery) { list, query ->
+    val groupedContacts: StateFlow<Map<Char, List<Contact>>> = combine(contactsRepo.allContacts, debouncedSearchQuery) { list, query ->
         val filtered = if (query.isBlank()) list else {
             val q = query.trim()
             val digits = q.filter { it.isDigit() }
@@ -391,7 +401,9 @@ class SipViewModel @JvmOverloads constructor(
             }
         }
         filtered.groupBy { it.name.firstOrNull()?.uppercaseChar() ?: '#' }
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
+    }
+        .flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
 
     fun onSearchQueryChanged(q: String) {
         _searchQuery.value = q
@@ -964,30 +976,27 @@ class SipViewModel @JvmOverloads constructor(
         trueNameRepo.lookupIfUnknownForCall(rawHandle)
     }
 
-    val recordingCounter: StateFlow<Int> = repo.recordingCounter
-        .stateIn(viewModelScope, SharingStarted.Eagerly, 0)
-
     val autoRecordEnabled: StateFlow<Boolean> = repo.autoRecordEnabled
-        .stateIn(viewModelScope, SharingStarted.Eagerly, false)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
 
     val globalNoiseCancellation: StateFlow<Boolean> = repo.globalNoiseCancellation
-        .stateIn(viewModelScope, SharingStarted.Eagerly, true)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), true)
 
     val globalEcEnabled: StateFlow<Boolean> = repo.globalEcEnabled
-        .stateIn(viewModelScope, SharingStarted.Eagerly, true)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), true)
     val globalNsEnabled: StateFlow<Boolean> = repo.globalNsEnabled
-        .stateIn(viewModelScope, SharingStarted.Eagerly, true)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), true)
     val globalAgcEnabled: StateFlow<Boolean> = repo.globalAgcEnabled
-        .stateIn(viewModelScope, SharingStarted.Eagerly, true)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), true)
 
     val turnServer: StateFlow<String> = repo.turnServer
-        .stateIn(viewModelScope, SharingStarted.Eagerly, "")
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), "")
     val turnUsername: StateFlow<String> = repo.turnUsername
-        .stateIn(viewModelScope, SharingStarted.Eagerly, "")
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), "")
     val turnPassword: StateFlow<String> = repo.turnPassword
-        .stateIn(viewModelScope, SharingStarted.Eagerly, "")
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), "")
     val turnTransport: StateFlow<TurnTransport> = repo.turnTransport
-        .stateIn(viewModelScope, SharingStarted.Eagerly, TurnTransport.UDP)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), TurnTransport.UDP)
 
     fun setTurnServer(server: String) = viewModelScope.launch { repo.setTurnServer(server) }
     fun setTurnUsername(username: String) = viewModelScope.launch { repo.setTurnUsername(username) }
@@ -1008,6 +1017,8 @@ class SipViewModel @JvmOverloads constructor(
     fun setDialpadBeep(enabled: Boolean) = viewModelScope.launch { repo.setDialpadBeep(enabled) }
     fun setHideDialpadDigits(hidden: Boolean) = viewModelScope.launch { repo.setHideDialpadDigits(hidden) }
     fun setOpenDialpadAtLaunch(enabled: Boolean) = viewModelScope.launch { repo.setOpenDialpadAtLaunch(enabled) }
+    fun dismissBalanceSupportBanner() = viewModelScope.launch { repo.setBalanceSupportBannerDismissed(true) }
+    fun dismissHomeDefaultDialerBanner() = viewModelScope.launch { repo.setHomeDefaultDialerBannerDismissed(true) }
     fun previewDialpadSheetTransparency(transparency: Float?) {
         _dialpadSheetTransparencyOverride.value = transparency?.coerceIn(0f, 1f)
     }
@@ -1045,10 +1056,12 @@ class SipViewModel @JvmOverloads constructor(
     }
 
     fun reapplyGlobalAudioSettings() {
-        val ec = globalEcEnabled.value
-        val ns = globalNsEnabled.value
-        val agc = globalAgcEnabled.value
-        com.ipdial.service.SipEngine.applyGlobalAudioSettings(ec, ns, agc)
+        viewModelScope.launch {
+            val ec = repo.globalEcEnabled.first()
+            val ns = repo.globalNsEnabled.first()
+            val agc = repo.globalAgcEnabled.first()
+            com.ipdial.service.SipEngine.applyGlobalAudioSettings(ec, ns, agc)
+        }
     }
 
     suspend fun clearCallHistory() {
@@ -1182,11 +1195,11 @@ class SipViewModel @JvmOverloads constructor(
         } else {
             enabled.firstOrNull { it.isDefault } ?: enabled.firstOrNull()
         }
-    }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
+    }.stateIn(viewModelScope, mainEagerSharing, null)
 
     val isRegistered: StateFlow<Boolean> = activeAccount.map { acc ->
         acc?.regStatus == RegStatus.REGISTERED
-    }.stateIn(viewModelScope, SharingStarted.Eagerly, false)
+    }.stateIn(viewModelScope, mainEagerSharing, false)
 
     private val _contacts = MutableStateFlow<List<Contact>>(emptyList())
     val contacts: StateFlow<List<Contact>> = _contacts.asStateFlow()
@@ -1228,7 +1241,7 @@ class SipViewModel @JvmOverloads constructor(
     }
 
     private val searchTrueNameIndex: Flow<Map<String, TrueNameEntry>> =
-        combine(_searchQuery, trueNameCacheIndex) { query, index ->
+        combine(debouncedSearchQuery, trueNameCacheIndex) { query, index ->
             if (query.isBlank()) emptyMap() else index
         }.distinctUntilChanged()
 
@@ -1236,7 +1249,7 @@ class SipViewModel @JvmOverloads constructor(
         MutableStateFlow<List<Pair<String, List<LogGroup>>>>(emptyList()).asStateFlow()
     } else {
         combine(
-            combine(callLog, _searchQuery, groupSubsequentCalls) { logs, query, groupSame ->
+            combine(callLog, debouncedSearchQuery, groupSubsequentCalls) { logs, query, groupSame ->
                 Triple(logs, query, groupSame)
             },
             combine(contactLookupMap, searchTrueNameIndex, trueNameSession) { lookup, tnIndex, tnSession ->
@@ -1584,20 +1597,22 @@ class SipViewModel @JvmOverloads constructor(
                         val next = curr.filterKeys { it in activeIds }.toMutableMap()
                         for (line in lines) {
                             val existing = next[line.id]
-                            if (existing?.summary == null && line.lastSummaryJson.isNotBlank()) {
-                                val cachedSummary = GpDashboardParser.summaryFromJson(
+                            val cachedSummary = if (existing?.summary == null && line.lastSummaryJson.isNotBlank()) {
+                                GpDashboardParser.summaryFromJson(
                                     rawJson = line.lastSummaryJson,
                                     fallbackFetchedAtMs = line.lastFetchedAtMs
                                 )
-                                if (cachedSummary != null) {
-                                    next[line.id] = GpLineUiState(
-                                        lineId = line.id,
-                                        isLoading = existing?.isLoading ?: false,
-                                        summary = cachedSummary,
-                                        errorMessage = existing?.errorMessage ?: if (line.requiresReauth) "Session expired" else null,
-                                        requiresReauth = existing?.requiresReauth ?: line.requiresReauth
-                                    )
-                                }
+                            } else {
+                                existing?.summary
+                            }
+                            if (existing == null && (cachedSummary != null || line.requiresReauth)) {
+                                next[line.id] = GpLineUiState(
+                                    lineId = line.id,
+                                    isLoading = false,
+                                    summary = cachedSummary,
+                                    errorMessage = if (line.requiresReauth) "Session expired" else null,
+                                    requiresReauth = line.requiresReauth
+                                )
                             }
                         }
                         next
@@ -3354,6 +3369,15 @@ class SipViewModel @JvmOverloads constructor(
         ) {
             is GpApiResult.Success -> {
                 val auth = result.data
+                _gpStates.update { curr ->
+                    curr + (line.id to GpLineUiState(
+                        lineId = line.id,
+                        isLoading = false,
+                        summary = auth.summary,
+                        errorMessage = null,
+                        requiresReauth = false
+                    ))
+                }
                 val summaryJson = GpDashboardParser.summaryToJson(auth.summary)
                 repo.updateGpBalanceSnapshot(
                     lineId = line.id,
@@ -3365,23 +3389,9 @@ class SipViewModel @JvmOverloads constructor(
                     cachedConnectionType = auth.summary.connectionType
                 )
                 AppWidgetUpdater.refreshBalanceWidgets(getApplication())
-                _gpStates.update { curr ->
-                    curr + (line.id to GpLineUiState(
-                        lineId = line.id,
-                        isLoading = false,
-                        summary = auth.summary,
-                        errorMessage = null,
-                        requiresReauth = false
-                    ))
-                }
             }
             is GpApiResult.Failure -> {
-                repo.updateGpSessionStatus(
-                    lineId = line.id,
-                    updatedSessionCookie = result.updatedSessionCookie,
-                    sessionExpiresAtMs = result.sessionExpiresAtMs,
-                    requiresReauth = if (result.isUnauthorized) true else null
-                )
+                val effectiveReauth = result.isUnauthorized || line.requiresReauth
                 _gpStates.update { curr ->
                     val prev = curr[line.id]
                     curr + (line.id to GpLineUiState(
@@ -3389,9 +3399,15 @@ class SipViewModel @JvmOverloads constructor(
                         isLoading = false,
                         summary = prev?.summary,
                         errorMessage = result.message,
-                        requiresReauth = result.isUnauthorized
+                        requiresReauth = effectiveReauth
                     ))
                 }
+                repo.updateGpSessionStatus(
+                    lineId = line.id,
+                    updatedSessionCookie = result.updatedSessionCookie,
+                    sessionExpiresAtMs = result.sessionExpiresAtMs,
+                    requiresReauth = if (result.isUnauthorized) true else null
+                )
             }
         }
     }
@@ -3756,6 +3772,9 @@ class SipViewModel @JvmOverloads constructor(
             }
             is MyBlApiResult.Failure -> {
                 _myBlError.value = result.message
+                if (result.isUnauthorized) {
+                    repo.updateMyBlRequiresReauth(true)
+                }
             }
         }
     }

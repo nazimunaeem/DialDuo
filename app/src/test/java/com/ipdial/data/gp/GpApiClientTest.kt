@@ -17,7 +17,7 @@ class GpApiClientTest {
 
     @Test
     fun fullOtpAndRefreshFlow_sendsExpectedHeadersCookiesAndParsesDashboard() = runBlocking {
-        val recordedRequests = mutableListOf<Pair<GpHttpRequest, Map<String, String>>>()
+        val recordedRequests = java.util.Collections.synchronizedList(mutableListOf<Pair<GpHttpRequest, Map<String, String>>>())
 
         GpApiClient.transport = object : GpHttpTransport {
             override fun execute(
@@ -128,5 +128,37 @@ class GpApiClientTest {
         val fail = res as GpApiResult.Failure
         assertTrue(fail.isUnauthorized)
         assertEquals(401, fail.httpCode)
+    }
+
+    @Test
+    fun refreshLine_skipsAccountLookupWhenPreviouslyFetchedEvenWithoutTitleOrType() = runBlocking {
+        val urls = mutableListOf<String>()
+        GpApiClient.transport = object : GpHttpTransport {
+            override fun execute(
+                request: GpHttpRequest,
+                sessionCookies: MutableMap<String, String>
+            ): GpHttpResponse {
+                urls.add(request.url)
+                return GpHttpResponse.Response(
+                    code = 200,
+                    finalUrl = request.url,
+                    body = """<script id="__NEXT_DATA__">{"props":{"pageProps":{"dashboard_basic_data":{"balance":15.0,"int_available":"1 GB","voice_available":20,"sms_available":5}}}}</script>"""
+                )
+            }
+        }
+
+        val res = GpApiClient.refreshLine(
+            line = GpLineAccount(
+                id = "gp_01712345678",
+                msisdn = "01712345678",
+                accessToken = "gp_jwt",
+                lastFetchedAtMs = 1_700_000_000_000L
+            ),
+            allowTimeoutRetry = false,
+            skipAccountLookupIfCached = true
+        )
+
+        assertTrue(res is GpApiResult.Success)
+        assertEquals(listOf(DEFAULT_GP_DASHBOARD_URL), urls)
     }
 }
