@@ -1,5 +1,12 @@
 # DialDuo Release Notes
 
+## v2.1.2
+
+### Highlights
+- **Glass Themes & Dialpad Polish**: Set **Auto Glass** as the default theme, added high-contrast frosted backdrops for dialpad digits and controls over background content, and enabled 0% transparency (fully opaque) dialpad sheets.
+- **Calling, Volume Silence & Notifications**: Volume Up/Down/Mute buttons now immediately silence incoming ringing and vibration for SIP and SIM calls without changing ringtone volume or re-ringing, and duplicate missed-call notifications for SIM calls were removed so only system Call Management notifies.
+- **Caller History & Header Balances**: Highlighted TrueName-resolved entries with TrueName accent borders in Call History, simplified expired-SIM badges in the top balance header, and improved session persistence and automated release builds.
+
 ## v2.1.1
 
 ### Highlights

@@ -96,6 +96,7 @@ object MockIncomingCallManager {
             activeCallStartTime = 0L
         }
 
+        silencedCallId = -1
         ensureRingtonePlayer(appContext).playRingtone()
 
         ringTimeoutJob = scope.launch {
@@ -186,7 +187,12 @@ object MockIncomingCallManager {
         _callSession.value = null
     }
 
+    @Volatile private var silencedCallId: Int = -1
+
+    fun isRingerPlaying(): Boolean = ringtonePlayer?.isRingingOrVibrating == true
+
     fun silenceRinger() {
+        _callSession.value?.callId?.let { silencedCallId = it }
         ringtonePlayer?.stopRingtone()
     }
 

@@ -218,7 +218,21 @@ class SipService : Service() {
             } catch (_: Throwable) {}
         }
 
+        @Volatile private var activeInstance: SipService? = null
+        @Volatile private var silencedCallId: Int = -1
+
+        fun isRingerPlaying(): Boolean = activeInstance?.isRingerActiveInternal() == true
+
         fun silenceRinger(context: Context) {
+            SipEngine.callSession.value
+                ?.takeIf { CallVolumePolicy.isIncomingRinging(it) }
+                ?.callId
+                ?.let { silencedCallId = it }
+            val instance = activeInstance
+            if (instance != null) {
+                instance.silenceRingerImmediate()
+                return
+            }
             val intent = Intent(context, SipService::class.java).apply {
                 action = ACTION_SILENCE_RINGER
             }
@@ -372,8 +386,22 @@ class SipService : Service() {
         }
     }
 
+    private fun isRingerActiveInternal(): Boolean =
+        ::ringtonePlayer.isInitialized && ringtonePlayer.isRingingOrVibrating
+
+    private fun silenceRingerImmediate() {
+        SipEngine.callSession.value
+            ?.takeIf { CallVolumePolicy.isIncomingRinging(it) }
+            ?.callId
+            ?.let { silencedCallId = it }
+        if (::ringtonePlayer.isInitialized) {
+            ringtonePlayer.stopRingtone()
+        }
+    }
+
     override fun onCreate() {
         super.onCreate()
+        activeInstance = this
 
         // Must call startForeground() before anything else. The service is started
         // via startForegroundService(), and if we stopSelf() (e.g. missing mic
@@ -884,10 +912,8 @@ class SipService : Service() {
             }
             ACTION_SILENCE_RINGER -> {
                 Log.d("SipService", "ACTION_SILENCE_RINGER: silencing ringtone and vibration")
-                if (::ringtonePlayer.isInitialized) {
-                    ringtonePlayer.stopRingtone()
-                }
-                com.ipdial.service.sim.SimCallManager.silenceRinger()
+                silenceRingerImmediate()
+                com.ipdial.service.sim.SimCallManager.silenceRinger(this)
             }
             ACTION_SET_AUDIO_DEVICE -> {
                 val mode = intent.getStringExtra("mode") ?: AudioDeviceMode.EARPIECE.name
@@ -1510,6 +1536,7 @@ class SipService : Service() {
                     lastSession = null
                     autoRecordedCallId = -1
                     vibratedForCallId = -1
+                    silencedCallId = -1
 
                     syncForegroundNotificationAndType(null, force = true)
                 } else {
@@ -1541,7 +1568,9 @@ class SipService : Service() {
                             if (audioManager.mode != AudioManager.MODE_NORMAL) {
                                 audioManager.mode = AudioManager.MODE_NORMAL
                             }
-                            ringtonePlayer.playRingtone()
+                            if (silencedCallId != session.callId) {
+                                ringtonePlayer.playRingtone()
+                            }
                             wakeLockManager.acquireWakeLockForIncoming()
                             wakeLockManager.acquireCallWakeLocks(
                                 acquireWifi = SipForegroundPolicy.shouldAcquireCallWifiLock(session)
@@ -1562,6 +1591,9 @@ class SipService : Service() {
                                 audioManager.mode = AudioManager.MODE_IN_COMMUNICATION
                             }
                             audioManager.isMicrophoneMute = session.isMuted
+                            if (silencedCallId == session.callId) {
+                                silencedCallId = -1
+                            }
                             ringtonePlayer.stopRingtone()
 
                             if (vibratedForCallId != session.callId && !SipEngine.isDndActive()) {
@@ -1607,6 +1639,9 @@ class SipService : Service() {
                             IncomingCallPresentationHelper.launchCallActivityIfPolicyAllows(this@SipService, session)
                         }
                         CallState.DISCONNECTED, CallState.IDLE -> {
+                            if (silencedCallId == session.callId) {
+                                silencedCallId = -1
+                            }
                             ringtonePlayer.stopRingtone()
                             stopCallWakeLockRenewal()
                             wakeLockManager.releaseCallWakeLocks()
@@ -1847,6 +1882,9 @@ class SipService : Service() {
     }
 
     override fun onDestroy() {
+        if (activeInstance === this) {
+            activeInstance = null
+        }
         isForegroundRunning = false
         deferForegroundJob?.cancel()
         deferForegroundJob = null

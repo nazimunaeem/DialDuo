@@ -2,11 +2,14 @@ package com.ipdial.service
 
 import android.media.AudioManager
 import android.os.Build
+import android.view.KeyEvent
 import com.ipdial.data.model.AudioDeviceMode
 import com.ipdial.data.model.CallDirection
 import com.ipdial.data.model.CallSession
 import com.ipdial.data.model.CallState
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class CallVolumePolicyTest {
@@ -65,6 +68,46 @@ class CallVolumePolicyTest {
                 session = confirmed,
                 audioDeviceMode = AudioDeviceMode.BLUETOOTH,
                 sdkInt = Build.VERSION_CODES.S
+            )
+        )
+    }
+
+    @Test
+    fun volumeKeysSilenceIncomingRingingCallsWithoutHijackingActiveVoiceVolume() {
+        assertTrue(CallVolumePolicy.isVolumeKey(KeyEvent.KEYCODE_VOLUME_UP))
+        assertTrue(CallVolumePolicy.isVolumeKey(KeyEvent.KEYCODE_VOLUME_DOWN))
+        assertTrue(CallVolumePolicy.isVolumeKey(KeyEvent.KEYCODE_VOLUME_MUTE))
+        assertFalse(CallVolumePolicy.isVolumeKey(KeyEvent.KEYCODE_BACK))
+
+        val incoming = CallSession(direction = CallDirection.INCOMING, state = CallState.INCOMING)
+        val active = CallSession(direction = CallDirection.INCOMING, state = CallState.CONFIRMED)
+
+        assertTrue(
+            CallVolumePolicy.shouldSilenceRingerOnVolumeKey(
+                primarySession = incoming,
+                candidateSessions = listOf(incoming),
+                isRingerPlaying = true
+            )
+        )
+        assertTrue(
+            CallVolumePolicy.shouldSilenceRingerOnVolumeKey(
+                primarySession = incoming,
+                candidateSessions = listOf(incoming),
+                isRingerPlaying = false
+            )
+        )
+        assertFalse(
+            CallVolumePolicy.shouldSilenceRingerOnVolumeKey(
+                primarySession = active,
+                candidateSessions = listOf(active, incoming),
+                isRingerPlaying = false
+            )
+        )
+        assertTrue(
+            CallVolumePolicy.shouldSilenceRingerOnVolumeKey(
+                primarySession = active,
+                candidateSessions = listOf(active),
+                isRingerPlaying = true
             )
         )
     }

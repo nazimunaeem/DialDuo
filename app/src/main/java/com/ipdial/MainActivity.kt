@@ -254,6 +254,7 @@ class MainActivity : ComponentActivity() {
     private val callOverlayShowTick = mutableIntStateOf(0)
     private val callOverlayDialpadTick = mutableIntStateOf(0)
     private var initialCallOverlayDialpad = false
+    private var volumeSilenceConsumed = false
 
     private fun requestTabNavigation(route: String) {
         val nextTick = (pendingTabNavRequest.value?.second ?: 0) + 1
@@ -355,20 +356,44 @@ class MainActivity : ComponentActivity() {
         super.onDestroy()
     }
 
-    override fun onKeyDown(keyCode: Int, event: android.view.KeyEvent): Boolean {
-        if (keyCode == android.view.KeyEvent.KEYCODE_VOLUME_UP ||
-            keyCode == android.view.KeyEvent.KEYCODE_VOLUME_DOWN ||
-            keyCode == android.view.KeyEvent.KEYCODE_VOLUME_MUTE
-        ) {
-            val session = currentLiveSession()
-            if (CallVolumePolicy.isIncomingRinging(session)) {
-                // Silencing the ringtone on volume button press is standard for incoming calls
-                com.ipdial.service.SipService.silenceRinger(this)
-                com.ipdial.service.sim.SimCallManager.silenceRinger()
-                com.ipdial.service.MockIncomingCallManager.silenceRinger()
+    override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
+        if (CallVolumePolicy.isVolumeKey(event.keyCode)) {
+            val primary = currentLiveSession()
+            val candidates = listOf(
+                com.ipdial.service.SipEngine.callSession.value,
+                com.ipdial.service.sim.SimCallManager.callSession.value,
+                com.ipdial.service.MockIncomingCallManager.callSession.value,
+                vm.callSession.value
+            )
+            val ringerPlaying = com.ipdial.service.SipService.isRingerPlaying() ||
+                com.ipdial.service.sim.SimCallManager.isRingerPlaying() ||
+                com.ipdial.service.MockIncomingCallManager.isRingerPlaying()
+            val shouldSilence = CallVolumePolicy.shouldSilenceRingerOnVolumeKey(
+                primarySession = primary,
+                candidateSessions = candidates,
+                isRingerPlaying = ringerPlaying
+            )
+            when (event.action) {
+                android.view.KeyEvent.ACTION_DOWN -> {
+                    if (shouldSilence) {
+                        volumeSilenceConsumed = true
+                        if (event.repeatCount == 0) {
+                            com.ipdial.service.SipService.silenceRinger(this)
+                            com.ipdial.service.sim.SimCallManager.silenceRinger(this)
+                            com.ipdial.service.MockIncomingCallManager.silenceRinger()
+                        }
+                        return true
+                    }
+                }
+                android.view.KeyEvent.ACTION_UP -> {
+                    if (volumeSilenceConsumed || shouldSilence) {
+                        volumeSilenceConsumed = false
+                        return true
+                    }
+                }
             }
         }
-        return super.onKeyDown(keyCode, event)
+        return super.dispatchKeyEvent(event)
     }
 
     private fun isBluetoothScoActive(): Boolean =

@@ -24,10 +24,14 @@ class SipRingtonePlayer(
 
     private var ringtone: Ringtone? = null
     private var mediaPlayer: android.media.MediaPlayer? = null
-    private var isPlayingRingtone = false
+    @Volatile private var isPlayingRingtone = false
+    @Volatile private var isVibrating = false
     private var ringtoneJob: Job? = null
     private var ringtoneWakeLock: PowerManager.WakeLock? = null
     private var vibrator: Vibrator? = null
+
+    val isRingingOrVibrating: Boolean
+        get() = isPlayingRingtone || isVibrating || ringtone?.isPlaying == true || mediaPlayer?.isPlaying == true
 
     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
 
@@ -133,7 +137,8 @@ class SipRingtonePlayer(
                         ringerMode == AudioManager.RINGER_MODE_VIBRATE ||
                             (vibrateEnabled && ringerMode != AudioManager.RINGER_MODE_SILENT)
                         )
-                    if (shouldVibrate) {
+                    if (shouldVibrate && isPlayingRingtone) {
+                        isVibrating = true
                         val effect = VibrationEffect.createWaveform(longArrayOf(0, 800, 600), 0)
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                             vibrator?.vibrate(
@@ -184,6 +189,7 @@ class SipRingtonePlayer(
         ringtoneJob?.cancel()
         ringtoneJob = null
         isPlayingRingtone = false
+        isVibrating = false
         try {
             ringtoneWakeLock?.let { if (it.isHeld) it.release() }
         } catch (_: Throwable) {}

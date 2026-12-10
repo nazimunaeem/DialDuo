@@ -261,7 +261,7 @@ fun TopBarBalanceChip(
                                 modifier = Modifier.size(14.dp)
                             )
                             Text(
-                                text = "$tags Re-verify",
+                                text = if (tags.isNotBlank()) "$tags !" else "!",
                                 style = MaterialTheme.typography.labelMedium.copy(
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 11.sp
@@ -346,7 +346,7 @@ fun TopBarBalanceChip(
                                 val badgeLabel = if (hiddenExpiredGroups.isNotEmpty()) {
                                     hiddenExpiredGroups.map { it.shortTag }.distinct().joinToString("/") + " !"
                                 } else {
-                                    "Re-verify"
+                                    null
                                 }
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
@@ -364,15 +364,17 @@ fun TopBarBalanceChip(
                                         tint = DotRed,
                                         modifier = Modifier.size(11.dp)
                                     )
-                                    Text(
-                                        text = badgeLabel,
-                                        style = MaterialTheme.typography.labelSmall.copy(
-                                            fontWeight = FontWeight.ExtraBold,
-                                            fontSize = 9.sp
-                                        ),
-                                        color = DotRed,
-                                        maxLines = 1
-                                    )
+                                    if (badgeLabel != null) {
+                                        Text(
+                                            text = badgeLabel,
+                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                fontWeight = FontWeight.ExtraBold,
+                                                fontSize = 9.sp
+                                            ),
+                                            color = DotRed,
+                                            maxLines = 1
+                                        )
+                                    }
                                 }
                             }
                         }

@@ -2,6 +2,7 @@ package com.ipdial.service
 
 import android.media.AudioManager
 import android.os.Build
+import android.view.KeyEvent
 import com.ipdial.data.model.AudioDeviceMode
 import com.ipdial.data.model.CallDirection
 import com.ipdial.data.model.CallSession
@@ -9,7 +10,8 @@ import com.ipdial.data.model.CallState
 
 /**
  * Pure, JVM-testable rules for mapping active call state and audio output route
- * to the Android hardware volume stream (`volumeControlStream`).
+ * to the Android hardware volume stream (`volumeControlStream`) and volume-button
+ * ringer silencing.
  */
 object CallVolumePolicy {
 
@@ -20,6 +22,22 @@ object CallVolumePolicy {
         session != null &&
             session.direction == CallDirection.INCOMING &&
             (session.state == CallState.INCOMING || session.state == CallState.EARLY)
+
+    fun isVolumeKey(keyCode: Int): Boolean =
+        keyCode == KeyEvent.KEYCODE_VOLUME_UP ||
+            keyCode == KeyEvent.KEYCODE_VOLUME_DOWN ||
+            keyCode == KeyEvent.KEYCODE_VOLUME_MUTE
+
+    fun shouldSilenceRingerOnVolumeKey(
+        primarySession: CallSession?,
+        candidateSessions: List<CallSession?> = listOf(primarySession),
+        isRingerPlaying: Boolean = false
+    ): Boolean {
+        if (isIncomingRinging(primarySession)) return true
+        if (isRingerPlaying) return true
+        val hasConfirmed = candidateSessions.any { it != null && it.state == CallState.CONFIRMED }
+        return !hasConfirmed && candidateSessions.any { isIncomingRinging(it) }
+    }
 
     fun resolveVolumeControlStream(
         session: CallSession?,

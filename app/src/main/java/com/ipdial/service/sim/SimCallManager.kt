@@ -48,7 +48,6 @@ import com.ipdial.service.activeCallStartTime
 import com.ipdial.service.cancelIncomingNotification
 import com.ipdial.service.createNotificationChannels
 import com.ipdial.service.showCallNotificationStatic
-import com.ipdial.service.showMissedCallNotification
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -92,6 +91,7 @@ object SimCallManager {
 
     @Volatile private var inCallService: InCallService? = null
     private val trackedCalls = ConcurrentHashMap<Call, TrackedSimCall>()
+    private val silencedCallIds = ConcurrentHashMap.newKeySet<Int>()
     @Volatile private var ringtonePlayer: SipRingtonePlayer? = null
     @Volatile private var wakeLockManager: SipWakeLockManager? = null
     @Volatile private var appContext: Context? = null
@@ -455,7 +455,9 @@ object SimCallManager {
                 } else {
                     _pendingAccountSelection.value = null
                     getOrCreateWakeLockManager(ctx).acquireWakeLockForIncoming()
-                    ringtonePlayer?.playRingtone()
+                    if (tracked.callId !in silencedCallIds) {
+                        ringtonePlayer?.playRingtone()
+                    }
                     if (currentSession != null) {
                         if (IncomingCallPresentationHelper.shouldPresentIncomingOverLockScreen(AppState.isForeground, ctx)) {
                             showCallNotificationStatic(ctx, currentSession.remoteDisplayName, currentSession.callId)
@@ -486,6 +488,7 @@ object SimCallManager {
             }
             Call.STATE_DISCONNECTED,
             Call.STATE_DISCONNECTING -> {
+                silencedCallIds.remove(tracked.callId)
                 if (!hasWaiting) ringtonePlayer?.stopRingtone()
                 if (!otherCallsLive) {
                     _pendingAccountSelection.value = null
@@ -509,6 +512,7 @@ object SimCallManager {
                                     try { entry.call.unregisterCallback(entry.callback) } catch (_: Throwable) {}
                                 }
                                 trackedCalls.clear()
+                                silencedCallIds.clear()
                                 _simConferenceState.value = ConferenceUiState()
                                 _callSession.value = null
                                 resetAudioState()
@@ -529,6 +533,7 @@ object SimCallManager {
         val ctx = service.applicationContext
         val tracked = trackedCalls.remove(call)
         if (tracked != null) {
+            silencedCallIds.remove(tracked.callId)
             try { call.unregisterCallback(tracked.callback) } catch (_: Throwable) {}
             persistCallLogIfNeeded(ctx, tracked, call)
         }
@@ -1038,9 +1043,6 @@ object SimCallManager {
         scope.launch {
             try {
                 CallLogRepository.getInstance(ctx).insert(entry)
-                if (missed) {
-                    showMissedCallNotification(ctx, displayName, number)
-                }
             } catch (e: Exception) {
                 Log.e(TAG, "Failed to persist SIM call log: ${e.message}")
             }
@@ -1409,8 +1411,22 @@ object SimCallManager {
         }
     }
 
-    fun silenceRinger() {
+    fun isRingerPlaying(): Boolean = ringtonePlayer?.isRingingOrVibrating == true
+
+    @SuppressLint("MissingPermission")
+    fun silenceRinger(context: Context? = null) {
+        trackedCalls.values
+            .filter { it.call.state == Call.STATE_RINGING }
+            .forEach { silencedCallIds.add(it.callId) }
         ringtonePlayer?.stopRingtone()
+        val ctx = context?.applicationContext ?: appContext ?: return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && DefaultDialerHelper.isDefaultDialer(ctx)) {
+            try {
+                val tm = ctx.getSystemService(Context.TELECOM_SERVICE) as? TelecomManager
+                @Suppress("DEPRECATION")
+                tm?.silenceRinger()
+            } catch (_: Throwable) {}
+        }
     }
 
     private fun playInCallWaitingBeep() {

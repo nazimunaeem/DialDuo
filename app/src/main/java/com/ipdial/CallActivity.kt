@@ -73,6 +73,7 @@ class CallActivity : ComponentActivity() {
     private var latchedStartedFromAppUi = false
     private var latchedUserLeftMidCall = false
     private var latchedCallKey: String? = null
+    private var volumeSilenceConsumed = false
 
     private fun isSameCallOriginGroup(oldKey: String?, newKey: String, session: CallSession): Boolean {
         if (oldKey == null || oldKey == newKey) return true
@@ -305,19 +306,44 @@ class CallActivity : ComponentActivity() {
         super.onDestroy()
     }
 
-    override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
-        if (keyCode == KeyEvent.KEYCODE_VOLUME_UP ||
-            keyCode == KeyEvent.KEYCODE_VOLUME_DOWN ||
-            keyCode == KeyEvent.KEYCODE_VOLUME_MUTE
-        ) {
-            val session = currentLiveSession()
-            if (CallVolumePolicy.isIncomingRinging(session)) {
-                SipService.silenceRinger(this)
-                SimCallManager.silenceRinger()
-                MockIncomingCallManager.silenceRinger()
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (CallVolumePolicy.isVolumeKey(event.keyCode)) {
+            val primary = currentLiveSession()
+            val candidates = listOf(
+                SipEngine.callSession.value,
+                SimCallManager.callSession.value,
+                MockIncomingCallManager.callSession.value,
+                vm.callSession.value
+            )
+            val ringerPlaying = SipService.isRingerPlaying() ||
+                SimCallManager.isRingerPlaying() ||
+                MockIncomingCallManager.isRingerPlaying()
+            val shouldSilence = CallVolumePolicy.shouldSilenceRingerOnVolumeKey(
+                primarySession = primary,
+                candidateSessions = candidates,
+                isRingerPlaying = ringerPlaying
+            )
+            when (event.action) {
+                KeyEvent.ACTION_DOWN -> {
+                    if (shouldSilence) {
+                        volumeSilenceConsumed = true
+                        if (event.repeatCount == 0) {
+                            SipService.silenceRinger(this)
+                            SimCallManager.silenceRinger(this)
+                            MockIncomingCallManager.silenceRinger()
+                        }
+                        return true
+                    }
+                }
+                KeyEvent.ACTION_UP -> {
+                    if (volumeSilenceConsumed || shouldSilence) {
+                        volumeSilenceConsumed = false
+                        return true
+                    }
+                }
             }
         }
-        return super.onKeyDown(keyCode, event)
+        return super.dispatchKeyEvent(event)
     }
 
     private fun handleCallIntent(intent: Intent?) {
