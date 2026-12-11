@@ -940,6 +940,22 @@ fun SettingsScreen(
                     onClick = { vm.setAutoRecord(context, !autoRecordEnabled) }
                 )
             }
+            item {
+                val recordingAnnouncementEnabled by vm.recordingAnnouncementEnabled.collectAsState()
+                SettingsRow(
+                    icon = Icons.Default.RecordVoiceOver,
+                    title = "Recording Start Voice",
+                    subtitle = "Play \"This call is now being recorded\" so everyone on the call hears it",
+                    trailing = {
+                        Switch(
+                            checked = recordingAnnouncementEnabled,
+                            onCheckedChange = { vm.setRecordingAnnouncementEnabled(it) },
+                            modifier = Modifier.testTag("recording_announcement_switch")
+                        )
+                    },
+                    onClick = { vm.setRecordingAnnouncementEnabled(!recordingAnnouncementEnabled) }
+                )
+            }
 
             // ── Appearance ──
             stickyHeader { SettingsSection("Appearance") }

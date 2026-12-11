@@ -278,7 +278,18 @@ object SipEngine {
     // pjsipLock (see startRecording/stopRecording) to prevent double-delete.
     @Volatile
     internal var recorder: org.pjsip.pjsua2.AudioMediaRecorder? = null
+    @Volatile
+    internal var pendingRecordingFilePath: String? = null
+    @Volatile
+    internal var recordingAnnouncementEnabled: Boolean = true
+    @Volatile
+    private var announcementPlayer: org.pjsip.pjsua2.AudioMediaPlayer? = null
+    private val announcementToken = java.util.concurrent.atomic.AtomicLong(0L)
+    private val recordingEpoch = java.util.concurrent.atomic.AtomicLong(0L)
     private var logWriter: LogWriter? = null
+
+    internal fun getAccountDisplayName(accountId: String): String =
+        accountConfigs[accountId]?.displayName.orEmpty()
 
     @Volatile private var _dndActive = false
     fun setDndActive(active: Boolean) { _dndActive = active }
@@ -446,6 +457,7 @@ object SipEngine {
         val gen = synchronized(threadLock) { ++engineGeneration }
         initCallCount++
         appContext = context.applicationContext
+        RecordingAnnouncementManager.prepareAsync(context)
         val callId = initCallCount
         @Suppress("DEPRECATION")
         val threadInfo = "${Thread.currentThread().name}[${Thread.currentThread().id}]"
@@ -472,6 +484,7 @@ object SipEngine {
         val gen = synchronized(threadLock) { ++engineGeneration }
         initCallCount++
         appContext = context.applicationContext
+        RecordingAnnouncementManager.prepareAsync(context)
         val callId = initCallCount
         @Suppress("DEPRECATION")
         val threadInfo = "${Thread.currentThread().name}[${Thread.currentThread().id}]"
@@ -1131,35 +1144,84 @@ object SipEngine {
         runOnPjsipThread {
             registerCurrentThreadEx()
             synchronized(pjsipLock) {
-                if (recorder != null) {
-                    log("startRecording: already recording, stopping first.")
-                    stopRecordingLocked()
+                startRecordingLocked(filePath)
+            }
+        }
+    }
+
+    /** Must be called with [pjsipLock] held on the PJSIP thread. */
+    private fun startRecordingLocked(filePath: String) {
+        pendingRecordingFilePath = null
+        if (recorder != null) {
+            log("startRecording: already recording, stopping first.")
+            stopRecordingLocked()
+        }
+
+        try {
+            val rec = AudioMediaRecorder()
+            rec.createRecorder(filePath)
+            recorder = rec
+            log("startRecording: recorder created for $filePath")
+
+            // If a call is already active and confirmed, connect its media now.
+            // (New/reconnected media will also connect via rebuildConferenceAudioBridgeLocked).
+            connectRecordingMedia()
+            sipLegs.keys.toList().forEach { cid ->
+                sipLegs[cid]?.let { sipLegs[cid] = it.copy(isRecordingPending = false, isRecording = true) }
+            }
+            syncSipState()
+            val recEpoch = recordingEpoch.incrementAndGet()
+            if (recordingAnnouncementEnabled) {
+                scheduleRecordingAnnouncement(recEpoch)
+            }
+        } catch (e: Throwable) {
+            log("startRecording failed: ${e.message}", true)
+            recorder = null
+            sipLegs.keys.toList().forEach { cid ->
+                sipLegs[cid]?.let { sipLegs[cid] = it.copy(isRecordingPending = false, isRecording = false) }
+            }
+            _callSession.value = _callSession.value?.copy(isRecording = false, isRecordingPending = false)
+            syncSipState()
+        }
+    }
+
+    /**
+     * Marks recording as pending while dialing/ringing and begins writing audio
+     * as soon as the call reaches CONFIRMED (or immediately if already CONFIRMED).
+     */
+    fun startRecordingWhenActive(filePath: String) {
+        runOnPjsipThread {
+            registerCurrentThreadEx()
+            synchronized(pjsipLock) {
+                val hasConfirmedLeg = sipLegs.values.any {
+                    it.state == CallState.CONFIRMED && !it.isOnHold
                 }
-
-                try {
-                    val rec = AudioMediaRecorder()
-                    rec.createRecorder(filePath)
-                    recorder = rec
-                    log("startRecording: recorder created for $filePath")
-
-                    // If a call is already active and confirmed, connect its media now.
-                    // (New calls will connect in onCallMediaState).
-                    connectRecordingMedia()
-                } catch (e: Throwable) {
-                    log("startRecording failed: ${e.message}", true)
-                    recorder = null
-                    _callSession.value = _callSession.value?.copy(isRecording = false, isRecordingPending = false)
+                if (hasConfirmedLeg) {
+                    startRecordingLocked(filePath)
+                } else {
+                    pendingRecordingFilePath = filePath
+                    sipLegs.keys.toList().forEach { cid ->
+                        sipLegs[cid]?.let { sipLegs[cid] = it.copy(isRecordingPending = true) }
+                    }
+                    syncSipState()
                 }
             }
         }
     }
 
-    /**
-     * Starts recording now so that as soon as the outgoing call is received
-     * and its media becomes active, onCallMediaState bridges it into the
-     * recorder without any UI involvement.
-     */
-    fun startRecordingWhenActive(filePath: String) = startRecording(filePath)
+    /** Starts a queued pre-connect recording once a SIP call becomes CONFIRMED. */
+    internal fun activatePendingRecordingIfAny() {
+        if (pendingRecordingFilePath == null) return
+        runOnPjsipThread {
+            registerCurrentThreadEx()
+            synchronized(pjsipLock) {
+                val pendingPath = pendingRecordingFilePath ?: return@runOnPjsipThread
+                if (recorder == null && sipLegs.values.any { it.state == CallState.CONFIRMED }) {
+                    startRecordingLocked(pendingPath)
+                }
+            }
+        }
+    }
 
     /**
      * Bridges the active unheld call(s)' media into the recorder. Must be called with
@@ -1168,9 +1230,15 @@ object SipEngine {
     private fun connectRecordingMedia() {
         val rec = recorder ?: return
         val captureDev = try { endpoint?.audDevManager()?.captureDevMedia } catch (_: Throwable) { null }
-        try {
-            captureDev?.startTransmit(rec)
-        } catch (_: Throwable) {}
+        if (captureDev != null) {
+            try {
+                captureDev.startTransmit(rec)
+            } catch (e: Throwable) {
+                log("startRecording: failed to connect capture dev to recorder: ${e.message}", true)
+            }
+        } else {
+            log("startRecording: captureDevMedia null when starting recorder; will bridge on media ready", false)
+        }
         callMap.forEach { (cid, call) ->
             val leg = sipLegs[cid]
             if (leg != null && leg.isOnHold) return@forEach
@@ -1196,6 +1264,11 @@ object SipEngine {
             registerCurrentThreadEx()
             synchronized(pjsipLock) {
                 stopRecordingLocked()
+                sipLegs.keys.toList().forEach { cid ->
+                    sipLegs[cid]?.let { sipLegs[cid] = it.copy(isRecordingPending = false, isRecording = false) }
+                }
+                _callSession.value = _callSession.value?.copy(isRecording = false, isRecordingPending = false)
+                syncSipState()
             }
         }
     }
@@ -1206,7 +1279,10 @@ object SipEngine {
      * recorder under pjsipLock on the PJSIP worker thread — serializing both
      * prevents a concurrent native double-delete / use-after-delete).
      */
-    private fun stopRecordingLocked() {
+    internal fun stopRecordingLocked() {
+        recordingEpoch.incrementAndGet()
+        pendingRecordingFilePath = null
+        stopAnnouncementPlayerLocked()
         recorder?.let {
             try {
                 it.delete()
@@ -1216,6 +1292,143 @@ object SipEngine {
             } finally {
                 recorder = null
             }
+        }
+    }
+
+    private fun scheduleRecordingAnnouncement(expectedEpoch: Long) {
+        val now = System.currentTimeMillis()
+        val recentlyConfirmed = sipLegConnectedAtMs.values.any { now - it < 1200L }
+        val delayMs = if (recentlyConfirmed) 350L else 80L
+        pjsipHandler?.postDelayed({
+            if (recordingEpoch.get() != expectedEpoch || recorder == null || !recordingAnnouncementEnabled) {
+                return@postDelayed
+            }
+            registerCurrentThreadEx()
+            synchronized(pjsipLock) {
+                if (recordingEpoch.get() == expectedEpoch && recorder != null && recordingAnnouncementEnabled) {
+                    playRecordingAnnouncementLocked()
+                }
+            }
+        }, delayMs)
+    }
+
+    private fun playRecordingAnnouncementLocked() {
+        val ctx = appContext ?: return
+        val ep = endpoint ?: return
+        if (!recordingAnnouncementEnabled || recorder == null) return
+        val file = RecordingAnnouncementManager.getReadyAnnouncementFile(ctx) ?: return
+
+        stopAnnouncementPlayerLocked()
+        val token = announcementToken.incrementAndGet()
+        try {
+            val player = object : org.pjsip.pjsua2.AudioMediaPlayer() {
+                override fun onEof(): Boolean {
+                    runOnPjsipThread {
+                        registerCurrentThreadEx()
+                        synchronized(pjsipLock) {
+                            if (announcementToken.get() == token) {
+                                stopAnnouncementPlayerLocked()
+                            }
+                        }
+                    }
+                    return false
+                }
+            }
+            player.createPlayer(
+                file.absolutePath,
+                org.pjsip.pjsua2.pjmedia_file_player_option.PJMEDIA_FILE_NO_LOOP.swigValue().toLong()
+            )
+            announcementPlayer = player
+            try {
+                player.adjustRxLevel(1.0f)
+                player.adjustTxLevel(1.0f)
+            } catch (_: Throwable) {}
+            connectAnnouncementPlayerLocked(player)
+            log("announcementPlayer: playing ${file.name} to all call participants", false)
+
+            val safetyDelayMs = (WavNormalizer.estimateDurationMs(file) + 1200L).coerceIn(2500L, 10000L)
+            pjsipHandler?.postDelayed({
+                if (announcementToken.get() == token && announcementPlayer != null) {
+                    registerCurrentThreadEx()
+                    synchronized(pjsipLock) {
+                        if (announcementToken.get() == token) {
+                            stopAnnouncementPlayerLocked()
+                        }
+                    }
+                }
+            }, safetyDelayMs)
+        } catch (e: Throwable) {
+            log("playRecordingAnnouncementLocked failed (endpoint=${ep != null}): ${e.message}", true)
+            stopAnnouncementPlayerLocked()
+        }
+    }
+
+    private fun connectAnnouncementPlayerLocked(player: org.pjsip.pjsua2.AudioMediaPlayer) {
+        val adm = try { endpoint?.audDevManager() } catch (_: Throwable) { null }
+        val captureMedia = adm?.captureDevMedia
+        val playbackMedia = adm?.playbackDevMedia
+
+        val conf = _sipConferenceState.value
+        val confForeground = conf.isInConference && conf.primaryLeg?.inConference == true && !conf.isConferenceOnHold
+        val foregroundPrimaryId = conf.primaryLeg?.callId
+        val audibleIds = when {
+            confForeground -> conf.conferenceParticipants.filter { !it.isOnHold }.map { it.callId }.toSet()
+            foregroundPrimaryId != null -> {
+                val leg = sipLegs[foregroundPrimaryId]
+                if (leg != null && !leg.isOnHold) setOf(foregroundPrimaryId) else emptySet()
+            }
+            else -> emptySet()
+        }
+        if (audibleIds.isEmpty()) return
+
+        playbackMedia?.let {
+            try { player.startTransmit(it) } catch (_: Throwable) {}
+        }
+        recorder?.let { rec ->
+            try { player.startTransmit(rec) } catch (_: Throwable) {}
+        }
+        callMap.forEach { (cid, call) ->
+            val auds = activeAudioMediasLocked(call)
+            if (cid in audibleIds) {
+                val leg = sipLegs[cid]
+                val muted = if (confForeground && cid in conferenceCallIds) sipConferenceMuted else leg?.isMuted == true
+                auds.forEach { aud ->
+                    if (muted) {
+                        captureMedia?.let { try { it.stopTransmit(aud) } catch (_: Throwable) {} }
+                        try { aud.adjustTxLevel(1.0f) } catch (_: Throwable) {}
+                    }
+                    try { player.startTransmit(aud) } catch (_: Throwable) {}
+                }
+            } else {
+                auds.forEach { aud ->
+                    try { player.stopTransmit(aud) } catch (_: Throwable) {}
+                }
+            }
+        }
+    }
+
+    private fun stopAnnouncementPlayerLocked() {
+        announcementToken.incrementAndGet()
+        val player = announcementPlayer ?: return
+        announcementPlayer = null
+        try {
+            val adm = try { endpoint?.audDevManager() } catch (_: Throwable) { null }
+            adm?.playbackDevMedia?.let { try { player.stopTransmit(it) } catch (_: Throwable) {} }
+            recorder?.let { rec -> try { player.stopTransmit(rec) } catch (_: Throwable) {} }
+            callMap.values.forEach { call ->
+                activeAudioMediasLocked(call).forEach { aud ->
+                    try { player.stopTransmit(aud) } catch (_: Throwable) {}
+                }
+            }
+            player.delete()
+            log("announcementPlayer: stopped and deleted", false)
+        } catch (e: Throwable) {
+            log("stopAnnouncementPlayerLocked failed: ${e.message}", true)
+        }
+        if (callMap.isNotEmpty() && endpoint != null) {
+            try {
+                rebuildConferenceAudioBridgeLocked()
+            } catch (_: Throwable) {}
         }
     }
 
@@ -1893,9 +2106,16 @@ object SipEngine {
         disconnectGraceUntilMs = 0L
         preferredAudioRoute = null
         _confirmedAudioRoute.value = null
+        pendingRecordingFilePath = null
         val ids = sipLegs.keys.toList() + callMap.keys.toList()
         val distinctIds = ids.distinct().filter { it >= 0 }
         log("forceClearCallSession: clearing all SIP sessions ids=$distinctIds")
+        runOnPjsipThread {
+            registerCurrentThreadEx()
+            synchronized(pjsipLock) {
+                stopRecordingLocked()
+            }
+        }
         distinctIds.forEach { id ->
             val call = callMap.remove(id)
             if (call != null) {
@@ -1949,6 +2169,9 @@ object SipEngine {
             log("hangupCall: no active call object found for callId=$id — force-clearing leg")
             val isFinal = handleLegDisconnected(id, 0, null, shouldRecordSessionNullGrace = false)
             if (isFinal) {
+                synchronized(pjsipLock) {
+                    stopRecordingLocked()
+                }
                 _callSession.value = null
             }
             try { onCallDisconnected?.invoke(id) } catch (_: Throwable) {}
@@ -2299,6 +2522,7 @@ object SipEngine {
         if (recorder != null && audibleIds.isNotEmpty()) {
             try { captureMedia?.startTransmit(recorder) } catch (_: Throwable) {}
         }
+        announcementPlayer?.let { connectAnnouncementPlayerLocked(it) }
     }
 
     /**
@@ -2466,6 +2690,7 @@ object SipEngine {
                 accountMap.clear()
                 accountConfigs.clear()
 
+                stopAnnouncementPlayerLocked()
                 recorder?.delete()
                 recorder = null
 

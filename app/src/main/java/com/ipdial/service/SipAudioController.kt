@@ -124,26 +124,14 @@ object SipAudioController {
 
     fun startRecording(filePath: String) {
         SipEngine.startRecording(filePath)
-        SipEngine.sipLegs.keys.toList().forEach { cid ->
-            SipEngine.sipLegs[cid]?.let { SipEngine.sipLegs[cid] = it.copy(isRecordingPending = false, isRecording = true) }
-        }
-        SipEngine.syncSipState()
     }
 
     fun stopRecording() {
         SipEngine.stopRecording()
-        SipEngine.sipLegs.keys.toList().forEach { cid ->
-            SipEngine.sipLegs[cid]?.let { SipEngine.sipLegs[cid] = it.copy(isRecordingPending = false, isRecording = false) }
-        }
-        SipEngine.syncSipState()
     }
 
     /** Start recording as soon as the call becomes active, without interrupting dialing. */
     fun startRecordingWhenActive(filePath: String) {
-        SipEngine.sipLegs.keys.toList().forEach { cid ->
-            SipEngine.sipLegs[cid]?.let { SipEngine.sipLegs[cid] = it.copy(isRecordingPending = true) }
-        }
-        SipEngine.syncSipState()
         SipEngine.startRecordingWhenActive(filePath)
     }
 

@@ -725,12 +725,15 @@ class SipViewModel @JvmOverloads constructor(
     fun toggleRecording() {
         val session = callSession.value ?: return
         if (MockIncomingCallManager.isMockCall(session) || session.transport == CallTransport.SIM) return
+        val resolvedLineLabel = session.lineLabel.ifBlank {
+            accounts.value.firstOrNull { it.id == session.accountId }?.displayName.orEmpty()
+        }
         if (session.isRecording || session.isRecordingPending) {
             com.ipdial.service.RecordingManager.stopRecording()
         } else if (session.state == CallState.CONFIRMED) {
-            com.ipdial.service.RecordingManager.startRecording(getApplication(), session)
+            com.ipdial.service.RecordingManager.startRecording(getApplication(), session, resolvedLineLabel)
         } else {
-            val file = com.ipdial.service.RecordingManager.nextRecordingFile(getApplication(), session)
+            val file = com.ipdial.service.RecordingManager.nextRecordingFile(getApplication(), session, resolvedLineLabel)
             SipAudioController.startRecordingWhenActive(file.absolutePath)
         }
     }
@@ -979,6 +982,9 @@ class SipViewModel @JvmOverloads constructor(
     val autoRecordEnabled: StateFlow<Boolean> = repo.autoRecordEnabled
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
 
+    val recordingAnnouncementEnabled: StateFlow<Boolean> = repo.recordingAnnouncementEnabled
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), true)
+
     val globalNoiseCancellation: StateFlow<Boolean> = repo.globalNoiseCancellation
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), true)
 
@@ -1041,6 +1047,10 @@ class SipViewModel @JvmOverloads constructor(
     fun setDefaultDomain(domain: String) = viewModelScope.launch { repo.setDefaultDomain(domain) }
     fun setBatteryNoticeShown(shown: Boolean) = viewModelScope.launch { repo.setBatteryNoticeShown(shown) }
     fun setAutoRecord(context: Context, enabled: Boolean) = viewModelScope.launch { repo.setAutoRecordEnabled(enabled) }
+    fun setRecordingAnnouncementEnabled(enabled: Boolean) {
+        SipEngine.recordingAnnouncementEnabled = enabled
+        viewModelScope.launch { repo.setRecordingAnnouncementEnabled(enabled) }
+    }
     fun setGlobalNoiseCancellation(context: Context, enabled: Boolean) = viewModelScope.launch { repo.setGlobalNoiseCancellation(enabled) }
     fun setGlobalEcEnabled(context: Context, enabled: Boolean) = viewModelScope.launch {
         repo.setGlobalEcEnabled(enabled)
@@ -1362,8 +1372,14 @@ class SipViewModel @JvmOverloads constructor(
                 }
             }
         }
+        if (!callUiOnly) {
+            com.ipdial.service.RecordingAnnouncementManager.prepareAsync(app)
+        }
         viewModelScope.launch {
             repo.disableProximitySensor.collect { AppState.disableProximitySensor = it }
+        }
+        viewModelScope.launch {
+            repo.recordingAnnouncementEnabled.collect { SipEngine.recordingAnnouncementEnabled = it }
         }
         try {
             val am = getApplication<Application>().getSystemService(Context.AUDIO_SERVICE) as? AudioManager

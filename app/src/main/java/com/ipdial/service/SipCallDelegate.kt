@@ -248,8 +248,7 @@ class SipCallDelegate(
 
                     try {
                         synchronized(SipEngine.pjsipLock) {
-                            SipEngine.recorder?.delete()
-                            SipEngine.recorder = null
+                            SipEngine.stopRecordingLocked()
                         }
                     } catch (e: Throwable) {
                         log("Failed to delete recorder on disconnect: ${e.message}", true)
@@ -270,8 +269,7 @@ class SipCallDelegate(
                     leg.copy(
                         callId = currentCallId,
                         state = newState,
-                        isRecording = if (newState == CallState.CONFIRMED && leg.isRecordingPending) SipEngine.recorder != null else leg.isRecording,
-                        isRecordingPending = if (newState == CallState.CONFIRMED) false else leg.isRecordingPending
+                        isRecording = if (newState == CallState.CONFIRMED && leg.isRecordingPending) SipEngine.recorder != null else leg.isRecording
                     )
                 }
                 log("ONCALLSTATE ELSE: callId=$currentCallId sessionAfter=${_callSession.value?.state}", false)
@@ -395,6 +393,7 @@ class SipCallDelegate(
                         SipEngine.forceAudioDevicesForCall()
                         SipEngine.forceEcForCallAudio()
                         SipEngine.reconnectAudioPathForCall(currentCallId)
+                        SipEngine.activatePendingRecordingIfAny()
                         mainHandler.post {
                             SipEngine.audioRouter?.routeAudioToDefault()
                         }
@@ -450,6 +449,13 @@ class SipCallDelegate(
                         if (isFinal) {
                             stopAudioWatchdog()
                             SipAudioController.clearPendingDtmf()
+                            try {
+                                synchronized(SipEngine.pjsipLock) {
+                                    SipEngine.stopRecordingLocked()
+                                }
+                            } catch (e: Throwable) {
+                                log("ONCALLTSXSTATE: failed to delete recorder: ${e.message}", true)
+                            }
                             if (statusCode > 0 || !statusReason.isNullOrBlank()) {
                                 SipEngine.pendingDisconnectInfo = Pair(if (statusCode > 0) statusCode else null, statusReason)
                             }

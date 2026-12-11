@@ -292,7 +292,8 @@ class SipService : Service() {
     private var lastWasHdAudio = false
     private var callStartTime = 0L
     @Volatile private var lastSession: com.ipdial.data.model.CallSession? = null
-    private var autoRecordedCallId = -1
+    private val autoRecordedCallIds = java.util.Collections.synchronizedSet(mutableSetOf<Int>())
+    @Volatile private var activeRecordingOwnerCallId = -1
     private var vibratedForCallId = -1
     private val authFailedAccounts = java.util.Collections.synchronizedSet(mutableSetOf<String>())
 
@@ -576,6 +577,12 @@ class SipService : Service() {
 
         observeCallState()
         observeBalancesForNotification()
+        RecordingAnnouncementManager.prepareAsync(applicationContext)
+        scope.launch {
+            repo.recordingAnnouncementEnabled.collect { enabled ->
+                SipEngine.recordingAnnouncementEnabled = enabled
+            }
+        }
 
         scope.launch {
             while (true) {
@@ -1667,7 +1674,8 @@ class SipService : Service() {
                     callStartTime = 0
                     activeCallStartTime = 0L
                     lastSession = null
-                    autoRecordedCallId = -1
+                    autoRecordedCallIds.clear()
+                    activeRecordingOwnerCallId = -1
                     vibratedForCallId = -1
                     silencedCallId = -1
 
@@ -1675,6 +1683,25 @@ class SipService : Service() {
                 } else {
                     val stateChanged = session.state != lastSession?.state
                     val speakerChanged = session.isSpeaker != lastSession?.isSpeaker
+                    if (session.state == CallState.CALLING ||
+                        session.state == CallState.INCOMING ||
+                        session.state == CallState.DISCONNECTED ||
+                        session.state == CallState.IDLE
+                    ) {
+                        autoRecordedCallIds.remove(session.callId)
+                        if (activeRecordingOwnerCallId == session.callId) {
+                            activeRecordingOwnerCallId = -1
+                        }
+                    }
+                    if (!session.isRecording && !session.isRecordingPending) {
+                        activeRecordingOwnerCallId = -1
+                    }
+                    val liveLegIds = SipEngine.sipConferenceState.value.legs.map { it.callId }.toSet()
+                    if (liveLegIds.isNotEmpty()) {
+                        synchronized(autoRecordedCallIds) {
+                            autoRecordedCallIds.retainAll(liveLegIds + session.callId)
+                        }
+                    }
 
                     lastSession = session
                     val hostInMain = SipForegroundPolicy.shouldHostCallInMainActivity(
@@ -1870,15 +1897,30 @@ class SipService : Service() {
 
     private suspend fun autoStartRecordingIfEnabled(session: com.ipdial.data.model.CallSession) {
         try {
-            if (autoRecordedCallId == session.callId) return
-            if (session.isRecording || session.isRecordingPending) return
-
+            if (session.callId in autoRecordedCallIds) return
             val enabled = repo.autoRecordEnabled.first()
             if (!enabled) return
+            if (session.isRecordingPending) return
+            if (session.isRecording &&
+                (session.isConference ||
+                    activeRecordingOwnerCallId == -1 ||
+                    activeRecordingOwnerCallId == session.callId)
+            ) {
+                return
+            }
 
-            autoRecordedCallId = session.callId
-            Log.d("SipService", "Auto-recording call ${session.callId}")
-            RecordingManager.startRecording(applicationContext, session)
+            autoRecordedCallIds.add(session.callId)
+            activeRecordingOwnerCallId = session.callId
+            val resolvedLineLabel = session.lineLabel.ifBlank {
+                SipEngine.getAccountDisplayName(session.accountId).ifBlank {
+                    repo.accounts.first().firstOrNull { it.id == session.accountId }?.displayName.orEmpty()
+                }
+            }
+            Log.d(
+                "SipService",
+                "Auto-recording call ${session.callId} (account=${session.accountId}, line=$resolvedLineLabel)"
+            )
+            RecordingManager.startRecording(applicationContext, session, resolvedLineLabel)
         } catch (e: Exception) {
             Log.e("SipService", "Auto-record failed: ${e.message}", e)
         }

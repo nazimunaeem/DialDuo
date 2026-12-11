@@ -949,13 +949,14 @@ private fun CallHeader(
                 }
             }
 
-            if (!photoMode && ((isActive && isConference && participantCount >= 2) || isSipTransport)) {
+            val showManageParticipants = !photoMode && isActive && isConference && participantCount >= 2
+            if (showManageParticipants || isSipTransport) {
                 Spacer(Modifier.height(8.dp))
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    if (isActive && isConference && participantCount >= 2) {
+                    if (showManageParticipants) {
                         Surface(
                             onClick = onManageParticipants,
                             shape = RoundedCornerShape(18.dp),
@@ -987,18 +988,35 @@ private fun CallHeader(
                     }
 
                     if (isSipTransport) {
-                        val recActive = isRecording || isRecordingPending
-                        val recColor = Color(0xFFDC2626)
+                        val recPulseTransition = rememberInfiniteTransition(label = "rec_dot_pulse")
+                        val recDotAlpha by recPulseTransition.animateFloat(
+                            initialValue = 1f,
+                            targetValue = 0.45f,
+                            animationSpec = infiniteRepeatable(tween(750), RepeatMode.Reverse),
+                            label = "rec_dot_alpha"
+                        )
+                        val recContainerColor = when {
+                            isRecording -> Color(0xFFDC2626)
+                            isRecordingPending -> Color(0xFFD97706)
+                            photoMode -> Color.Black.copy(alpha = 0.45f)
+                            else -> MaterialTheme.colorScheme.surface.copy(alpha = 0.65f)
+                        }
+                        val recBorderColor = when {
+                            isRecording -> Color(0xFFFCA5A5).copy(alpha = 0.85f)
+                            isRecordingPending -> Color(0xFFFDE68A).copy(alpha = 0.85f)
+                            photoMode -> Color.White.copy(alpha = 0.42f)
+                            else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
+                        }
+                        val recContentColor = when {
+                            isRecording || isRecordingPending -> Color.White
+                            photoMode -> Color.White
+                            else -> textColor.copy(alpha = 0.90f)
+                        }
                         Surface(
                             onClick = onRecord,
                             shape = RoundedCornerShape(18.dp),
-                            color = if (recActive) recColor.copy(alpha = 0.22f)
-                            else MaterialTheme.colorScheme.surface.copy(alpha = if (photoMode) 0.24f else 0.45f),
-                            border = BorderStroke(
-                                1.dp,
-                                if (recActive) recColor.copy(alpha = 0.55f)
-                                else (if (photoMode) Color.White else MaterialTheme.colorScheme.outline).copy(alpha = 0.35f)
-                            ),
+                            color = recContainerColor,
+                            border = BorderStroke(if (isRecording) 1.5.dp else 1.dp, recBorderColor),
                             modifier = Modifier
                                 .heightIn(min = 48.dp)
                                 .testTag("call_control_record")
@@ -1010,8 +1028,12 @@ private fun CallHeader(
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.RadioButtonChecked,
-                                    contentDescription = "Record call",
-                                    tint = if (recActive) recColor else textColor.copy(alpha = 0.82f),
+                                    contentDescription = when {
+                                        isRecording -> "Stop recording"
+                                        isRecordingPending -> "Cancel queued recording"
+                                        else -> "Record call"
+                                    },
+                                    tint = if (isRecording) recContentColor.copy(alpha = recDotAlpha) else recContentColor,
                                     modifier = Modifier.size(15.dp)
                                 )
                                 Text(
@@ -1022,7 +1044,7 @@ private fun CallHeader(
                                     },
                                     style = MaterialTheme.typography.labelMedium,
                                     fontWeight = FontWeight.SemiBold,
-                                    color = if (recActive) recColor else textColor.copy(alpha = 0.88f)
+                                    color = recContentColor
                                 )
                             }
                         }
