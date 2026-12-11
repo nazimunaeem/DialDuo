@@ -98,6 +98,28 @@ object SipRegistrationPolicy {
         return (nowMs - startedAtMs) >= timeoutMs
     }
 
+    /**
+     * Returns true when an enabled account needs recovery on a network callback or health check.
+     * In-flight registrations that are live in the engine and within [REGISTERING_STUCK_TIMEOUT_MS]
+     * are allowed to complete without being torn down or reset back to 0ms.
+     */
+    fun needsNetworkRecovery(
+        regStatus: RegStatus,
+        isLiveInEngine: Boolean,
+        isAuthFailed: Boolean,
+        registeringSinceMs: Long?,
+        nowMs: Long,
+        stuckTimeoutMs: Long = REGISTERING_STUCK_TIMEOUT_MS
+    ): Boolean {
+        if (isAuthFailed) return false
+        if (!isLiveInEngine) return true
+        return when (regStatus) {
+            RegStatus.REGISTERED -> false
+            RegStatus.REGISTERING -> isRegisteringStuck(registeringSinceMs, nowMs, stuckTimeoutMs)
+            RegStatus.ERROR, RegStatus.UNREGISTERED -> true
+        }
+    }
+
     fun hasAccountRegistrationConfigChanged(prev: SipAccount?, next: SipAccount): Boolean {
         if (prev == null) return true
         return prev.username != next.username ||

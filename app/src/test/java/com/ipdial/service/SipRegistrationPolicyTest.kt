@@ -210,4 +210,53 @@ class SipRegistrationPolicyTest {
         assertFalse(SipRegistrationPolicy.shouldRefreshRegisteredOnResume(lastHealthyAtMs = 40_000L, nowMs = 54_999L))
         assertTrue(SipRegistrationPolicy.shouldRefreshRegisteredOnResume(lastHealthyAtMs = 40_000L, nowMs = 55_000L))
     }
+
+    @Test
+    fun needsNetworkRecovery_respectsInFlightAndAuthFailedStates() {
+        assertFalse(
+            SipRegistrationPolicy.needsNetworkRecovery(
+                regStatus = RegStatus.REGISTERED,
+                isLiveInEngine = true,
+                isAuthFailed = false,
+                registeringSinceMs = null,
+                nowMs = 100_000L
+            )
+        )
+        assertFalse(
+            SipRegistrationPolicy.needsNetworkRecovery(
+                regStatus = RegStatus.REGISTERING,
+                isLiveInEngine = true,
+                isAuthFailed = false,
+                registeringSinceMs = 80_000L,
+                nowMs = 100_000L
+            )
+        )
+        assertTrue(
+            SipRegistrationPolicy.needsNetworkRecovery(
+                regStatus = RegStatus.REGISTERING,
+                isLiveInEngine = true,
+                isAuthFailed = false,
+                registeringSinceMs = 40_000L,
+                nowMs = 100_000L
+            )
+        )
+        assertTrue(
+            SipRegistrationPolicy.needsNetworkRecovery(
+                regStatus = RegStatus.REGISTERING,
+                isLiveInEngine = false,
+                isAuthFailed = false,
+                registeringSinceMs = 95_000L,
+                nowMs = 100_000L
+            )
+        )
+        assertFalse(
+            SipRegistrationPolicy.needsNetworkRecovery(
+                regStatus = RegStatus.ERROR,
+                isLiveInEngine = false,
+                isAuthFailed = true,
+                registeringSinceMs = null,
+                nowMs = 100_000L
+            )
+        )
+    }
 }

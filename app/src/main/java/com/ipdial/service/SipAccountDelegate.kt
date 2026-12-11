@@ -48,11 +48,17 @@ class SipAccountDelegate(
                     primary = { ai.regStatus?.swigValue() },
                     fallback = { prm.code?.swigValue() }
                 )
-                val regLastErr = try {
+                val aiLastErr = try {
                     ai.regLastErr
                 } catch (_: Throwable) {
                     0
                 }
+                val prmStatus = try {
+                    prm.status
+                } catch (_: Throwable) {
+                    0
+                }
+                val regLastErr = if (aiLastErr != 0) aiLastErr else prmStatus
                 val aiReason = try {
                     ai.regStatusText?.trim().orEmpty()
                 } catch (_: Throwable) {

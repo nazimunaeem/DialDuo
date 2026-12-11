@@ -603,24 +603,30 @@ fun AccountEditSheet(
                             port = port.trim().toIntOrNull(),
                             balanceUrl = balanceUrl.trim(),
                             transport = transport,
+                            isEnabled = true,
                             isDefault = if (isFirstAccount || (existing == null && currentAccounts.none { it.isDefault })) true else (existing?.isDefault ?: false),
                             codec = existing?.codec,
                             enabledCodecs = existing?.enabledCodecs ?: com.ipdial.data.model.DEFAULT_ENABLED_CODECS
                         )
-                        val registrationChanged = existing == null ||
+                        val credentialsChanged = existing == null ||
+                            !existing.isEnabled ||
                             existing.username != regAccount.username ||
                             (existing.authUsername ?: "") != (regAccount.authUsername ?: "") ||
                             existing.password != regAccount.password ||
                             existing.domain != regAccount.domain ||
                             existing.proxy != regAccount.proxy ||
                             existing.port != regAccount.port ||
-                            existing.transport != regAccount.transport ||
-                            existing.regStatus != RegStatus.REGISTERED
+                            existing.transport != regAccount.transport
+                        val registrationChanged = credentialsChanged ||
+                            existing?.regStatus != RegStatus.REGISTERED
 
                         onSave(regAccount)
                         if (!registrationChanged) {
                             onDismiss()
                         } else {
+                            if (!credentialsChanged) {
+                                vm.retryRegistration(regAccount)
+                            }
                             isSaving = true
                             regStatusText = "Registering..."
                             regStatusError = false

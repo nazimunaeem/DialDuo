@@ -490,6 +490,42 @@ object SipEngine {
         endpoint != null && accountMap.containsKey(accountId) && accountConfigs.containsKey(accountId)
 
     /**
+     * Reads the current native PJSIP registration state for [accountId] on the PJSIP thread.
+     * Used to reconcile UI/DataStore state if an async event was missed or stuck in REGISTERING.
+     */
+    fun queryLiveRegistrationState(accountId: String): RegistrationEvent? {
+        if (endpoint == null) return null
+        ensurePjsipThread()
+        return runOnPjsipThreadAndWait {
+            registerCurrentThreadEx()
+            synchronized(pjsipLock) {
+                val acc = accountMap[accountId] ?: return@synchronized null
+                val ai = try { acc.info } catch (_: Throwable) { null } ?: return@synchronized null
+                val rawCode = try {
+                    SipRegistrationPolicy.extractSipStatusCode(ai.regStatus?.swigValue(), null)
+                } catch (e: Throwable) {
+                    SipRegistrationPolicy.extractSipStatusCode(null, e.message)
+                }
+                val regLastErr = try { ai.regLastErr } catch (_: Throwable) { 0 }
+                val reason = try { ai.regStatusText?.trim().orEmpty() } catch (_: Throwable) { "" }
+                val status = SipAccountDelegate.classifyRegStatus(
+                    statusCode = rawCode,
+                    isActive = ai.regIsActive,
+                    regLastErr = regLastErr,
+                    reason = reason
+                )
+                RegistrationEvent(
+                    accountId = accountId,
+                    status = status,
+                    statusCode = rawCode,
+                    reason = reason,
+                    regLastErr = regLastErr
+                )
+            }
+        }
+    }
+
+    /**
      * Triggers a single non-destructive SIP REGISTER refresh on an already-added account
      * without tearing down transports or clearing UI status unless the refresh fails.
      */
@@ -626,6 +662,7 @@ object SipEngine {
                         uaConfig.apply {
                             userAgent = "IPDial/1.1 (Android)"
                             maxCalls = 8
+                            stunIgnoreFailure = true
 
                             // STUN servers for NAT traversal (ICE candidate gathering).
                             // Two public servers for redundancy — if one is unreachable
@@ -683,9 +720,17 @@ object SipEngine {
     fun addAccount(account: SipAccount): Boolean {
         logEx("addAccount requested: id=${account.id} user=${account.username}")
         ensurePjsipThread()
-        return runOnPjsipThreadAndWait {
+        val result = runOnPjsipThreadAndWait {
             addAccountOnPjsipThread(account)
-        } ?: false
+        }
+        if (result == null) {
+            log("addAccount timed out waiting for PJSIP thread for ${account.id}", true)
+            _registrationEvents.tryEmit(
+                RegistrationEvent(account.id, RegStatus.ERROR, 0, "SIP engine busy — timed out")
+            )
+            return false
+        }
+        return result
     }
 
     fun reregisterAccount(account: SipAccount, forceRecreate: Boolean = false) {

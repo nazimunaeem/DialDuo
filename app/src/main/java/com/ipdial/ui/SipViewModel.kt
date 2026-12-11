@@ -2294,18 +2294,49 @@ class SipViewModel @JvmOverloads constructor(
         repo.saveAccount(account)
         if (account.label.isNotBlank()) repo.addSavedLabel(account.label)
         if (account.domain.isNotBlank()) repo.addSavedHost(account.domain)
+        val app = getApplication<Application>()
+        if (account.isEnabled) {
+            val hasMic = ContextCompat.checkSelfPermission(
+                app,
+                android.Manifest.permission.RECORD_AUDIO
+            ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+            if (!hasMic) {
+                repo.updateRegStatus(
+                    account.id,
+                    RegStatus.ERROR,
+                    "Microphone permission required to register"
+                )
+            } else if (!com.ipdial.service.SipService.isForegroundRunning) {
+                com.ipdial.service.SipService.start(app)
+            }
+        }
     }
 
     fun retryRegistration(account: SipAccount) {
+        val app = getApplication<Application>()
+        val hasMic = ContextCompat.checkSelfPermission(
+            app,
+            android.Manifest.permission.RECORD_AUDIO
+        ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+        if (!hasMic) {
+            Toast.makeText(app, "Allow microphone permission to register SIP", Toast.LENGTH_SHORT).show()
+            viewModelScope.launch(Dispatchers.IO) {
+                repo.updateRegStatus(account.id, RegStatus.ERROR, "Microphone permission required to register")
+            }
+            return
+        }
         if (!isNetworkConnected()) {
-            Toast.makeText(getApplication(), "No internet connection", Toast.LENGTH_SHORT).show()
+            Toast.makeText(app, "No internet connection", Toast.LENGTH_SHORT).show()
+            viewModelScope.launch(Dispatchers.IO) {
+                repo.updateRegStatus(account.id, RegStatus.ERROR, "Offline (no internet)")
+            }
             return
         }
         viewModelScope.launch(Dispatchers.IO) {
             repo.updateRegStatus(account.id, RegStatus.REGISTERING, "Registering...")
-            val dispatched = com.ipdial.service.SipService.retryAccount(getApplication(), account.id)
+            val dispatched = com.ipdial.service.SipService.retryAccount(app, account.id)
             if (!dispatched) {
-                SipEngine.reregisterAccount(account, forceRecreate = true)
+                repo.updateRegStatus(account.id, RegStatus.ERROR, "Unable to start SIP service — retry")
             }
         }
     }
