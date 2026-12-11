@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -21,10 +22,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.ManageAccounts
 import androidx.compose.material.icons.filled.Public
+import androidx.compose.material.icons.filled.RecordVoiceOver
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material3.Card
@@ -117,14 +120,14 @@ fun PrivacyPolicyScreen(
                         Spacer(Modifier.width(14.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "Local-First & Private",
+                                text = "Local-First & Zero Tracking",
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             Spacer(Modifier.height(2.dp))
                             Text(
-                                text = "No accounts, no ads, no analytics, and no cloud tracking. Your calls and credentials stay on your device.",
+                                text = "No developer backend, no sign-in, no ads, and no analytics. Sensitive credentials and call recordings stay encrypted and excluded from cloud backups.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 lineHeight = 18.sp
@@ -138,55 +141,79 @@ fun PrivacyPolicyScreen(
                     title = "Information We Do Not Collect",
                     isGlass = isGlass,
                     bullets = listOf(
-                        "DialDuo has no developer-hosted servers and requires no sign-in.",
-                        "We do not collect usage analytics, advertising IDs, or call audio.",
-                        "No third-party ad networks or tracking SDKs are included."
+                        "DialDuo operates zero developer-hosted servers and never asks you to create an account with us.",
+                        "We collect zero usage analytics, zero crash telemetry, zero advertising IDs, and zero call audio.",
+                        "Your device contacts list is never uploaded, scraped, or sold—zero ad networks or tracking SDKs exist in the app."
                     )
                 )
 
                 PrivacyPolicyCard(
                     icon = Icons.Default.Lock,
-                    title = "On-Device Storage & Encryption",
+                    title = "On-Device Encryption & Backup Exclusion",
                     isGlass = isGlass,
                     bullets = listOf(
-                        "SIP and TURN passwords are encrypted at rest with AES-256-GCM keys stored in the Android Keystore.",
-                        "Call logs, call statistics, recordings, and preferences remain in app-private storage on your device.",
-                        "Optional call history JSON export/import happens only when you select a destination file."
+                        "SIP and TURN relay passwords are encrypted at rest with AES-256-GCM keys protected by the Android Keystore.",
+                        "Android Auto Backup and device-transfer rules explicitly exclude credential storage and call recordings from syncing to cloud backups.",
+                        "Manual and scheduled backups write only your chosen categories into the local folder you grant via Android Storage Access Framework.",
+                        "Call history, statistics, TrueName cache, scheduled reminders, and widget snapshots remain strictly on your device."
+                    )
+                )
+
+                PrivacyPolicyCard(
+                    icon = Icons.Default.RecordVoiceOver,
+                    title = "Call Recording & Consent Announcement",
+                    isGlass = isGlass,
+                    bullets = listOf(
+                        "Call recordings are saved exclusively in app-private storage (IPDialRecordings) with zero broad storage permissions, and leave your device only when you tap Share or include them in a backup.",
+                        "When Recording Start Voice is enabled, DialDuo generates \"This call is now being recorded\" locally via on-device Text-to-Speech (or a bundled audio cue) and plays it into the call so all participants are notified.",
+                        "Please follow all applicable local call-recording consent laws when recording calls."
                     )
                 )
 
                 PrivacyPolicyCard(
                     icon = Icons.Default.Security,
-                    title = "Permissions Used",
+                    title = "Permissions We Request",
                     isGlass = isGlass,
                     bullets = listOf(
-                        "Microphone: Captures voice during VoIP calls and optional in-app call recordings.",
-                        "Contacts (Read/Write): Shows your phonebook, caller names/photos, and supports in-app edits or deletions you trigger.",
-                        "Phone, Call Management & Call Log: Handles SIM & SIP calling via Android Telecom and displays unified call history.",
-                        "Notifications & Full-Screen Alerts: Shows incoming/ongoing call controls and background SIP status.",
-                        "Boot Completed & Package Install: Restarts SIP registration on reboot and installs user-approved GitHub APK updates."
+                        "Microphone & Audio: Captures voice during VoIP calls, records SIP calls on request, and routes earpiece/speaker/Bluetooth audio.",
+                        "Contacts (Read): Displays your phonebook, matches caller names/photos locally, and powers speed-dial widgets. Edits open your system Contacts app.",
+                        "Phone, Telecom & Call Log: Manages SIM & SIP calls via Android Telecom, switches SIM lines, and updates unified call history.",
+                        "Notifications, Alerts & Alarms: Displays incoming/ongoing call controls, keeps SIP registration reliable across reboots, and fires scheduled call alerts.",
+                        "Network & App Updates: Connects to your servers or opt-in services and installs signed GitHub Releases APKs only with your approval."
+                    )
+                )
+
+                PrivacyPolicyCard(
+                    icon = Icons.Default.Block,
+                    title = "Sensitive Permissions Never Requested",
+                    isGlass = isGlass,
+                    bullets = listOf(
+                        "Zero Location permissions (GPS/fine/coarse location are never requested).",
+                        "Zero Camera permission.",
+                        "Zero broad External Storage or Media permissions (READ_EXTERNAL_STORAGE / READ_MEDIA_* are never requested)."
                     )
                 )
 
                 PrivacyPolicyCard(
                     icon = Icons.Default.Public,
-                    title = "Network & External Connections",
+                    title = "Opt-In External Services",
                     isGlass = isGlass,
                     bullets = listOf(
-                        "Your SIP, STUN & TURN Servers: Voice media, registration, and optional balance lookups go directly to the servers you configure.",
-                        "GitHub Releases: Checked only to see if a newer DialDuo version is available and to download signed update APKs when you choose to update.",
-                        "Other Calling Apps: Tapping WhatsApp, Telegram, Meet, or SMS in Contact Details hands off to that installed app."
+                        "Your Configured SIP, STUN & TURN Servers: Voice media, registration, and optional balance URLs go directly to the servers you configure.",
+                        "Opt-In TrueName Caller ID: Only if you sign in via OTP in Settings, verification and unknown caller numbers query Truecaller APIs over HTTPS. Your address book is never uploaded.",
+                        "Opt-In SIM Operator Balances: Only if you link Banglalink, Grameenphone, Cirkle/Airtel, Robi, or Teletalk in Balance, credentials/tokens talk directly to that carrier's portal over HTTPS.",
+                        "GitHub Releases & App Handoffs: Public GitHub APIs check for app updates, while WhatsApp, Telegram, Signal, Meet, SMS, and SupportKori open only on your tap."
                     )
                 )
 
                 PrivacyPolicyCard(
                     icon = Icons.Default.ManageAccounts,
-                    title = "Your Controls",
+                    title = "Retention, Deletion & Your Control",
                     isGlass = isGlass,
                     bullets = listOf(
-                        "Manage or revoke permissions anytime in Android system settings.",
-                        "Clear call history, delete individual recordings, or remove SIP accounts inside DialDuo.",
-                        "Uninstalling the app deletes all locally stored app-private data."
+                        "Delete individual recordings, clear call history, wipe TrueName cache, unlink operator lines, remove SIP accounts, or reset all settings anytime inside DialDuo.",
+                        "Revoke any runtime permission anytime in Android system settings, or uninstall DialDuo to permanently wipe all app-private data.",
+                        "DialDuo is intended for general audiences and is not directed to children under 13."
                     )
                 )
 
@@ -197,6 +224,7 @@ fun PrivacyPolicyScreen(
                     ),
                     modifier = Modifier
                         .fillMaxWidth()
+                        .heightIn(min = 48.dp)
                         .then(if (isGlass) Modifier.glass(RoundedCornerShape(16.dp)) else Modifier)
                         .clickable {
                             try {
@@ -221,7 +249,7 @@ fun PrivacyPolicyScreen(
                                 color = MaterialTheme.colorScheme.primary
                             )
                             Text(
-                                text = "Last updated November 2026",
+                                text = "Last updated December 2026",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )

@@ -1,47 +1,80 @@
 # DialDuo Privacy Policy
 
-**Last updated: November 2026**
+**Effective / Last updated: December 2026**
 
-DialDuo is a privacy-first SIP and SIM phone dialer for Android. The app is designed to run locally on your device without user accounts, cloud tracking, analytics SDKs, or third-party advertisements.
+DialDuo is a local-first SIP and SIM phone dialer for Android developed by Nazim U. Naeem. DialDuo is engineered to keep your communications, credentials, contacts, and call history strictly under your control on your device—with **no developer-operated backend servers, no mandatory sign-in, no third-party advertising SDKs, no behavioral analytics, and no sale or sharing of personal data**.
 
-## 1. Information We Do Not Collect
+---
 
-DialDuo does **not** operate developer-hosted servers to collect, store, or sell your personal data. We do not collect analytics, crash telemetry, advertising identifiers, or call content.
+## 1. Zero Developer Collection & No Tracking
 
-## 2. Data Stored Locally on Your Device
+DialDuo does **not** operate any developer-hosted servers to collect, receive, store, analyze, or monetize your personal information:
 
-All app data stays in app-private storage on your device:
+- **No Developer Accounts:** You can use DialDuo without creating a developer account or submitting an email address to us.
+- **No Analytics, Telemetry, or Ads:** DialDuo includes zero analytics trackers, zero crash-reporting uploaders, zero advertising IDs (`AD_ID`), and zero ad networks.
+- **No Address Book Harvesting:** DialDuo never uploads, scrapes, or shares your device contacts list with us or any third party.
 
-- **SIP & TURN Account Credentials:** Server addresses, usernames, and passwords you configure are stored locally. Sensitive passwords (SIP and TURN passwords) are encrypted at rest using AES-256-GCM keys managed by the Android Keystore.
-- **Call History & Statistics:** Unified SIP and device call logs and the statistics/charts computed from them are processed and stored locally on your device. You can export or import call history as a JSON file at your discretion.
-- **Call Recordings:** When you record a call or enable auto-recording, audio files are saved only in app-private storage on your device until you share or delete them.
-- **Preferences & Diagnostics:** App themes, dialpad styles, codec preferences, and local activity logs are stored on-device.
+---
 
-## 3. Permissions We Use
+## 2. Data Stored Locally on Your Device & Security Protections
 
-DialDuo requests Android permissions strictly for core calling features:
+All personal application data is stored on your device in app-private storage (`DataStore` and local `Room` databases) protected by Android OS app sandboxing:
 
-- **Microphone (`RECORD_AUDIO`):** Required to transmit your voice during VoIP calls and capture audio if you record a call.
-- **Contacts (`READ_CONTACTS`, `WRITE_CONTACTS`):** Used to display your phonebook, match caller names and photos, and edit or delete contacts when you initiate those actions.
-- **Phone State, Calling & Call Log (`READ_PHONE_STATE`, `CALL_PHONE`, `MANAGE_OWN_CALLS`, `READ_CALL_LOG`, `WRITE_CALL_LOG`):** Used to manage SIM and SIP calls through Android Telecom, display unified call history, and act as your Default Phone App when selected.
-- **Notifications & Full-Screen Alerts (`POST_NOTIFICATIONS`, `USE_FULL_SCREEN_INTENT`):** Used to show incoming call screens, ongoing call controls, and persistent SIP registration status.
-- **Run at Startup (`RECEIVE_BOOT_COMPLETED`):** Restarts background SIP registration after your device reboots so you can continue receiving calls.
-- **Install Updates (`REQUEST_INSTALL_PACKAGES`):** Used only when you choose to download and install a signed update APK from GitHub Releases.
+- **SIP, STUN & TURN Credentials (Encrypted at Rest):** Account servers, usernames, digest auth IDs, and passwords you configure are stored locally. Sensitive passwords (SIP account passwords and TURN relay credentials) are encrypted at rest using **AES-256-GCM** keys managed by the **Android Keystore** hardware/OS security module.
+- **Exclusion from Cloud Backup & Device Transfer:** Android Auto Backup (`backup_rules.xml`) and device-to-device transfer rules (`data_extraction_rules.xml`) explicitly **exclude** your credential store and call recordings so sensitive secrets and audio never sync automatically to cloud backup providers.
+- **Call History, Statistics & Scheduled Calls:** Unified SIP and system call logs, call duration/activity statistics, and scheduled call reminders are processed and stored strictly on your device.
+- **Call Recordings & Audible Recording Consent Voice:** When you enable Auto-Record or manually tap Record during a SIP call, recordings are stored exclusively in app-private storage (`IPDialRecordings`) without requiring broad storage permissions. Filenames may include the configured line label, dialed/caller number, and timestamp for your local organization. When **Recording Start Voice** is enabled, DialDuo synthesizes *"This call is now being recorded"* locally on your device via Android Text-to-Speech (or uses a bundled audio cue fallback) and plays it into the call audio so all active participants are informed. You are solely responsible for complying with applicable call-recording consent laws in your jurisdiction.
+- **Local Folder Backups & Restores (User-Initiated):** When you run a manual backup or configure scheduled local backups via Backup & Restore, DialDuo writes only the categories you select (settings, SIP accounts, call history, and/or recordings) to the local device folder you explicitly choose through Android's Storage Access Framework. Backups are never transmitted to developer servers. Because files written to a user-chosen shared folder live outside DialDuo's private sandbox, please protect that destination folder appropriately.
+- **Preferences, Home Screen Widgets & Local Diagnostics:** Visual themes, dialpad styles, codec selections, TrueName local cache, and diagnostic activity logs remain on-device. Home screen widgets read only cached data stored locally on your device.
 
-## 4. Network Connections & Third-Party Services
+---
 
-DialDuo only initiates network connections directly required by features you use:
+## 3. Android Permissions & Minimal Privilege Guarantee
 
-- **Your SIP, STUN, and TURN Providers:** Voice media, SIP registration, and optional account balance queries are sent directly to the providers you configure, under their respective privacy policies.
-- **GitHub Releases (`github.com` / `api.github.com`):** Used only to check for newer public DialDuo releases and download signed APK updates when initiated.
-- **Other Calling & Messaging Apps:** Contact Details may detect compatible apps installed on your device (such as SMS, WhatsApp, Telegram, Signal, Google Meet, Viber, or Messenger) and open them only when you tap an action.
+DialDuo requests Android permissions strictly when required for calling, telecom integration, and user-initiated features:
 
-## 5. Your Choices & Control
+- **Microphone & Audio (`RECORD_AUDIO`, `MODIFY_AUDIO_SETTINGS`):** Captures your voice during VoIP calls, records calls when enabled or triggered, and manages earpiece/speaker/Bluetooth audio routing.
+- **Contacts (`READ_CONTACTS`):** Displays your phonebook inside DialDuo, matches caller names and photos locally, and enables speed dial/favorites widgets. Editing or adding contacts hands off to your device's system Contacts app.
+- **Phone State, Telecom & Call Log (`READ_PHONE_STATE`, `READ_PHONE_NUMBERS`, `CALL_PHONE`, `ANSWER_PHONE_CALLS`, `MANAGE_OWN_CALLS`, `READ_CALL_LOG`, `WRITE_CALL_LOG`):** Manages SIM and SIP calls via Android Telecom, switches SIM lines, updates unified call history, and allows DialDuo to function as your Default Phone App if you choose.
+- **Notifications, Alerts & Keep-Alive (`POST_NOTIFICATIONS`, `USE_FULL_SCREEN_INTENT`, `WAKE_LOCK`, `VIBRATE`, `FOREGROUND_SERVICE*`, `RECEIVE_BOOT_COMPLETED`, `SCHEDULE_EXACT_ALARM`):** Displays incoming and ongoing call controls, keeps SIP registration reliable across background states and reboots, and triggers scheduled call reminders you create.
+- **App Updates (`INTERNET`, `ACCESS_NETWORK_STATE`, `CHANGE_NETWORK_STATE`, `REQUEST_INSTALL_PACKAGES`):** Connects to your configured servers/optional services, detects network changes for SIP reconnection, and installs signed APK updates from GitHub Releases only when you approve installation.
 
-- You can revoke any permission at any time in Android **Settings → Apps → DialDuo → Permissions**.
-- You can remove SIP accounts, clear call history, delete call recordings, or reset app preferences directly inside DialDuo.
-- Uninstalling DialDuo removes all locally stored app-private data.
+**Permissions We Explicitly Do NOT Request:**
+DialDuo does **not** request Device Location (`ACCESS_FINE_LOCATION` / `ACCESS_COARSE_LOCATION`), Camera (`CAMERA`), or broad Storage/Media permissions (`READ_EXTERNAL_STORAGE`, `WRITE_EXTERNAL_STORAGE`, `READ_MEDIA_IMAGES`, `READ_MEDIA_VIDEO`).
 
-## 6. Changes to This Policy
+---
 
-We may update this Privacy Policy as DialDuo evolves. The **Last updated** date at the top indicates the latest revision.
+## 4. Network Connections & Opt-In Third-Party Services
+
+DialDuo initiates network connections **only** for core calling or optional integrations you explicitly configure or sign into:
+
+- **Your Configured SIP, STUN & TURN Providers:** SIP signaling, voice media (RTP, or TLS/SRTP when configured), and optional HTTPS SIP balance URLs communicate directly with the providers you enter, subject to their privacy policies and security practices.
+- **Opt-In Caller ID Lookup (TrueName / Truecaller API):** Only if you voluntarily sign in with your phone number and OTP inside **Settings → Caller ID (TrueName)** does DialDuo transmit your verification phone number, OTP, session token, and unknown incoming/call-history phone numbers directly over HTTPS to Truecaller APIs (`*.truecaller.com`) to resolve caller names and spam scores. DialDuo **never** uploads your saved contacts list, caches lookup results locally on your device, and lets you clear the cache or sign out at any time.
+- **Opt-In Mobile Operator Balance Portals:** Only if you explicitly sign in to link a Banglalink (MyBL), Grameenphone (MyGP), Airtel/Cirkle, Robi, or Teletalk number in the **Balance** screen does DialDuo send your phone number, OTP/login credentials, and session cookies/tokens directly over HTTPS to that carrier's official endpoints (`banglalink.net`, `grameenphone.com`, `cirkle.digital`, `robi.com.bd`, `teletalk.com.bd`) strictly to retrieve and display your balance, minutes, and data status on your device. Session tokens are stored locally and can be cleared anytime by unlinking or logging out.
+- **GitHub Releases (`api.github.com` / `github.com`):** Used solely to check for newer public DialDuo releases and download signed APK installers over HTTPS when you choose to update.
+- **External App & Link Handoffs:** Tapping SMS, WhatsApp, Telegram, Signal, Google Meet, Viber, Messenger, Telegram Community (`t.me/IPDial`), or SupportKori (`supportkori.com`) opens those external apps or websites only upon your direct tap.
+
+---
+
+## 5. Data Retention, Deletion & User Control
+
+You retain complete ownership and control over your data at all times:
+
+- **Granular In-App Deletion:** You can remove individual SIP accounts, log out of TrueName or clear its local cache, unlink/sign out of any SIM balance line, delete individual call recordings, clear call history, or reset all app preferences directly inside DialDuo.
+- **Permission Revocation:** You can revoke any runtime permission anytime in Android **Settings → Apps → DialDuo → Permissions**.
+- **Complete Removal:** Uninstalling DialDuo permanently erases all app-private data, cached tokens, Keystore-encrypted credentials, and private recordings stored inside the app sandbox (excluding any files you manually exported to shared external folders).
+
+---
+
+## 6. Children's Privacy
+
+DialDuo is a general-audience communications utility and is not directed to children under 13 (or the applicable age of digital consent in your jurisdiction). Because we do not collect personal data on developer servers, we do not knowingly collect personal information from children.
+
+---
+
+## 7. Changes & Contact
+
+We may update this Privacy Policy when new features or permissions are introduced; the **Last updated** date above reflects the latest revision. For privacy questions, security disclosures, or source inspection, visit:
+
+- **GitHub Repository:** https://github.com/nazimunaeem/IPDial
+- **Community Support:** https://t.me/IPDial

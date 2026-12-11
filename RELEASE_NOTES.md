@@ -1,5 +1,12 @@
 # DialDuo Release Notes
 
+## v2.1.3
+
+### Highlights
+- **Call Recording & Audible Announcement**: Fixed auto-recording across all SIP accounts and consecutive/multi-call sessions, added high-contrast active/pending recording colors, included line name and phone number in recording filenames, and added an audible **"This call is now being recorded"** voice announcement heard by all call participants (configurable in **Settings → Recording**).
+- **SIP Registration & SIM Balance Reliability**: Improved SIP registration handling and added blinking header indicators when SIM balance sessions expire, alongside smoother Grameenphone balance loading and dismissible Home/Balance banners.
+- **Privacy Policy & Menu Polish**: Restored always-visible Exit in the main menu, removed transient call-duration pills, and strengthened both the in-app Privacy Policy and repository documentation to cover encryption, cloud-backup exclusions, opt-in TrueName/carrier integrations, call-recording voice disclosures, and minimal permissions.
+
 ## v2.1.2
 
 ### Highlights
