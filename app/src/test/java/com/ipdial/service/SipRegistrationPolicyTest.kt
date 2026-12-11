@@ -259,4 +259,41 @@ class SipRegistrationPolicyTest {
             )
         )
     }
+
+    @Test
+    fun sanitizeDomainAndPort_stripsSchemesParamsUserAndParsesPort() {
+        assertEquals(
+            "pbx.example.com" to 5060,
+            SipRegistrationPolicy.sanitizeDomainAndPort("  sip:pbx.example.com:5060;transport=tcp  ", null)
+        )
+        assertEquals(
+            "pbx.example.com" to 5061,
+            SipRegistrationPolicy.sanitizeDomainAndPort("SIPS:user@pbx.example.com:5061/register", null)
+        )
+        assertEquals(
+            "103.129.202.202" to 5080,
+            SipRegistrationPolicy.sanitizeDomainAndPort("103.129.202.202:5060", 5080)
+        )
+        assertEquals(
+            "[2001:db8::1]" to 5061,
+            SipRegistrationPolicy.sanitizeDomainAndPort("sip:[2001:db8::1]:5061;transport=tls", null)
+        )
+        assertEquals(
+            "sip.amarip.net" to null,
+            SipRegistrationPolicy.sanitizeDomainAndPort("sip.amarip.net:99999", null)
+        )
+    }
+
+    @Test
+    fun sanitizeProxyHost_stripsSchemeUserAndWhitespaceWhilePreservingParams() {
+        assertEquals("", SipRegistrationPolicy.sanitizeProxyHost("   "))
+        assertEquals(
+            "10.0.0.1:5060;transport=tcp",
+            SipRegistrationPolicy.sanitizeProxyHost("  sip:10.0.0.1:5060;transport=tcp ")
+        )
+        assertEquals(
+            "proxy.example.com;lr",
+            SipRegistrationPolicy.sanitizeProxyHost("sips:user@proxy.example.com;lr")
+        )
+    }
 }

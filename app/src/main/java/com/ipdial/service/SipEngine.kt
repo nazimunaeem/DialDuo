@@ -139,8 +139,11 @@ object SipEngine {
         }
     }
 
-    private fun stopPjsipThread() {
+    private fun stopPjsipThread(expectedGeneration: Long? = null) {
         synchronized(threadLock) {
+            if (expectedGeneration != null && expectedGeneration != engineGeneration) {
+                return
+            }
             try {
                 pjsipHandler?.removeCallbacksAndMessages(null)
             } catch (_: Throwable) {}
@@ -474,11 +477,8 @@ object SipEngine {
         val threadInfo = "${Thread.currentThread().name}[${Thread.currentThread().id}]"
         log("initAndAwait() called (#$callId gen=$gen from $threadInfo)")
 
-        if (endpoint != null) {
-            log("initAndAwait() skipped (#$callId) — endpoint already set")
-            return gen
-        }
-
+        // Always serialize onto PjsipThread even if endpoint appears non-null so we cannot
+        // return while an in-flight destroy() on PjsipThread is tearing down the old endpoint.
         ensurePjsipThread()
         runOnPjsipThreadAndWait {
             doInitLocked(context, callId)
@@ -663,23 +663,10 @@ object SipEngine {
                             userAgent = "IPDial/1.1 (Android)"
                             maxCalls = 8
                             stunIgnoreFailure = true
-
-                            // STUN servers for NAT traversal (ICE candidate gathering).
-                            // Two public servers for redundancy — if one is unreachable
-                            // on a given network, ICE still gets srflx candidates from
-                            // the other. Even with STUN+ICE, symmetric/CGNAT networks
-                            // structurally require a TURN relay (user-configurable in
-                            // Settings → Network).
-                            try {
-                                stunServer.add("stun.l.google.com:19302")
-                            } catch (_: Throwable) {
-                                log("Failed to add Google STUN server", isError = true)
-                            }
-                            try {
-                                stunServer.add("stun.cloudflare.com:3478")
-                            } catch (_: Throwable) {
-                                log("Failed to add Cloudflare STUN server", isError = true)
-                            }
+                            // Do not populate uaConfig.stunServer at libInit() time: PJSIP
+                            // probes endpoint STUN servers synchronously during libInit(), which
+                            // stalls PjsipThread for 10-16+ seconds on carrier/firewall networks
+                            // that drop UDP STUN and times out engine init / account setup.
                         }
                     }
                     libInit(epCfg)
@@ -717,11 +704,11 @@ object SipEngine {
         }
     }
 
-    fun addAccount(account: SipAccount): Boolean {
-        logEx("addAccount requested: id=${account.id} user=${account.username}")
+    fun addAccount(account: SipAccount, forceRecreate: Boolean = false): Boolean {
+        logEx("addAccount requested: id=${account.id} user=${account.username} forceRecreate=$forceRecreate")
         ensurePjsipThread()
         val result = runOnPjsipThreadAndWait {
-            addAccountOnPjsipThread(account)
+            addAccountOnPjsipThread(account, forceRecreate = forceRecreate)
         }
         if (result == null) {
             log("addAccount timed out waiting for PJSIP thread for ${account.id}", true)
@@ -738,11 +725,11 @@ object SipEngine {
         ensurePjsipThread()
         runOnPjsipThread {
             registerCurrentThreadEx()
-            _registrationEvents.tryEmit(RegistrationEvent(account.id, RegStatus.REGISTERING, 0, "Registering..."))
             val existing = accountMap[account.id]
             if (!forceRecreate && existing != null) {
                 try {
                     existing.setRegistration(true)
+                    _registrationEvents.tryEmit(RegistrationEvent(account.id, RegStatus.REGISTERING, 0, "Registering..."))
                     return@runOnPjsipThread
                 } catch (e: Throwable) {
                     val isBusy = e.message?.contains("PJSIP_EBUSY", ignoreCase = true) == true ||
@@ -754,11 +741,12 @@ object SipEngine {
                     log("reregisterAccount setRegistration failed for ${account.id}, re-adding: ${e.message}", true)
                 }
             }
+            _registrationEvents.tryEmit(RegistrationEvent(account.id, RegStatus.REGISTERING, 0, "Registering..."))
             if (forceRecreate && existing != null) {
                 log("reregisterAccount forceRecreate: rebuilding account ${account.id}", false)
                 removeAccountOnPjsipThread(account.id)
             }
-            addAccountOnPjsipThread(account)
+            addAccountOnPjsipThread(account, forceRecreate = forceRecreate)
         }
     }
 
@@ -789,9 +777,9 @@ object SipEngine {
         }
     }
 
-    private fun addAccountOnPjsipThread(account: SipAccount): Boolean {
+    private fun addAccountOnPjsipThread(account: SipAccount, forceRecreate: Boolean = false): Boolean {
         registerCurrentThreadEx()
-        logEx("addAccount: id=${account.id} user=${account.username} passLen=${account.password.length}")
+        logEx("addAccount: id=${account.id} user=${account.username} passLen=${account.password.length} forceRecreate=$forceRecreate")
         if (endpoint == null) {
             appContext?.let { ctx ->
                 logEx("addAccount: endpoint was null, running lazy PJSIP init", false)
@@ -807,7 +795,7 @@ object SipEngine {
         }
         try {
             val existingConfig = accountConfigs[account.id]
-            if (existingConfig != null) {
+            if (!forceRecreate && existingConfig != null) {
                 val hasChanged = SipRegistrationPolicy.hasAccountRegistrationConfigChanged(existingConfig, account)
 
                 if (!hasChanged) {
@@ -848,17 +836,16 @@ object SipEngine {
                 removeAccountOnPjsipThread(account.id)
             }
 
-            val cleanUsername = account.username.trim()
-            var cleanDomain = account.domain.trim().removePrefix("sip:").removePrefix("sips:")
-            var explicitPort = account.port
-            if (cleanDomain.contains(":")) {
-                val parts = cleanDomain.split(":")
-                cleanDomain = parts[0]
-                if (explicitPort == null || explicitPort <= 0) {
-                    explicitPort = parts.getOrNull(1)?.toIntOrNull()
-                }
+            val cleanUsername = account.username.trim().filter { !it.isWhitespace() }
+            val (cleanDomain, explicitPort) = SipRegistrationPolicy.sanitizeDomainAndPort(account.domain, account.port)
+            val cleanProxy = SipRegistrationPolicy.sanitizeProxyHost(account.proxy)
+            if (cleanUsername.isBlank() || cleanDomain.isBlank()) {
+                log("addAccount failed: blank username or domain for ${account.id}", true)
+                _registrationEvents.tryEmit(
+                    RegistrationEvent(account.id, RegStatus.ERROR, 0, "Invalid SIP username or domain")
+                )
+                return false
             }
-            val cleanProxy = account.proxy.trim().removePrefix("sip:").removePrefix("sips:")
 
             val acfg = AccountConfig().apply {
                 idUri = "sip:$cleanUsername@$cleanDomain"
@@ -886,10 +873,12 @@ object SipEngine {
                 sipConfig.authCreds.add(cred)
 
                 if (cleanProxy.isNotBlank()) {
-                    val proxyUri = if (cleanProxy.contains(";lr")) {
-                        "sip:$cleanProxy"
+                    val hasTransportParam = cleanProxy.contains("transport=", ignoreCase = true)
+                    val proxyTransportSuffix = if (hasTransportParam) "" else transportSuffix
+                    val proxyUri = if (cleanProxy.contains(";lr", ignoreCase = true)) {
+                        "sip:$cleanProxy$proxyTransportSuffix"
                     } else {
-                        "sip:$cleanProxy$transportSuffix;lr"
+                        "sip:$cleanProxy$proxyTransportSuffix;lr"
                     }
                     sipConfig.proxies.add(proxyUri)
                 }
@@ -931,10 +920,12 @@ object SipEngine {
                             TurnTransport.TLS -> pj_turn_tp_type.PJ_TURN_TP_TLS
                             TurnTransport.UDP -> pj_turn_tp_type.PJ_TURN_TP_UDP
                         }
+                        mediaStunUse = pjsua_stun_use.PJSUA_STUN_USE_DISABLED
                         log("Opt-in ICE + TURN enabled: server=$gServer transport=$globalTurnTransport", isError = false)
                     } else {
                         iceEnabled = false
                         turnEnabled = false
+                        mediaStunUse = pjsua_stun_use.PJSUA_STUN_USE_DISABLED
                     }
                     // Rely on registrar Via received/rport (contactRewriteUse=1) instead of
                     // STUN-cached public IPs for SIP signaling, which go stale across network
@@ -962,7 +953,7 @@ object SipEngine {
                 onBalanceDetected = ::reportSipDetectedBalance
             )
             try {
-                // HACK: Add config BEFORE create to ensure callbacks have access to it
+                // Add config BEFORE create so callbacks have access to it; remove on failure
                 accountConfigs[account.id] = account
                 
                 configureCodecs(account)
@@ -976,6 +967,8 @@ object SipEngine {
                 currentAgcEnabled = account.agcEnabled
                 log("Audio settings cached: EC=$currentEcEnabled, NS=$currentNsEnabled, AGC=$currentAgcEnabled")
             } catch (e: Throwable) {
+                accountConfigs.remove(account.id)
+                accountMap.remove(account.id)
                 deleteAccountNative(pjAcc)
                 throw e
             }
@@ -2498,12 +2491,7 @@ object SipEngine {
             } catch (e: Throwable) {
                 log("destroy failed: ${e.message}", true)
             } finally {
-                val shouldStopThread = synchronized(threadLock) {
-                    expectedGeneration == null || expectedGeneration == engineGeneration
-                }
-                if (shouldStopThread) {
-                    stopPjsipThread()
-                }
+                stopPjsipThread(expectedGeneration)
             }
         }
     }

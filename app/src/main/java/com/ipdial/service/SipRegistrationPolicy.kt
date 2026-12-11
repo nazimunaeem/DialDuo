@@ -200,4 +200,67 @@ object SipRegistrationPolicy {
         if (prevNetworkKey != nextNetworkKey) return true
         return hasUnregisteredOrMissingAccount
     }
+
+    /**
+     * Strips accidental URI schemes (`sip:`/`sips:`), user info (`user@`), path/query/params
+     * (`;transport=tcp`, `/...`), and whitespace from a SIP domain/host string, extracting any
+     * embedded `:port` when [explicitPort] is absent.
+     */
+    fun sanitizeDomainAndPort(rawDomain: String, explicitPort: Int?): Pair<String, Int?> {
+        var cleaned = rawDomain.trim()
+        cleaned = stripSipSchemePrefix(cleaned)
+        cleaned = cleaned
+            .substringBefore(';')
+            .substringBefore('?')
+            .substringBefore('/')
+            .trim()
+        if (cleaned.contains('@')) {
+            cleaned = cleaned.substringAfterLast('@').trim()
+        }
+        cleaned = cleaned.filter { !it.isWhitespace() }
+
+        var parsedPort: Int? = null
+        val host: String
+        if (cleaned.startsWith("[")) {
+            val closeIdx = cleaned.indexOf(']')
+            if (closeIdx > 0) {
+                host = cleaned.substring(0, closeIdx + 1)
+                val remainder = cleaned.substring(closeIdx + 1)
+                if (remainder.startsWith(":")) {
+                    parsedPort = remainder.substring(1).toIntOrNull()?.takeIf { it in 1..65535 }
+                }
+            } else {
+                host = cleaned
+            }
+        } else if (cleaned.contains(':')) {
+            val firstColon = cleaned.indexOf(':')
+            host = cleaned.substring(0, firstColon)
+            parsedPort = cleaned.substring(firstColon + 1).toIntOrNull()?.takeIf { it in 1..65535 }
+        } else {
+            host = cleaned
+        }
+
+        val resolvedPort = explicitPort?.takeIf { it in 1..65535 } ?: parsedPort
+        return host to resolvedPort
+    }
+
+    /**
+     * Strips accidental `sip:`/`sips:` scheme prefixes, `user@` parts, and whitespace from an
+     * outbound proxy host string while preserving optional `;lr` / `;transport=` parameters.
+     */
+    fun sanitizeProxyHost(rawProxy: String): String {
+        var cleaned = rawProxy.trim()
+        if (cleaned.isEmpty()) return ""
+        cleaned = stripSipSchemePrefix(cleaned)
+        if (cleaned.contains('@')) {
+            cleaned = cleaned.substringAfterLast('@')
+        }
+        return cleaned.filter { !it.isWhitespace() }
+    }
+
+    private fun stripSipSchemePrefix(value: String): String = when {
+        value.startsWith("sips:", ignoreCase = true) -> value.substring(5)
+        value.startsWith("sip:", ignoreCase = true) -> value.substring(4)
+        else -> value
+    }
 }

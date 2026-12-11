@@ -131,7 +131,7 @@ fun AccountsScreen(
                 }
             }
 
-            items(accounts) { account ->
+            items(accounts, key = { it.id }) { account ->
                 AccountSettingsRow(
                     account = account,
                     vm = vm,
@@ -152,8 +152,8 @@ fun AccountsScreen(
                 vm = vm,
                 existing = editingAccount,
                 defaultDomain = defaultDomain,
-                onSave = { account ->
-                    vm.saveAccount(account)
+                onSave = { account, forceRetry ->
+                    vm.saveAccount(account, forceRetry = forceRetry)
                     // Sheet stays open: it observes live registration status and
                     // dismisses itself once the account registers successfully.
                 },
@@ -319,7 +319,7 @@ fun AccountEditSheet(
     vm: SipViewModel,
     existing: SipAccount?,
     defaultDomain: String,
-    onSave: (SipAccount) -> Unit,
+    onSave: (SipAccount, Boolean) -> Unit,
     onDismiss: () -> Unit
 ) {
     var label        by remember { mutableStateOf(existing?.label ?: "") }
@@ -346,13 +346,15 @@ fun AccountEditSheet(
     var savedAccountId by remember { mutableStateOf<String?>(null) }
     var lastObservedStatus by remember { mutableStateOf<RegStatus?>(null) }
     var sawRegisteringTransition by remember { mutableStateOf(false) }
+    var regAttemptCounter by remember { mutableStateOf(0) }
+    var initialErrorSnapshot by remember { mutableStateOf<String?>(null) }
 
     val keyboard = LocalSoftwareKeyboardController.current
 
     // Observe live registration status so the sheet can show progress and auto-close
     // once the account actually registers (or show the error and let the user fix it).
     val allAccounts by vm.accounts.collectAsState()
-    LaunchedEffect(savedAccountId, allAccounts) {
+    LaunchedEffect(savedAccountId, regAttemptCounter, allAccounts) {
         val id = savedAccountId ?: return@LaunchedEffect
         val live = allAccounts.firstOrNull { it.id == id } ?: return@LaunchedEffect
         when (live.regStatus) {
@@ -369,7 +371,10 @@ fun AccountEditSheet(
                 regStatusError = false
             }
             RegStatus.ERROR -> {
-                if (sawRegisteringTransition || lastObservedStatus != RegStatus.ERROR) {
+                if (sawRegisteringTransition ||
+                    lastObservedStatus != RegStatus.ERROR ||
+                    live.regStatusText != initialErrorSnapshot
+                ) {
                     isSaving = false
                     regStatusText = live.regStatusText.ifBlank {
                         "Registration failed — check username/password"
@@ -381,6 +386,41 @@ fun AccountEditSheet(
             else -> {}
         }
         lastObservedStatus = live.regStatus
+    }
+
+    // Reconcile immediate persistent errors (e.g., offline -> still offline, or missing mic -> still missing mic)
+    // and guard against any missing service callback so the Register button never hangs permanently.
+    LaunchedEffect(savedAccountId, regAttemptCounter) {
+        val id = savedAccountId ?: return@LaunchedEffect
+        kotlinx.coroutines.delay(800L)
+        if (isSaving && savedAccountId == id) {
+            val live = vm.accounts.value.firstOrNull { it.id == id }
+            if (live != null && live.regStatus == RegStatus.ERROR && !sawRegisteringTransition) {
+                isSaving = false
+                regStatusText = live.regStatusText.ifBlank {
+                    "Registration failed — check username/password"
+                }
+                regStatusError = true
+                savedAccountId = null
+                return@LaunchedEffect
+            }
+        }
+        kotlinx.coroutines.delay(49_200L)
+        if (isSaving && savedAccountId == id) {
+            isSaving = false
+            val live = vm.accounts.value.firstOrNull { it.id == id }
+            if (live?.regStatus == RegStatus.REGISTERED) {
+                regStatusText = "Registered (200 OK)"
+                regStatusError = false
+                savedAccountId = null
+                onDismiss()
+            } else {
+                regStatusText = live?.regStatusText?.takeIf { it.isNotBlank() && it != "Registering..." }
+                    ?: "Registration timed out — check network and server settings"
+                regStatusError = true
+                savedAccountId = null
+            }
+        }
     }
 
     val savedLabels by vm.repo.savedLabels.collectAsState(initial = emptyList<String>())
@@ -620,19 +660,19 @@ fun AccountEditSheet(
                         val registrationChanged = credentialsChanged ||
                             existing?.regStatus != RegStatus.REGISTERED
 
-                        onSave(regAccount)
+                        val forceRetry = !credentialsChanged && registrationChanged
+                        onSave(regAccount, forceRetry)
                         if (!registrationChanged) {
                             onDismiss()
                         } else {
-                            if (!credentialsChanged) {
-                                vm.retryRegistration(regAccount)
-                            }
                             isSaving = true
                             regStatusText = "Registering..."
                             regStatusError = false
                             sawRegisteringTransition = false
                             lastObservedStatus = existing?.regStatus
+                            initialErrorSnapshot = if (existing?.regStatus == RegStatus.ERROR) existing.regStatusText else null
                             savedAccountId = regAccount.id
+                            regAttemptCounter++
                         }
                     },
                     enabled = !isSaving,

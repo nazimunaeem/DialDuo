@@ -41,6 +41,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.update
 import java.util.UUID
 
 private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "ipdial_accounts")
@@ -934,7 +935,7 @@ class AccountRepository(private val context: Context) {
 
     suspend fun deleteAccount(id: String) {
         val current = accounts.first().filter { it.id != id }
-        _liveRegStatus.value = _liveRegStatus.value - id
+        _liveRegStatus.update { it - id }
         saveAccounts(current)
     }
 
@@ -944,9 +945,7 @@ class AccountRepository(private val context: Context) {
     }
 
     suspend fun updateRegStatus(accountId: String, status: RegStatus, text: String = "") {
-        val current = _liveRegStatus.value.toMutableMap()
-        current[accountId] = Pair(status, text)
-        _liveRegStatus.value = current
+        _liveRegStatus.update { it + (accountId to Pair(status, text)) }
     }
 
     private fun secureAccount(acc: SipAccount): SipAccount {

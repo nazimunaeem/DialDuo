@@ -2290,7 +2290,7 @@ class SipViewModel @JvmOverloads constructor(
         selectAudioDevice(next)
     }
 
-    fun saveAccount(account: SipAccount) = viewModelScope.launch(Dispatchers.IO) {
+    fun saveAccount(account: SipAccount, forceRetry: Boolean = false) = viewModelScope.launch(Dispatchers.IO) {
         repo.saveAccount(account)
         if (account.label.isNotBlank()) repo.addSavedLabel(account.label)
         if (account.domain.isNotBlank()) repo.addSavedHost(account.domain)
@@ -2301,11 +2301,32 @@ class SipViewModel @JvmOverloads constructor(
                 android.Manifest.permission.RECORD_AUDIO
             ) == android.content.pm.PackageManager.PERMISSION_GRANTED
             if (!hasMic) {
+                if (forceRetry) {
+                    withContext(Dispatchers.Main) {
+                        Toast.makeText(app, "Allow microphone permission to register SIP", Toast.LENGTH_SHORT).show()
+                    }
+                }
                 repo.updateRegStatus(
                     account.id,
                     RegStatus.ERROR,
                     "Microphone permission required to register"
                 )
+            } else if (!isNetworkConnected()) {
+                if (forceRetry) {
+                    withContext(Dispatchers.Main) {
+                        Toast.makeText(app, "No internet connection", Toast.LENGTH_SHORT).show()
+                    }
+                }
+                repo.updateRegStatus(account.id, RegStatus.ERROR, "Offline (no internet)")
+                if (!com.ipdial.service.SipService.isForegroundRunning) {
+                    com.ipdial.service.SipService.start(app)
+                }
+            } else if (forceRetry) {
+                repo.updateRegStatus(account.id, RegStatus.REGISTERING, "Registering...")
+                val dispatched = com.ipdial.service.SipService.retryAccount(app, account.id)
+                if (!dispatched) {
+                    repo.updateRegStatus(account.id, RegStatus.ERROR, "Unable to start SIP service — retry")
+                }
             } else if (!com.ipdial.service.SipService.isForegroundRunning) {
                 com.ipdial.service.SipService.start(app)
             }
