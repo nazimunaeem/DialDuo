@@ -296,4 +296,14 @@ class SipRegistrationPolicyTest {
             SipRegistrationPolicy.sanitizeProxyHost("sips:user@proxy.example.com;lr")
         )
     }
+
+    @Test
+    fun resolveAccountNatRewritePolicy_disablesContactRewriteToPreventPjsip25Abort() {
+        val policy = SipRegistrationPolicy.resolveAccountNatRewritePolicy()
+        assertEquals(0, policy.contactRewriteUse)
+        assertEquals(1, policy.viaRewriteUse)
+        assertEquals(1, policy.contactUseSrcPort)
+        assertEquals(0, policy.sipOutboundUse)
+        assertEquals(15, policy.udpKeepAliveIntervalSec)
+    }
 }

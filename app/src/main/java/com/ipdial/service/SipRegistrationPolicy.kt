@@ -13,6 +13,30 @@ object SipRegistrationPolicy {
     const val NETWORK_CHANGE_DEBOUNCE_MS = 600L
     const val RESUME_REFRESH_MIN_INTERVAL_MS = 15_000L
 
+    data class AccountNatRewritePolicy(
+        val contactRewriteUse: Int,
+        val viaRewriteUse: Int,
+        val contactUseSrcPort: Int,
+        val sipOutboundUse: Int,
+        val udpKeepAliveIntervalSec: Int
+    )
+
+    /**
+     * PJSIP 2.5.0 calls acc_check_nat_addr() whenever contactRewriteUse != 0 and
+     * aborts the process with SIGABRT on `pj_assert(contact_hdr != NULL)` in
+     * pjsua_acc.c:1628 if a registrar/middlebox omits/alters Contact or a mobile
+     * interface transition occurs mid-REGISTER. Disabling contactRewriteUse skips
+     * acc_check_nat_addr() completely while viaRewriteUse + contactUseSrcPort +
+     * 15s UDP keep-alives maintain NAT pinhole routing via Via received/rport.
+     */
+    fun resolveAccountNatRewritePolicy(): AccountNatRewritePolicy = AccountNatRewritePolicy(
+        contactRewriteUse = 0,
+        viaRewriteUse = 1,
+        contactUseSrcPort = 1,
+        sipOutboundUse = 0,
+        udpKeepAliveIntervalSec = 15
+    )
+
     fun shouldRefreshRegisteredOnResume(
         lastHealthyAtMs: Long?,
         nowMs: Long,

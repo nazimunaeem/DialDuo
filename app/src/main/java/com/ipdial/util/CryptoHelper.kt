@@ -101,25 +101,35 @@ object CryptoHelper {
         }
     }
 
-    private fun getOrCreateKeystoreKey(): SecretKey? {
-        return try {
-            val ks = KeyStore.getInstance(KEYSTORE_PROVIDER).apply { load(null) }
-            val existing = ks.getKey(KEY_ALIAS, null) as? SecretKey
-            if (existing != null) return existing
+    @Volatile
+    private var cachedKeystoreKey: SecretKey? = null
 
-            val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, KEYSTORE_PROVIDER)
-            val spec = KeyGenParameterSpec.Builder(
-                KEY_ALIAS,
-                KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
-            )
-                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
-                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
-                .setKeySize(256)
-                .build()
-            generator.init(spec)
-            generator.generateKey()
-        } catch (_: Throwable) {
-            null
+    private fun getOrCreateKeystoreKey(): SecretKey? {
+        cachedKeystoreKey?.let { return it }
+        return synchronized(this) {
+            cachedKeystoreKey?.let { return@synchronized it }
+            try {
+                val ks = KeyStore.getInstance(KEYSTORE_PROVIDER).apply { load(null) }
+                val existing = ks.getKey(KEY_ALIAS, null) as? SecretKey
+                if (existing != null) {
+                    cachedKeystoreKey = existing
+                    return@synchronized existing
+                }
+
+                val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, KEYSTORE_PROVIDER)
+                val spec = KeyGenParameterSpec.Builder(
+                    KEY_ALIAS,
+                    KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
+                )
+                    .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                    .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                    .setKeySize(256)
+                    .build()
+                generator.init(spec)
+                generator.generateKey().also { cachedKeystoreKey = it }
+            } catch (_: Throwable) {
+                null
+            }
         }
     }
 }

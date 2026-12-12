@@ -27,6 +27,7 @@ firestore.indexes.json
 firebase-debug.log
 .firebase-debug.log
 firestore-debug.log
+*-debug.log
 
 # Firebase Hosting (web + admin console; deploy config, targets, site assets)
 hosting/

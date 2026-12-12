@@ -127,8 +127,9 @@ fun DialpadScreen(
     val clipboardManager = LocalClipboardManager.current
 
     // DTMF feedback for key presses when "Dialpad beeps" is enabled.
-    val toneGenerator = remember {
-        runCatching {
+    val toneGenerator = remember(dialpadBeep) {
+        if (!dialpadBeep) null
+        else runCatching {
             android.media.ToneGenerator(android.media.AudioManager.STREAM_DTMF, 80)
         }.getOrNull()
     }

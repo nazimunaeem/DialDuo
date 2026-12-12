@@ -308,7 +308,11 @@ class MainActivity : ComponentActivity() {
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED) {
             vm.syncContacts()
         }
-        com.ipdial.service.SipService.checkRegistration(this)
+        window.decorView.post {
+            if (!isFinishing && !isDestroyed) {
+                com.ipdial.service.SipService.checkRegistration(this)
+            }
+        }
         val session = currentLiveSession()
         updateVolumeControlStream(session, vm.audioDeviceMode.value)
         val hostedHere = isCallScreenVisible(session) &&
@@ -427,49 +431,13 @@ class MainActivity : ComponentActivity() {
             applyLockScreenFlags()
         }
 
-        updateVolumeControlStream(currentLiveSession(), vm.audioDeviceMode.value)
-        lifecycleScope.launch {
-            combine(vm.callSession, vm.audioDeviceMode) { session, mode ->
-                session to mode
-            }.collect { (session, mode) ->
-                updateVolumeControlStream(session, mode)
-            }
-        }
-        
         startupPermissionFlowRan = savedInstanceState?.getBoolean(KEY_STARTUP_FLOW_RAN, false) ?: false
         val isCallOrAlertLaunch = isCallScreenVisible(currentLiveSession()) ||
             isScheduledAlertPresentationActive(intent?.action) ||
             intent?.action == Intent.ACTION_CALL ||
             intent?.action == WidgetContract.ACTION_WIDGET_CALL ||
             com.ipdial.service.IncomingCallPresentationHelper.isCallLaunchAction(intent?.action)
-        syncAlreadyGrantedStartupState()
 
-        val defaultDialerIntent = com.ipdial.service.sim.DefaultDialerHelper.createRequestDefaultDialerIntent(
-            this,
-            allowSettingsFallback = false
-        )
-        when (
-            com.ipdial.service.sim.DefaultDialerHelper.resolveStartupOnboardingStep(
-                alreadyRanThisLaunch = startupPermissionFlowRan,
-                isCallOrAlertLaunch = isCallOrAlertLaunch,
-                isDefaultDialer = com.ipdial.service.sim.DefaultDialerHelper.isDefaultDialer(this),
-                hasStartupPromptIntent = defaultDialerIntent != null
-            )
-        ) {
-            com.ipdial.service.sim.DefaultDialerHelper.StartupOnboardingStep.ASK_DEFAULT_DIALER -> {
-                startupPermissionFlowRan = true
-                try {
-                    defaultDialerLauncher.launch(defaultDialerIntent!!)
-                } catch (_: Throwable) {
-                    requestRequiredPermissions()
-                }
-            }
-            com.ipdial.service.sim.DefaultDialerHelper.StartupOnboardingStep.ASK_REQUIRED_PERMISSIONS -> {
-                startupPermissionFlowRan = true
-                requestRequiredPermissions()
-            }
-            com.ipdial.service.sim.DefaultDialerHelper.StartupOnboardingStep.SYNC_ONLY -> Unit
-        }
         handleIntent(intent)
 
         setContent {
@@ -549,6 +517,44 @@ class MainActivity : ComponentActivity() {
                     )
                 }
             }
+        }
+
+        // Defer startup permission/role prompts and service checks until after the first frame
+        // renders so VRI SurfaceSyncGroup completes well under 1000ms without dialog contention.
+        window.decorView.post {
+            if (!isFinishing && !isDestroyed) {
+                syncAlreadyGrantedStartupState()
+                runStartupOnboardingIfNeeded(isCallOrAlertLaunch)
+            }
+        }
+    }
+
+    private fun runStartupOnboardingIfNeeded(isCallOrAlertLaunch: Boolean) {
+        val defaultDialerIntent = com.ipdial.service.sim.DefaultDialerHelper.createRequestDefaultDialerIntent(
+            this,
+            allowSettingsFallback = false
+        )
+        when (
+            com.ipdial.service.sim.DefaultDialerHelper.resolveStartupOnboardingStep(
+                alreadyRanThisLaunch = startupPermissionFlowRan,
+                isCallOrAlertLaunch = isCallOrAlertLaunch,
+                isDefaultDialer = com.ipdial.service.sim.DefaultDialerHelper.isDefaultDialer(this),
+                hasStartupPromptIntent = defaultDialerIntent != null
+            )
+        ) {
+            com.ipdial.service.sim.DefaultDialerHelper.StartupOnboardingStep.ASK_DEFAULT_DIALER -> {
+                startupPermissionFlowRan = true
+                try {
+                    defaultDialerLauncher.launch(defaultDialerIntent!!)
+                } catch (_: Throwable) {
+                    requestRequiredPermissions()
+                }
+            }
+            com.ipdial.service.sim.DefaultDialerHelper.StartupOnboardingStep.ASK_REQUIRED_PERMISSIONS -> {
+                startupPermissionFlowRan = true
+                requestRequiredPermissions()
+            }
+            com.ipdial.service.sim.DefaultDialerHelper.StartupOnboardingStep.SYNC_ONLY -> Unit
         }
     }
 
@@ -1346,10 +1352,16 @@ fun MainPagerScreen(
             }
         )
 
+        var prewarmAdjacentTabs by remember { mutableStateOf(false) }
+        LaunchedEffect(Unit) {
+            kotlinx.coroutines.delay(350)
+            prewarmAdjacentTabs = true
+        }
+
         HorizontalPager(
             state = pagerState,
             modifier = Modifier.weight(1f),
-            beyondViewportPageCount = 1
+            beyondViewportPageCount = if (prewarmAdjacentTabs) 1 else 0
         ) { page ->
             when (page) {
                 0 -> HomeScreen(

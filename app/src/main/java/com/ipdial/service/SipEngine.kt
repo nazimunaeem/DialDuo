@@ -160,8 +160,12 @@ object SipEngine {
     private var isLibraryLoaded = false
     internal val accountMap = java.util.concurrent.ConcurrentHashMap<String, SipAccountDelegate>()
     internal val accountConfigs = java.util.concurrent.ConcurrentHashMap<String, SipAccount>()
+    internal val accountPushConfigs = java.util.concurrent.ConcurrentHashMap<String, SipPushContactPolicy.PushRegistrationConfig>()
     internal val callMap = java.util.concurrent.ConcurrentHashMap<Int, SipCallDelegate>()
     internal val registeredThreads = java.util.Collections.synchronizedSet(mutableSetOf<Long>())
+
+    fun hasActiveCalls(): Boolean =
+        callMap.isNotEmpty() || (_callSession.value != null && _callSession.value?.state != CallState.DISCONNECTED)
     internal val localHangupCauses = java.util.concurrent.ConcurrentHashMap<Int, Int>()
     internal val sipLegs = java.util.concurrent.ConcurrentHashMap<Int, CallSession>()
     internal val sipLegConnectedAtMs = java.util.concurrent.ConcurrentHashMap<Int, Long>()
@@ -369,6 +373,30 @@ object SipEngine {
                 fresh.forEach { reAddAccountIfNeeded(it) }
             }
         }
+    }
+
+    @Volatile
+    private var globalPushConfig = SipPushContactPolicy.PushRegistrationConfig()
+
+    fun updatePushRegistrationConfig(
+        enabled: Boolean,
+        fcmToken: String,
+        senderId: String
+    ): Boolean {
+        val next = SipPushContactPolicy.PushRegistrationConfig(
+            enabled = enabled,
+            fcmToken = fcmToken,
+            senderId = senderId
+        )
+        val changed = SipPushContactPolicy.hasEffectiveConfigChanged(globalPushConfig, next)
+        globalPushConfig = next
+        if (changed) {
+            log(
+                "Push registration config updated: active=${next.isActive} hasToken=${next.sanitizedToken.isNotEmpty()}",
+                false
+            )
+        }
+        return changed
     }
 
     private fun reAddAccountIfNeeded(account: SipAccount) {
@@ -807,9 +835,12 @@ object SipEngine {
             return false
         }
         try {
+            val pushConfigSnapshot = globalPushConfig
             val existingConfig = accountConfigs[account.id]
+            val existingPushConfig = accountPushConfigs[account.id]
             if (!forceRecreate && existingConfig != null) {
-                val hasChanged = SipRegistrationPolicy.hasAccountRegistrationConfigChanged(existingConfig, account)
+                val hasChanged = SipRegistrationPolicy.hasAccountRegistrationConfigChanged(existingConfig, account) ||
+                    SipPushContactPolicy.hasEffectiveConfigChanged(existingPushConfig, pushConfigSnapshot)
 
                 if (!hasChanged) {
                     log("Account ${account.id} configuration unchanged, triggering re-registration")
@@ -885,6 +916,11 @@ object SipEngine {
                 val cred = AuthCredInfo("digest", "*", authUser, 0, account.password)
                 sipConfig.authCreds.add(cred)
 
+                val pushContactUriParams = SipPushContactPolicy.buildContactUriParams(pushConfigSnapshot)
+                if (pushContactUriParams.isNotEmpty()) {
+                    sipConfig.contactUriParams = pushContactUriParams
+                }
+
                 if (cleanProxy.isNotBlank()) {
                     val hasTransportParam = cleanProxy.contains("transport=", ignoreCase = true)
                     val proxyTransportSuffix = if (hasTransportParam) "" else transportSuffix
@@ -940,13 +976,16 @@ object SipEngine {
                         turnEnabled = false
                         mediaStunUse = pjsua_stun_use.PJSUA_STUN_USE_DISABLED
                     }
-                    // Rely on registrar Via received/rport (contactRewriteUse=1) instead of
-                    // STUN-cached public IPs for SIP signaling, which go stale across network
-                    // switches or stall on networks that block UDP STUN ports.
+                    val natPolicy = SipRegistrationPolicy.resolveAccountNatRewritePolicy()
+                    // Rely on registrar Via received/rport + UDP keep-alives instead of STUN or
+                    // contactRewriteUse (which triggers PJSIP 2.5.0 pjsua_acc.c:1628 SIGABRT in
+                    // acc_check_nat_addr when Contact headers or mobile interfaces shift).
                     sipStunUse = pjsua_stun_use.PJSUA_STUN_USE_DISABLED
-                    contactRewriteUse = 1
-                    sipOutboundUse = 0
-                    udpKaIntervalSec = 15
+                    contactRewriteUse = natPolicy.contactRewriteUse
+                    viaRewriteUse = natPolicy.viaRewriteUse
+                    contactUseSrcPort = natPolicy.contactUseSrcPort
+                    sipOutboundUse = natPolicy.sipOutboundUse
+                    udpKaIntervalSec = natPolicy.udpKeepAliveIntervalSec.toLong()
                 }
 
                 mwiConfig.apply {
@@ -955,7 +994,7 @@ object SipEngine {
                 }
             }
 
-            val pjAcc = SipAccountDelegate(
+            var pjAcc = SipAccountDelegate(
                 accountId = account.id,
                 callMap = callMap,
                 accountConfigs = accountConfigs,
@@ -971,9 +1010,43 @@ object SipEngine {
                 
                 configureCodecs(account)
 
-                pjAcc.create(acfg)
+                try {
+                    pjAcc.create(acfg)
+                } catch (createErr: Throwable) {
+                    val usedPushUriParams = acfg.sipConfig.contactUriParams.orEmpty().isNotEmpty()
+                    if (usedPushUriParams && SipPushContactPolicy.isContactUriTooLongError(createErr)) {
+                        log(
+                            "Contact URI exceeded PJSIP length limit with RFC 8599 params for ${account.id}; retrying with SIP REGISTER push headers",
+                            false
+                        )
+                        deleteAccountNative(pjAcc)
+                        acfg.sipConfig.contactUriParams = ""
+                        SipPushContactPolicy.buildFallbackRegisterHeaders(pushConfigSnapshot).forEach { (hName, hVal) ->
+                            acfg.regConfig.headers.add(
+                                SipHeader().apply {
+                                    setHName(hName)
+                                    setHValue(hVal)
+                                }
+                            )
+                        }
+                        pjAcc = SipAccountDelegate(
+                            accountId = account.id,
+                            callMap = callMap,
+                            accountConfigs = accountConfigs,
+                            _callSession = _callSession,
+                            _registrationEvents = _registrationEvents,
+                            onIncomingCall = onIncomingCall,
+                            log = ::log,
+                            onBalanceDetected = ::reportSipDetectedBalance
+                        )
+                        pjAcc.create(acfg)
+                    } else {
+                        throw createErr
+                    }
+                }
                 accountMap[account.id] = pjAcc
-                log("Account added successfully: ${account.id} (${account.username})")
+                accountPushConfigs[account.id] = pushConfigSnapshot
+                log("Account added successfully: ${account.id} (${account.username}, pushActive=${pushConfigSnapshot.isActive})")
 
                 currentEcEnabled = account.ecEnabled
                 currentNsEnabled = account.nsEnabled
@@ -981,6 +1054,7 @@ object SipEngine {
                 log("Audio settings cached: EC=$currentEcEnabled, NS=$currentNsEnabled, AGC=$currentAgcEnabled")
             } catch (e: Throwable) {
                 accountConfigs.remove(account.id)
+                accountPushConfigs.remove(account.id)
                 accountMap.remove(account.id)
                 deleteAccountNative(pjAcc)
                 throw e
@@ -1006,6 +1080,7 @@ object SipEngine {
         try {
             val existing = accountMap.remove(accountId)
             accountConfigs.remove(accountId)
+            accountPushConfigs.remove(accountId)
             deleteAccountNative(existing)
             log("Account removed: $accountId")
         } catch (e: Throwable) {
@@ -2689,6 +2764,7 @@ object SipEngine {
                 accountMap.values.forEach { deleteAccountNative(it) }
                 accountMap.clear()
                 accountConfigs.clear()
+                accountPushConfigs.clear()
 
                 stopAnnouncementPlayerLocked()
                 recorder?.delete()

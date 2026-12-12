@@ -33,6 +33,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.Backup
+import androidx.compose.material.icons.filled.CloudDownload
+import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.History
@@ -82,6 +84,7 @@ import com.ipdial.data.backup.BackupArchivePreview
 import com.ipdial.data.backup.BackupFrequency
 import com.ipdial.data.backup.BackupManager
 import com.ipdial.data.backup.BackupOptions
+import com.ipdial.data.backup.DriveBackupPreview
 import com.ipdial.ui.SipViewModel
 import com.ipdial.ui.theme.GlassAdaptiveButton
 import com.ipdial.ui.theme.GlassMode
@@ -127,10 +130,65 @@ fun BackupScreen(
     var isBusy by remember { mutableStateOf(false) }
     var busyMessage by remember { mutableStateOf("") }
 
+    var includeDrivePasswords by remember { mutableStateOf(true) }
+    var includeDriveScheduledCalls by remember { mutableStateOf(true) }
+    var pendingDriveRestoreUri by remember { mutableStateOf<Uri?>(null) }
+    var drivePreview by remember { mutableStateOf<DriveBackupPreview?>(null) }
+    var driveRestoreSettings by remember { mutableStateOf(true) }
+    var driveRestoreAccounts by remember { mutableStateOf(true) }
+    var driveRestoreScheduled by remember { mutableStateOf(true) }
+    var driveRestoreHistory by remember { mutableStateOf(false) }
+
     var pendingRestoreTreeUri by remember { mutableStateOf<Uri?>(null) }
     var restorePreview by remember { mutableStateOf<BackupArchivePreview?>(null) }
     var restoreOptions by remember { mutableStateOf(BackupOptions()) }
     var pendingAction by remember { mutableStateOf(PendingTreeAction.CHANGE_FOLDER) }
+
+    val createDriveBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { targetUri ->
+        if (targetUri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            isBusy = true
+            busyMessage = "Saving Google Drive backup file…"
+            val res = vm.exportDriveBackupToUri(
+                targetUri = targetUri,
+                options = backupSettings.options,
+                includeSipPasswords = includeDrivePasswords,
+                includeScheduledCalls = includeDriveScheduledCalls
+            )
+            isBusy = false
+            busyMessage = ""
+            if (res.success) {
+                Toast.makeText(context, "Saved backup file (${res.accountsCount} accounts)", Toast.LENGTH_LONG).show()
+            } else {
+                Toast.makeText(context, res.errorMessage ?: "Drive backup failed", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    val openDriveBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { sourceUri ->
+        if (sourceUri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            isBusy = true
+            busyMessage = "Reading backup file…"
+            val preview = vm.inspectDriveBackupUri(sourceUri)
+            isBusy = false
+            busyMessage = ""
+            if (preview == null) {
+                Toast.makeText(context, "Not a valid DialDuo backup file", Toast.LENGTH_LONG).show()
+            } else {
+                pendingDriveRestoreUri = sourceUri
+                drivePreview = preview
+                driveRestoreSettings = preview.hasSettings
+                driveRestoreAccounts = preview.sipAccountsCount > 0
+                driveRestoreScheduled = preview.scheduledCallsCount > 0
+                driveRestoreHistory = preview.callHistoryCount > 0
+            }
+        }
+    }
 
     val openTreeLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocumentTree()
@@ -317,6 +375,159 @@ fun BackupScreen(
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f)
                             )
+                        }
+                    }
+                }
+            }
+
+            // ── Google Drive Backup (No Sign-In Required) ──
+            item {
+                Card(
+                    shape = RoundedCornerShape(20.dp),
+                    colors = CardDefaults.cardColors(
+                        containerColor = if (isGlass) MaterialTheme.colorScheme.surface.copy(alpha = 0.7f)
+                        else MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f)
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(42.dp)
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.CloudUpload,
+                                    contentDescription = "Google Drive Backup",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Google Drive Backup",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = "Save or restore settings, SIP accounts & scheduled calls to Google Drive without signing in.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .clickable { includeDrivePasswords = !includeDrivePasswords },
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Include SIP & TURN Passwords",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.Medium
+                                )
+                                Text(
+                                    text = "Turn off if sharing the backup file",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Switch(
+                                checked = includeDrivePasswords,
+                                onCheckedChange = { includeDrivePasswords = it },
+                                modifier = Modifier.testTag("backup_drive_passwords_switch")
+                            )
+                        }
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .clickable { includeDriveScheduledCalls = !includeDriveScheduledCalls },
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Include Scheduled Calls",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.Medium
+                                )
+                                Text(
+                                    text = "Re-arms upcoming call reminders on restore",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Switch(
+                                checked = includeDriveScheduledCalls,
+                                onCheckedChange = { includeDriveScheduledCalls = it },
+                                modifier = Modifier.testTag("backup_drive_scheduled_switch")
+                            )
+                        }
+
+                        val hasDriveExportSelection = options.includeSettings ||
+                            options.includeSipAccounts ||
+                            options.includeCallHistory ||
+                            includeDriveScheduledCalls
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            GlassAdaptiveButton(
+                                onClick = {
+                                    val stamp = SimpleDateFormat("yyyyMMdd-HHmm", Locale.US).format(Date())
+                                    createDriveBackupLauncher.launch("DialDuo-Backup-$stamp.json")
+                                },
+                                enabled = hasDriveExportSelection && !isBusy,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .testTag("backup_drive_export_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.CloudUpload,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text("Back Up to Drive", maxLines = 1)
+                            }
+                            GlassAdaptiveButton(
+                                onClick = {
+                                    openDriveBackupLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+                                },
+                                enabled = !isBusy,
+                                outlined = true,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .testTag("backup_drive_restore_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.CloudDownload,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text("Restore File", maxLines = 1)
+                            }
                         }
                     }
                 }
@@ -742,6 +953,118 @@ fun BackupScreen(
                 TextButton(onClick = {
                     restorePreview = null
                     pendingRestoreTreeUri = null
+                }) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+
+    val dPreview = drivePreview
+    val dUri = pendingDriveRestoreUri
+    if (dPreview != null && dUri != null) {
+        val anyDriveRestoreSelected = (dPreview.hasSettings && driveRestoreSettings) ||
+            (dPreview.sipAccountsCount > 0 && driveRestoreAccounts) ||
+            (dPreview.scheduledCallsCount > 0 && driveRestoreScheduled) ||
+            (dPreview.callHistoryCount > 0 && driveRestoreHistory)
+        AlertDialog(
+            onDismissRequest = {
+                drivePreview = null
+                pendingDriveRestoreUri = null
+            },
+            title = { Text("Restore Backup File") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    val createdStr = if (dPreview.createdAtMs > 0L) {
+                        SimpleDateFormat("MMM d, yyyy • h:mm a", Locale.getDefault())
+                            .format(Date(dPreview.createdAtMs))
+                    } else {
+                        "DialDuo backup"
+                    }
+                    Text(
+                        text = "Created: $createdStr" +
+                            if (dPreview.appVersion.isNotBlank()) " • v${dPreview.appVersion}" else "",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(Modifier.height(6.dp))
+
+                    if (dPreview.hasSettings) {
+                        RestoreOptionCheckbox(
+                            label = "App Settings",
+                            checked = driveRestoreSettings,
+                            onToggle = { driveRestoreSettings = !driveRestoreSettings }
+                        )
+                    }
+                    if (dPreview.sipAccountsCount > 0) {
+                        val pwLabel = if (dPreview.includesSipPasswords) "with passwords" else "passwords scrubbed"
+                        RestoreOptionCheckbox(
+                            label = "SIP Accounts (${dPreview.sipAccountsCount}, $pwLabel)",
+                            checked = driveRestoreAccounts,
+                            onToggle = { driveRestoreAccounts = !driveRestoreAccounts }
+                        )
+                    }
+                    if (dPreview.scheduledCallsCount > 0) {
+                        RestoreOptionCheckbox(
+                            label = "Scheduled Calls (${dPreview.scheduledCallsCount})",
+                            checked = driveRestoreScheduled,
+                            onToggle = { driveRestoreScheduled = !driveRestoreScheduled }
+                        )
+                    }
+                    if (dPreview.callHistoryCount > 0) {
+                        RestoreOptionCheckbox(
+                            label = "Call History (${dPreview.callHistoryCount})",
+                            checked = driveRestoreHistory,
+                            onToggle = { driveRestoreHistory = !driveRestoreHistory }
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                GlassAdaptiveButton(
+                    enabled = anyDriveRestoreSelected,
+                    onClick = {
+                        val uri = dUri
+                        val s = dPreview.hasSettings && driveRestoreSettings
+                        val a = dPreview.sipAccountsCount > 0 && driveRestoreAccounts
+                        val sc = dPreview.scheduledCallsCount > 0 && driveRestoreScheduled
+                        val h = dPreview.callHistoryCount > 0 && driveRestoreHistory
+                        drivePreview = null
+                        pendingDriveRestoreUri = null
+                        scope.launch {
+                            isBusy = true
+                            busyMessage = "Restoring from backup file…"
+                            val res = vm.restoreDriveBackupFromUri(
+                                sourceUri = uri,
+                                restoreSettings = s,
+                                restoreAccounts = a,
+                                restoreScheduledCalls = sc,
+                                restoreCallHistory = h
+                            )
+                            isBusy = false
+                            busyMessage = ""
+                            if (res.success) {
+                                val summary = buildList {
+                                    if (res.restoredSettings) add("settings")
+                                    if (res.restoredAccounts > 0) add("${res.restoredAccounts} account(s)")
+                                    if (res.restoredScheduledCalls > 0) add("${res.restoredScheduledCalls} scheduled call(s)")
+                                    if (res.restoredCalls > 0) add("${res.restoredCalls} call(s)")
+                                }.joinToString(", ").ifBlank { "nothing new" }
+                                Toast.makeText(context, "Restored $summary", Toast.LENGTH_LONG).show()
+                            } else {
+                                Toast.makeText(context, res.errorMessage ?: "Restore failed", Toast.LENGTH_LONG).show()
+                            }
+                        }
+                    },
+                    modifier = Modifier.testTag("backup_drive_restore_confirm_button")
+                ) {
+                    Text("Restore")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    drivePreview = null
+                    pendingDriveRestoreUri = null
                 }) {
                     Text("Cancel")
                 }

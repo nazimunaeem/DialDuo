@@ -49,6 +49,7 @@ import com.ipdial.data.backup.BackupOptions
 import com.ipdial.data.backup.BackupResult
 import com.ipdial.data.backup.BackupScheduler
 import com.ipdial.data.backup.BackupSettings
+import com.ipdial.data.backup.DriveBackupPreview
 import com.ipdial.data.backup.RestoreResult
 import com.ipdial.data.cirkle.CirkleApiClient
 import com.ipdial.data.cirkle.CirkleApiResult
@@ -106,6 +107,7 @@ import kotlinx.coroutines.sync.withLock
 import com.ipdial.service.MockIncomingCallManager
 import com.ipdial.service.SipAudioController
 import com.ipdial.service.SipEngine
+import com.ipdial.service.SipPushTokenManager
 import com.ipdial.service.sim.DefaultDialerHelper
 import com.ipdial.service.sim.SimCallManager
 import com.ipdial.service.sim.SimLine
@@ -326,6 +328,15 @@ class SipViewModel @JvmOverloads constructor(
 
     val backupSettings: StateFlow<BackupSettings> = repo.backupSettings
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), BackupSettings())
+
+    val notifyBackOnlineEnabled: StateFlow<Boolean> = repo.notifyBackOnlineEnabled
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), true)
+
+    val pushCallEnabled: StateFlow<Boolean> = repo.pushCallEnabled
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), true)
+
+    val fcmPushToken: StateFlow<String> = repo.fcmPushToken
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), repo.getFcmPushTokenSync())
 
     val scheduledCalls: StateFlow<List<ScheduledCall>> = scheduledCallRepo.scheduledCalls
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
@@ -1038,6 +1049,11 @@ class SipViewModel @JvmOverloads constructor(
     }
     fun setGroupSubsequentCalls(enabled: Boolean) = viewModelScope.launch { repo.setGroupSubsequentCalls(enabled) }
     fun setDisableProximitySensor(disabled: Boolean) = viewModelScope.launch { repo.setDisableProximitySensor(disabled) }
+    fun setNotifyBackOnlineEnabled(enabled: Boolean) = viewModelScope.launch { repo.setNotifyBackOnlineEnabled(enabled) }
+    fun setPushCallEnabled(enabled: Boolean) = viewModelScope.launch { repo.setPushCallEnabled(enabled) }
+    suspend fun refreshFcmPushToken(): Result<String> = withContext(Dispatchers.IO) {
+        SipPushTokenManager.syncToken(getApplication())
+    }
     
     fun setFontSize(context: Context, multiplier: Float) = viewModelScope.launch { repo.setFontSizeMultiplier(multiplier) }
     fun setAppIcon(context: Context, alias: String) = viewModelScope.launch { repo.setAppIconAlias(alias) }
@@ -1338,32 +1354,35 @@ class SipViewModel @JvmOverloads constructor(
     }
 
     init {
+        val mainHandler = Handler(Looper.getMainLooper())
         if (!callUiOnly) {
             refreshSimAccounts()
-            try {
-                val sm = getApplication<Application>().getSystemService(SubscriptionManager::class.java)
-                if (sm != null) {
-                    val listener = object : SubscriptionManager.OnSubscriptionsChangedListener() {
-                        override fun onSubscriptionsChanged() {
-                            refreshSimAccounts()
-                        }
-                    }
-                    sm.addOnSubscriptionsChangedListener(listener)
-                    subscriptionsChangedListener = listener
-                    subscriptionManager = sm
-                }
-            } catch (_: Throwable) {
-                // READ_PHONE_STATE missing or telephony unavailable — manual refresh still works.
-            }
-            try {
-                getApplication<Application>().contentResolver.registerContentObserver(
-                    CallLog.Calls.CONTENT_URI,
-                    true,
-                    callLogObserver
-                )
-            } catch (_: Throwable) {}
-            ensureContactsObserverRegistered()
             refreshCallHistory()
+            mainHandler.post {
+                try {
+                    val sm = getApplication<Application>().getSystemService(SubscriptionManager::class.java)
+                    if (sm != null) {
+                        val listener = object : SubscriptionManager.OnSubscriptionsChangedListener() {
+                            override fun onSubscriptionsChanged() {
+                                refreshSimAccounts()
+                            }
+                        }
+                        sm.addOnSubscriptionsChangedListener(listener)
+                        subscriptionsChangedListener = listener
+                        subscriptionManager = sm
+                    }
+                } catch (_: Throwable) {
+                    // READ_PHONE_STATE missing or telephony unavailable — manual refresh still works.
+                }
+                try {
+                    getApplication<Application>().contentResolver.registerContentObserver(
+                        CallLog.Calls.CONTENT_URI,
+                        true,
+                        callLogObserver
+                    )
+                } catch (_: Throwable) {}
+                ensureContactsObserverRegistered()
+            }
             viewModelScope.launch {
                 val savedLine = repo.lastDialLineId.first()
                 if (!savedLine.isNullOrBlank() && _selectedAccountId.value == null) {
@@ -1381,40 +1400,44 @@ class SipViewModel @JvmOverloads constructor(
         viewModelScope.launch {
             repo.recordingAnnouncementEnabled.collect { SipEngine.recordingAnnouncementEnabled = it }
         }
-        try {
-            val am = getApplication<Application>().getSystemService(Context.AUDIO_SERVICE) as? AudioManager
-            audioManagerRef = am
-            if (am != null) {
-                val cb = object : AudioDeviceCallback() {
-                    override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>?) {
-                        updateBluetoothAvailability()
-                    }
-
-                    override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>?) {
-                        updateBluetoothAvailability()
-                    }
-                }
-                am.registerAudioDeviceCallback(cb, Handler(Looper.getMainLooper()))
-                audioDeviceCallback = cb
-                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
-                    val commListener = AudioManager.OnCommunicationDeviceChangedListener { device ->
-                        if (callSession.value?.transport == CallTransport.SIP && device != null) {
-                            val confirmed = when {
-                                isVoiceBluetoothDevice(device.type) -> AudioDeviceMode.BLUETOOTH
-                                device.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER -> AudioDeviceMode.SPEAKER
-                                else -> AudioDeviceMode.EARPIECE
-                            }
-                            _sipAudioDeviceMode.value = confirmed
-                            SipEngine.setConfirmedAudioRoute(confirmed)
+        mainHandler.post {
+            try {
+                val am = getApplication<Application>().getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+                audioManagerRef = am
+                if (am != null) {
+                    val cb = object : AudioDeviceCallback() {
+                        override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>?) {
+                            updateBluetoothAvailability()
                         }
+
+                        override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>?) {
+                            updateBluetoothAvailability()
+                        }
+                    }
+                    am.registerAudioDeviceCallback(cb, mainHandler)
+                    audioDeviceCallback = cb
+                    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+                        val commListener = AudioManager.OnCommunicationDeviceChangedListener { device ->
+                            if (callSession.value?.transport == CallTransport.SIP && device != null) {
+                                val confirmed = when {
+                                    isVoiceBluetoothDevice(device.type) -> AudioDeviceMode.BLUETOOTH
+                                    device.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER -> AudioDeviceMode.SPEAKER
+                                    else -> AudioDeviceMode.EARPIECE
+                                }
+                                _sipAudioDeviceMode.value = confirmed
+                                SipEngine.setConfirmedAudioRoute(confirmed)
+                            }
+                            updateBluetoothAvailability()
+                        }
+                        am.addOnCommunicationDeviceChangedListener(getApplication<Application>().mainExecutor, commListener)
+                        commDeviceListener = commListener
+                    }
+                    viewModelScope.launch(Dispatchers.IO) {
                         updateBluetoothAvailability()
                     }
-                    am.addOnCommunicationDeviceChangedListener(getApplication<Application>().mainExecutor, commListener)
-                    commDeviceListener = commListener
                 }
-                updateBluetoothAvailability()
-            }
-        } catch (_: Throwable) {}
+            } catch (_: Throwable) {}
+        }
         viewModelScope.launch {
             contactsRepo.allContacts.collect { _contacts.value = it }
         }
@@ -2616,6 +2639,70 @@ class SipViewModel @JvmOverloads constructor(
     ): RestoreResult = withContext(Dispatchers.IO) {
         val app = getApplication<Application>()
         val result = BackupManager.restoreFromTreeUri(app, treeUri, options)
+        if (result.success) {
+            if (result.restoredSettings) {
+                val restoredAlias = repo.appIconAlias.first()
+                runCatching { com.ipdial.util.AppIconHelper.setAppIcon(app, restoredAlias) }
+            }
+            if (result.restoredCalls > 0) {
+                refreshCallHistory()
+            }
+        }
+        result
+    }
+
+    suspend fun exportDriveBackupToUri(
+        targetUri: android.net.Uri,
+        options: BackupOptions,
+        includeSipPasswords: Boolean,
+        includeScheduledCalls: Boolean
+    ): BackupResult = withContext(Dispatchers.IO) {
+        val app = getApplication<Application>()
+        val result = BackupManager.exportPortableBackupToUri(
+            context = app,
+            targetUri = targetUri,
+            options = options,
+            includeSipPasswords = includeSipPasswords,
+            includeScheduledCalls = includeScheduledCalls
+        )
+        val destLabel = "Google Drive / File"
+        if (result.success) {
+            repo.recordBackupStatus(
+                timestampMs = System.currentTimeMillis(),
+                status = "Drive backup saved",
+                destination = destLabel
+            )
+        } else {
+            repo.recordBackupStatus(
+                timestampMs = System.currentTimeMillis(),
+                status = "Drive backup failed: ${result.errorMessage ?: "Unknown error"}",
+                destination = destLabel
+            )
+        }
+        result
+    }
+
+    suspend fun inspectDriveBackupUri(sourceUri: android.net.Uri): DriveBackupPreview? =
+        withContext(Dispatchers.IO) {
+            BackupManager.inspectPortableBackupUri(getApplication(), sourceUri)
+        }
+
+    suspend fun restoreDriveBackupFromUri(
+        sourceUri: android.net.Uri,
+        restoreSettings: Boolean,
+        restoreAccounts: Boolean,
+        restoreScheduledCalls: Boolean,
+        restoreCallHistory: Boolean
+    ): RestoreResult = withContext(Dispatchers.IO) {
+        val app = getApplication<Application>()
+        val result = BackupManager.restorePortableBackupFromUri(
+            context = app,
+            sourceUri = sourceUri,
+            restoreSettings = restoreSettings,
+            restoreAccounts = restoreAccounts,
+            restoreScheduledCalls = restoreScheduledCalls,
+            restoreCallHistory = restoreCallHistory
+        )
         if (result.success) {
             if (result.restoredSettings) {
                 val restoredAlias = repo.appIconAlias.first()

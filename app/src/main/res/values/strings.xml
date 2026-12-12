@@ -24,4 +24,6 @@
     <string name="widget_custom_contact_desc">Pin any contact or custom number for instant one-tap calling</string>
     <string name="widget_quick_actions_name">Quick Dial &amp; Schedule</string>
     <string name="widget_quick_actions_desc">Fast shortcuts for Keypad, Redial, Call Scheduler &amp; Balances</string>
+    <string name="notif_channel_connectivity_name">Connectivity Alerts</string>
+    <string name="notif_channel_connectivity_desc">Alerts when internet and SIP calling come back online after being offline</string>
 </resources>

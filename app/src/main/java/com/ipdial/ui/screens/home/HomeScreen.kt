@@ -166,8 +166,11 @@ fun HomeScreen(
         }
 
         val context = LocalContext.current
-        var canUseFullScreenIntent by remember {
-            mutableStateOf(com.ipdial.service.IncomingCallPresentationHelper.canUseFullScreenIntent(context))
+        var canUseFullScreenIntent by remember { mutableStateOf(true) }
+        LaunchedEffect(context) {
+            canUseFullScreenIntent = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                com.ipdial.service.IncomingCallPresentationHelper.canUseFullScreenIntent(context)
+            }
         }
         val writeCallLogLauncher = rememberLauncherForActivityResult(
             contract = ActivityResultContracts.RequestPermission()

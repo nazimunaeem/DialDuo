@@ -20,6 +20,10 @@ import com.ipdial.data.model.withSanitizedCodecs
 import com.ipdial.data.repository.AccountRepository
 import com.ipdial.data.repository.CallLogRepository
 import com.ipdial.data.repository.SystemCallLogRepository
+import com.ipdial.data.scheduler.CallSchedulerManager
+import com.ipdial.data.scheduler.ScheduledCall
+import com.ipdial.data.scheduler.ScheduledCallRepository
+import com.ipdial.data.scheduler.ScheduledCallStatus
 import com.ipdial.service.RecordingManager
 import com.ipdial.ui.mergeCallLogEntries
 import kotlinx.coroutines.flow.first
@@ -43,6 +47,7 @@ object BackupManager {
     internal const val FILE_SETTINGS = "settings.json"
     internal const val FILE_ACCOUNTS = "sip_accounts.json"
     internal const val FILE_CALL_HISTORY = "call_history.json"
+    internal const val PORTABLE_FORMAT = "dialduo_backup_v1"
     private const val BACKUP_FORMAT_VERSION = 3
 
     private val AUDIO_EXTENSIONS = setOf(
@@ -259,6 +264,249 @@ object BackupManager {
                 restoredAccounts = restoredAccounts,
                 restoredCalls = restoredCalls,
                 restoredRecordings = restoredRecordings
+            )
+        } catch (e: Exception) {
+            RestoreResult(success = false, errorMessage = e.message ?: "Restore failed")
+        }
+    }
+
+    internal data class ParsedPortableBackup(
+        val createdAtMs: Long,
+        val appVersion: String,
+        val includesSipPasswords: Boolean,
+        val settings: JsonObject?,
+        val accounts: List<SipAccount>,
+        val scheduledCalls: List<ScheduledCall>,
+        val callHistory: List<CallLogEntry>
+    )
+
+    internal fun buildPortableBackupJson(
+        appVersion: String,
+        createdAtMs: Long,
+        settingsJson: JsonObject?,
+        accounts: List<SipAccount>?,
+        includeSipPasswords: Boolean,
+        scheduledCalls: List<ScheduledCall>?,
+        callHistory: List<CallLogEntry>?
+    ): String {
+        val root = JsonObject().apply {
+            addProperty("format", PORTABLE_FORMAT)
+            addProperty("version", 1)
+            addProperty("createdAtMs", createdAtMs)
+            addProperty("appVersion", appVersion)
+            addProperty("includesSipPasswords", includeSipPasswords)
+        }
+        if (settingsJson != null) {
+            val copy = settingsJson.deepCopy()
+            if (!includeSipPasswords && copy.has("turnPassword")) {
+                copy.addProperty("turnPassword", "")
+            }
+            root.add("settings", copy)
+        }
+        if (accounts != null) {
+            val cleaned = accounts.map { acc ->
+                val base = acc.withSanitizedCodecs().copy(
+                    regStatus = RegStatus.UNREGISTERED,
+                    regStatusText = ""
+                )
+                if (includeSipPasswords) base else base.copy(password = "")
+            }
+            root.add("sipAccounts", gson.toJsonTree(cleaned))
+        }
+        if (scheduledCalls != null) {
+            root.add("scheduledCalls", gson.toJsonTree(scheduledCalls))
+        }
+        if (callHistory != null) {
+            root.add("callHistory", gson.toJsonTree(callHistory))
+        }
+        return gson.toJson(root)
+    }
+
+    internal fun parsePortableBackupJson(rawText: String): ParsedPortableBackup? {
+        val trimmed = rawText.trim()
+        if (trimmed.isEmpty()) return null
+        val root = runCatching { JsonParser.parseString(trimmed).asJsonObject }.getOrNull() ?: return null
+        val format = runCatching { root.get("format")?.asString }.getOrNull().orEmpty()
+        val hasKnownSection = root.has("settings") ||
+            root.has("sipAccounts") ||
+            root.has("scheduledCalls") ||
+            root.has("callHistory")
+        if (format != PORTABLE_FORMAT && !hasKnownSection) return null
+
+        val createdAtMs = runCatching { root.get("createdAtMs")?.asLong }.getOrNull() ?: 0L
+        val appVersion = runCatching { root.get("appVersion")?.asString }.getOrNull().orEmpty()
+        val includesPasswords = runCatching { root.get("includesSipPasswords")?.asBoolean }.getOrNull() ?: false
+
+        val settings = root.get("settings")?.takeIf { it.isJsonObject }?.asJsonObject
+        val accounts = root.get("sipAccounts")?.takeIf { it.isJsonArray }?.let { elem ->
+            parseAccountsJson(elem.toString())
+        }.orEmpty()
+        val scheduledCalls = root.get("scheduledCalls")?.takeIf { it.isJsonArray }?.let { elem ->
+            ScheduledCallRepository.parseList(elem.toString())
+        }.orEmpty()
+        val callHistory = root.get("callHistory")?.takeIf { it.isJsonArray }?.let { elem ->
+            parseCallHistoryJson(elem.toString())
+        }.orEmpty()
+
+        return ParsedPortableBackup(
+            createdAtMs = createdAtMs,
+            appVersion = appVersion,
+            includesSipPasswords = includesPasswords,
+            settings = settings,
+            accounts = accounts,
+            scheduledCalls = scheduledCalls,
+            callHistory = callHistory
+        )
+    }
+
+    internal fun inspectPortableBackupJson(rawText: String): DriveBackupPreview? {
+        val parsed = parsePortableBackupJson(rawText) ?: return null
+        val hasAnyPassword = parsed.includesSipPasswords || parsed.accounts.any { it.password.isNotBlank() }
+        return DriveBackupPreview(
+            createdAtMs = parsed.createdAtMs,
+            appVersion = parsed.appVersion,
+            hasSettings = parsed.settings != null,
+            sipAccountsCount = parsed.accounts.size,
+            includesSipPasswords = hasAnyPassword,
+            scheduledCallsCount = parsed.scheduledCalls.size,
+            callHistoryCount = parsed.callHistory.size
+        )
+    }
+
+    suspend fun exportPortableBackupToUri(
+        context: Context,
+        targetUri: Uri,
+        options: BackupOptions,
+        includeSipPasswords: Boolean,
+        includeScheduledCalls: Boolean
+    ): BackupResult {
+        val hasAnyPortableCategory = options.includeSettings ||
+            options.includeSipAccounts ||
+            options.includeCallHistory ||
+            includeScheduledCalls
+        if (!hasAnyPortableCategory) {
+            return BackupResult(success = false, errorMessage = "Select at least one category to export")
+        }
+        return try {
+            val accountRepo = AccountRepository(context)
+            val scheduledRepo = ScheduledCallRepository(context)
+            val callLogRepo = CallLogRepository.getInstance(context)
+
+            val settingsJson = if (options.includeSettings) accountRepo.exportAllSettingsJson() else null
+            val accounts = if (options.includeSipAccounts) accountRepo.accounts.first() else null
+            val scheduledCalls = if (includeScheduledCalls) scheduledRepo.scheduledCalls.first() else null
+            val callHistory = if (options.includeCallHistory) {
+                val appEntries = callLogRepo.entries.first()
+                val deviceEntries = SystemCallLogRepository.read(context)
+                mergeCallLogEntries(appEntries, deviceEntries)
+            } else {
+                null
+            }
+            val appVersion = try {
+                context.packageManager.getPackageInfo(context.packageName, 0)?.versionName ?: "2.0.0"
+            } catch (_: Exception) {
+                "2.0.0"
+            }
+            val jsonText = buildPortableBackupJson(
+                appVersion = appVersion,
+                createdAtMs = System.currentTimeMillis(),
+                settingsJson = settingsJson,
+                accounts = accounts,
+                includeSipPasswords = includeSipPasswords,
+                scheduledCalls = scheduledCalls,
+                callHistory = callHistory
+            )
+            val bytes = jsonText.toByteArray(Charsets.UTF_8)
+            context.contentResolver.openOutputStream(targetUri, "wt")?.use { out ->
+                out.write(bytes)
+                out.flush()
+            } ?: return BackupResult(success = false, errorMessage = "Unable to open target file for writing")
+
+            val sections = buildList {
+                if (settingsJson != null) add("settings")
+                if (accounts != null) add("accounts")
+                if (callHistory != null) add("history")
+            }
+            BackupResult(
+                success = true,
+                folderName = "Google Drive / File",
+                bytesWritten = bytes.size.toLong(),
+                accountsCount = accounts?.size ?: 0,
+                callHistoryCount = callHistory?.size ?: 0,
+                updatedSections = sections
+            )
+        } catch (e: Exception) {
+            BackupResult(success = false, errorMessage = e.message ?: "Export failed")
+        }
+    }
+
+    fun inspectPortableBackupUri(context: Context, sourceUri: Uri): DriveBackupPreview? {
+        return try {
+            val raw = context.contentResolver.openInputStream(sourceUri)?.use { input ->
+                input.bufferedReader(Charsets.UTF_8).readText()
+            } ?: return null
+            inspectPortableBackupJson(raw)
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    suspend fun restorePortableBackupFromUri(
+        context: Context,
+        sourceUri: Uri,
+        restoreSettings: Boolean,
+        restoreAccounts: Boolean,
+        restoreScheduledCalls: Boolean,
+        restoreCallHistory: Boolean
+    ): RestoreResult {
+        if (!restoreSettings && !restoreAccounts && !restoreScheduledCalls && !restoreCallHistory) {
+            return RestoreResult(success = false, errorMessage = "Select at least one category to restore")
+        }
+        return try {
+            val raw = context.contentResolver.openInputStream(sourceUri)?.use { input ->
+                input.bufferedReader(Charsets.UTF_8).readText()
+            } ?: return RestoreResult(success = false, errorMessage = "Unable to read selected backup file")
+
+            val parsed = parsePortableBackupJson(raw)
+                ?: return RestoreResult(success = false, errorMessage = "Unrecognized DialDuo backup file")
+
+            val accountRepo = AccountRepository(context)
+            val scheduledRepo = ScheduledCallRepository(context)
+            val callLogRepo = CallLogRepository.getInstance(context)
+
+            var didRestoreSettings = false
+            var restoredAccountsCount = 0
+            var restoredScheduledCount = 0
+            var restoredHistoryCount = 0
+
+            if (restoreSettings && parsed.settings != null) {
+                accountRepo.restoreSettingsFromJson(parsed.settings)
+                didRestoreSettings = true
+            }
+            if (restoreAccounts && parsed.accounts.isNotEmpty()) {
+                restoredAccountsCount = accountRepo.mergeRestoredAccounts(parsed.accounts)
+            }
+            if (restoreScheduledCalls && parsed.scheduledCalls.isNotEmpty()) {
+                val now = System.currentTimeMillis()
+                parsed.scheduledCalls.forEach { call ->
+                    scheduledRepo.upsert(call)
+                    if (call.status == ScheduledCallStatus.PENDING && call.scheduledAtMs > now) {
+                        CallSchedulerManager.scheduleAlarm(context, call)
+                    }
+                    restoredScheduledCount++
+                }
+            }
+            if (restoreCallHistory && parsed.callHistory.isNotEmpty()) {
+                callLogRepo.importAll(parsed.callHistory)
+                restoredHistoryCount = parsed.callHistory.size
+            }
+
+            RestoreResult(
+                success = true,
+                restoredSettings = didRestoreSettings,
+                restoredAccounts = restoredAccountsCount,
+                restoredScheduledCalls = restoredScheduledCount,
+                restoredCalls = restoredHistoryCount
             )
         } catch (e: Exception) {
             RestoreResult(success = false, errorMessage = e.message ?: "Restore failed")

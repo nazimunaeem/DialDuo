@@ -12,6 +12,13 @@ class IPDialApplication : Application() {
         super.onCreate()
         android.util.Log.d("IPDialApp", "Application.onCreate")
 
+        // Ensure notification channels exist early for push call & back-online alerts
+        try {
+            com.ipdial.service.createNotificationChannels(this)
+        } catch (e: Throwable) {
+            android.util.Log.w("IPDialApp", "Notification channel setup skipped", e)
+        }
+
         // Start SIP foreground service when allowed (foreground launch or battery unrestricted),
         // deferring safely if Android wakes the process in restricted background.
         try {
@@ -37,6 +44,13 @@ class IPDialApplication : Application() {
                 com.ipdial.util.AppIconHelper.forceEnableMainActivity(this@IPDialApplication)
             } catch (e: Throwable) {
                 android.util.Log.e("IPDialApp", "Failed to force enable MainActivity: ${e.message}", e)
+            }
+
+            // Fetch/sync device FCM push token automatically without waiting for permissions or user action
+            try {
+                com.ipdial.service.SipPushTokenManager.syncTokenAsync(this@IPDialApplication)
+            } catch (e: Throwable) {
+                android.util.Log.w("IPDialApp", "FCM token startup sync skipped: ${e.message}")
             }
 
             // Sync icon alias and background schedules on startup

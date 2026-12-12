@@ -89,6 +89,11 @@ class SipService : Service() {
                 return
             }
             SipKeepAliveScheduler.setExplicitlyStopped(context, false)
+            val existing = activeInstance
+            if (existing != null && isForegroundRunning && !delayStartForeground) {
+                existing.isExplicitStop = false
+                return
+            }
             val intent = Intent(context, SipService::class.java).apply {
                 action = ACTION_START
                 if (delayStartForeground && !isForegroundRunning) {
@@ -282,6 +287,8 @@ class SipService : Service() {
     @Volatile private var latestBalanceSummary: ServiceNotificationBalanceSummary? = null
     @Volatile private var isExplicitStop = false
     @Volatile private var lastKeepAliveRefreshAtMs = 0L
+    private val onlineNotificationPolicy = SipOnlineNotificationPolicy()
+    private var backOnlineWaitJob: kotlinx.coroutines.Job? = null
 
     private lateinit var wakeLockManager: SipWakeLockManager
     private lateinit var ringtonePlayer: SipRingtonePlayer
@@ -449,13 +456,16 @@ class SipService : Service() {
         SipEngine.audioRouter = audioRouter
         incomingCallHandler = SipIncomingCallHandler(this, scope, repo, contactsRepo, wakeLockManager)
 
-        try {
-            TelecomHelper.registerPhoneAccount(applicationContext)
-        } catch (e: Throwable) {
-            Log.w("SipService", "Telecom phone account registration failed: ${e.message}")
+        scope.launch(Dispatchers.IO) {
+            try {
+                TelecomHelper.registerPhoneAccount(applicationContext)
+            } catch (e: Throwable) {
+                Log.w("SipService", "Telecom phone account registration failed: ${e.message}")
+            }
         }
 
         SipEngine.onIncomingCall = { session ->
+            cancelPushCallWakingNotification(this)
             incomingCallHandler.handle(session)
         }
 
@@ -560,15 +570,28 @@ class SipService : Service() {
                 } catch (e: Throwable) {
                     Log.w("SipService", "Initial NAT sync skipped: ${e.message}")
                 }
-                registerDefaultNetworkCallback()
-                // Synchronously reconcile initial accounts before completing engineReady so
-                // ACTION_CHECK_REGISTRATION / ACTION_KEEPALIVE_TICK / ACTION_RETRY_ACCOUNT
-                // never race initial engine account creation.
+                try {
+                    val pushEnabled = runCatching { repo.pushCallEnabled.first() }
+                        .getOrDefault(repo.isPushCallEnabledSync())
+                    val fcmToken = runCatching { repo.fcmPushToken.first() }
+                        .getOrDefault("")
+                        .ifBlank { repo.getFcmPushTokenSync() }
+                    SipEngine.updatePushRegistrationConfig(
+                        enabled = pushEnabled,
+                        fcmToken = fcmToken,
+                        senderId = SipPushTokenManager.resolveFcmSenderId(applicationContext)
+                    )
+                } catch (e: Throwable) {
+                    Log.w("SipService", "Initial push config sync skipped: ${e.message}")
+                }
+                // Synchronously reconcile initial accounts before registering network callbacks and
+                // completing engineReady so initial account setup cannot race immediate callback churn.
                 try {
                     reconcileAccountsFromList(repo.accounts.first())
                 } catch (e: Throwable) {
                     Log.w("SipService", "Initial account reconcile warning: ${e.message}")
                 }
+                registerDefaultNetworkCallback()
                 registerAccountsFromDataStore()
             } finally {
                 engineReady.complete(Unit)
@@ -577,6 +600,7 @@ class SipService : Service() {
 
         observeCallState()
         observeBalancesForNotification()
+        SipPushTokenManager.syncTokenAsync(applicationContext)
         RecordingAnnouncementManager.prepareAsync(applicationContext)
         scope.launch {
             repo.recordingAnnouncementEnabled.collect { enabled ->
@@ -668,6 +692,7 @@ class SipService : Service() {
         lastTransportSignature = initialSnap?.transportSignature
         transportDirty = false
         if (!initiallyConnected) {
+            onlineNotificationPolicy.onConnectivityChanged(isOnline = false, nowMs = System.currentTimeMillis())
             scope.launch(Dispatchers.IO) {
                 repo.accounts.first().filter { it.isEnabled }.forEach {
                     repo.updateRegStatus(it.id, RegStatus.ERROR, "Offline (no internet)")
@@ -700,9 +725,12 @@ class SipService : Service() {
                 val stillConnected = isNetworkAvailable(connectivityManager)
                 if (!stillConnected) {
                     networkChangeJob?.cancel()
+                    backOnlineWaitJob?.cancel()
                     pendingNetworkKey = null
                     firstPendingTriggerAtMs = 0L
                     isConnected = false
+                    onlineNotificationPolicy.onConnectivityChanged(isOnline = false, nowMs = System.currentTimeMillis())
+                    cancelBackOnlineNotification(this@SipService)
                     // Keep lastTransportSignature intact and mark transports dirty so when
                     // cellular SIM data connects after an offline gap, PJSIP sockets/transports
                     // are guaranteed to be closed and recreated on the new network.
@@ -766,6 +794,7 @@ class SipService : Service() {
             val online = isNetworkAvailable(cm)
             isConnected = online
             if (!online || activeNet == null) return@launch
+            onlineNotificationPolicy.onConnectivityChanged(isOnline = true, nowMs = System.currentTimeMillis())
 
             // Read fresh capabilities and link properties after the debounce so 464XLAT
             // IPv4 addresses or updated cellular DNS servers are captured accurately.
@@ -897,6 +926,50 @@ class SipService : Service() {
                                 forceRecreate = !SipEngine.isAccountLive(account.id) || account.regStatus == RegStatus.ERROR
                             )
                         }
+                    }
+                }
+            }
+            evaluateAndNotifyBackOnline()
+        }
+    }
+
+    private suspend fun evaluateAndNotifyBackOnline() {
+        val notifyEnabled = runCatching { repo.notifyBackOnlineEnabled.first() }.getOrDefault(true)
+        val freshAccounts = runCatching { repo.accounts.first() }.getOrDefault(emptyList())
+        val enabledAccounts = freshAccounts.filter { it.isEnabled }
+        val registeredLabels = enabledAccounts
+            .filter { it.regStatus == RegStatus.REGISTERED }
+            .map { it.label.ifBlank { it.displayName.ifBlank { it.username } } }
+        when (onlineNotificationPolicy.evaluateConnectedAction(
+            hasEnabledSipAccounts = enabledAccounts.isNotEmpty(),
+            hasAnyRegisteredAccount = registeredLabels.isNotEmpty(),
+            notifyEnabled = notifyEnabled
+        )) {
+            SipOnlineNotificationPolicy.OnlineTriggerAction.NONE -> Unit
+            SipOnlineNotificationPolicy.OnlineTriggerAction.NOTIFY_NOW -> {
+                backOnlineWaitJob?.cancel()
+                val (title, body) = SipOnlineNotificationPolicy.formatBackOnlineMessage(
+                    registeredAccountLabels = registeredLabels,
+                    hasEnabledSipAccounts = enabledAccounts.isNotEmpty()
+                )
+                showBackOnlineNotification(this@SipService, title, body)
+            }
+            SipOnlineNotificationPolicy.OnlineTriggerAction.WAIT_FOR_SIP_REGISTRATION -> {
+                backOnlineWaitJob?.cancel()
+                backOnlineWaitJob = scope.launch(Dispatchers.IO) {
+                    delay(SipOnlineNotificationPolicy.WAIT_FOR_SIP_REGISTRATION_MS)
+                    val stillNotify = runCatching { repo.notifyBackOnlineEnabled.first() }.getOrDefault(true)
+                    if (isConnected && onlineNotificationPolicy.onSipWaitTimeout(stillNotify)) {
+                        val currentAccounts = runCatching { repo.accounts.first() }.getOrDefault(emptyList())
+                        val currentEnabled = currentAccounts.filter { it.isEnabled }
+                        val currentRegLabels = currentEnabled
+                            .filter { it.regStatus == RegStatus.REGISTERED }
+                            .map { it.label.ifBlank { it.displayName.ifBlank { it.username } } }
+                        val (title, body) = SipOnlineNotificationPolicy.formatBackOnlineMessage(
+                            registeredAccountLabels = currentRegLabels,
+                            hasEnabledSipAccounts = currentEnabled.isNotEmpty()
+                        )
+                        showBackOnlineNotification(this@SipService, title, body)
                     }
                 }
             }
@@ -1044,6 +1117,23 @@ class SipService : Service() {
                     checkAndHealRegistrationsNow("resume check")
                 }
             }
+            ACTION_PUSH_CALL_WAKE -> {
+                if (::wakeLockManager.isInitialized) {
+                    wakeLockManager.acquireRegistrationWakeLock(timeoutMs = 20_000L)
+                }
+                val callerName = intent.getStringExtra("callerName").orEmpty()
+                val callerNumber = intent.getStringExtra("callerNumber").orEmpty()
+                if (SipEngine.callSession.value == null) {
+                    showPushCallWakingNotification(this, callerName, callerNumber)
+                }
+                scope.launch(Dispatchers.IO) {
+                    engineReady.await()
+                    transportDirty = true
+                    SipEngine.ensureKeepAliveRefresh("fcm push wake")
+                    checkAndHealRegistrationsNow("fcm push wake")
+                    syncKeepAliveScheduleFromState()
+                }
+            }
             ACTION_RETRY_ACCOUNT -> {
                 val targetAccountId = intent.getStringExtra("accountId")
                 if (!targetAccountId.isNullOrBlank()) {
@@ -1139,6 +1229,19 @@ class SipService : Service() {
                 lastRegSuccessOrRefreshMs[accountId] = System.currentTimeMillis()
                 if (authFailedAccounts.remove(accountId)) {
                     Log.i("SipService", "Account $accountId re-registered, removed from auth-failed watchlist")
+                }
+                val notifyEnabled = runCatching { repo.notifyBackOnlineEnabled.first() }.getOrDefault(true)
+                if (onlineNotificationPolicy.onSipAccountRegistered(notifyEnabled)) {
+                    backOnlineWaitJob?.cancel()
+                    val freshAccounts = runCatching { repo.accounts.first() }.getOrDefault(emptyList())
+                    val registeredLabels = freshAccounts
+                        .filter { it.isEnabled && (it.id == accountId || it.regStatus == RegStatus.REGISTERED) }
+                        .map { it.label.ifBlank { it.displayName.ifBlank { it.username } } }
+                    val (title, body) = SipOnlineNotificationPolicy.formatBackOnlineMessage(
+                        registeredAccountLabels = registeredLabels,
+                        hasEnabledSipAccounts = true
+                    )
+                    showBackOnlineNotification(this@SipService, title, body)
                 }
             }
             effectiveStatus == RegStatus.REGISTERING -> {
@@ -1343,6 +1446,28 @@ class SipService : Service() {
             }.collect { }
         }
 
+        // Automatically attach/refresh RFC 8599 FCM push parameters in SIP REGISTER
+        // whenever the push alert toggle changes or Firebase obtains/rotates the token.
+        scope.launch {
+            val senderId = SipPushTokenManager.resolveFcmSenderId(applicationContext)
+            combine(
+                repo.pushCallEnabled,
+                repo.fcmPushToken
+            ) { enabled, token ->
+                enabled to token
+            }.collect { (enabled, token) ->
+                val resolvedToken = token.ifBlank { repo.getFcmPushTokenSync() }
+                val changed = SipEngine.updatePushRegistrationConfig(
+                    enabled = enabled,
+                    fcmToken = resolvedToken,
+                    senderId = senderId
+                )
+                if (changed) {
+                    reRegisterAccountsForPushUpdate()
+                }
+            }
+        }
+
         scope.launch {
             while (true) {
                 val pollDelayMs = if (registeringSinceMs.isNotEmpty()) 5_000L else 25_000L
@@ -1359,6 +1484,32 @@ class SipService : Service() {
                     checkAndHealRegistrationsNow("keep-alive")
                 } catch (e: Exception) {
                     Log.e("SipService", "Keep-alive loop error", e)
+                }
+            }
+        }
+    }
+
+    private suspend fun reRegisterAccountsForPushUpdate() {
+        val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+        val hasNet = isNetworkAvailable(cm)
+        isConnected = hasNet
+        if (!hasNet) return
+        val accounts = runCatching { repo.accounts.first() }.getOrDefault(emptyList())
+        registrationMutex.withLock {
+            if (SipEngine.hasActiveCalls()) {
+                Log.d("SipService", "Deferring push SIP re-registration while call is active")
+                return@withLock
+            }
+            accounts.filter { it.isEnabled && it.id !in authFailedAccounts }.forEach { account ->
+                retryJobs.remove(account.id)?.cancel()
+                retryAttempts.remove(account.id)
+                activeConfigs[account.id] = account
+                wakeLockManager.acquireRegistrationWakeLock()
+                registeringSinceMs[account.id] = System.currentTimeMillis()
+                repo.updateRegStatus(account.id, RegStatus.REGISTERING, "Registering...")
+                val added = SipEngine.addAccount(account, forceRecreate = true)
+                if (!added) {
+                    registeringSinceMs.remove(account.id)
                 }
             }
         }
@@ -2077,7 +2228,9 @@ class SipService : Service() {
             defaultNetworkCallback = null
         }
         stopCallWakeLockRenewal()
+        backOnlineWaitJob?.cancel()
         networkChangeJob?.cancel()
+        cancelPushCallWakingNotification(this)
         retryJobs.values.forEach { it.cancel() }
         retryJobs.clear()
         if (::ringtonePlayer.isInitialized) {

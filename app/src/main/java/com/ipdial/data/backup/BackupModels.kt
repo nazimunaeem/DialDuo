@@ -52,6 +52,16 @@ data class BackupArchivePreview(
     val recordingsCount: Int = 0
 )
 
+data class DriveBackupPreview(
+    val createdAtMs: Long = 0L,
+    val appVersion: String = "",
+    val hasSettings: Boolean = false,
+    val sipAccountsCount: Int = 0,
+    val includesSipPasswords: Boolean = false,
+    val scheduledCallsCount: Int = 0,
+    val callHistoryCount: Int = 0
+)
+
 data class BackupResult(
     val success: Boolean,
     val folderName: String = "",
@@ -85,6 +95,7 @@ data class RestoreResult(
     val success: Boolean,
     val restoredSettings: Boolean = false,
     val restoredAccounts: Int = 0,
+    val restoredScheduledCalls: Int = 0,
     val restoredCalls: Int = 0,
     val restoredRecordings: Int = 0,
     val errorMessage: String? = null

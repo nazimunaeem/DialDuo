@@ -854,6 +854,120 @@ fun SettingsScreen(
                 )
             }
 
+            // ── Push Calls & Alerts ──
+            stickyHeader { SettingsSection("Push Calls & Alerts") }
+            item {
+                val notifyBackOnline by vm.notifyBackOnlineEnabled.collectAsState()
+                SettingsRow(
+                    icon = Icons.Default.Wifi,
+                    title = "Back Online Notification",
+                    subtitle = "Alert when internet and SIP calling recover after being offline (on by default)",
+                    trailing = {
+                        Switch(
+                            checked = notifyBackOnline,
+                            onCheckedChange = { vm.setNotifyBackOnlineEnabled(it) },
+                            modifier = Modifier.testTag("settings_back_online_notif_switch")
+                        )
+                    },
+                    onClick = { vm.setNotifyBackOnlineEnabled(!notifyBackOnline) }
+                )
+            }
+            item {
+                val pushCallEnabled by vm.pushCallEnabled.collectAsState()
+                SettingsRow(
+                    icon = Icons.Default.NotificationsActive,
+                    title = "Push Call Alert",
+                    subtitle = "Automatically register device push token with SIP and wake DialDuo on incoming calls (on by default)",
+                    trailing = {
+                        Switch(
+                            checked = pushCallEnabled,
+                            onCheckedChange = { vm.setPushCallEnabled(it) },
+                            modifier = Modifier.testTag("settings_push_call_switch")
+                        )
+                    },
+                    onClick = { vm.setPushCallEnabled(!pushCallEnabled) }
+                )
+            }
+            item {
+                val pushCallEnabled by vm.pushCallEnabled.collectAsState()
+                val fcmToken by vm.fcmPushToken.collectAsState()
+                var refreshingToken by remember { mutableStateOf(false) }
+                var tokenError by remember { mutableStateOf<String?>(null) }
+                val tokenSubtitle = when {
+                    !pushCallEnabled ->
+                        "Paused while Push Call Alert is turned off"
+                    fcmToken.isNotBlank() ->
+                        "Auto-synced with SIP (${fcmToken.take(14)}…${fcmToken.takeLast(6)}) • Tap to copy"
+                    tokenError != null ->
+                        "Auto-sync unavailable: $tokenError"
+                    else ->
+                        "Syncing automatically… Tap Refresh to retry"
+                }
+                SettingsRow(
+                    icon = Icons.Default.Key,
+                    title = "Device Push Token (FCM)",
+                    subtitle = tokenSubtitle,
+                    trailing = {
+                        IconButton(
+                            onClick = {
+                                if (!refreshingToken) {
+                                    refreshingToken = true
+                                    tokenError = null
+                                    scope.launch {
+                                        val res = vm.refreshFcmPushToken()
+                                        refreshingToken = false
+                                        res.onSuccess {
+                                            android.widget.Toast.makeText(
+                                                context,
+                                                "FCM token updated",
+                                                android.widget.Toast.LENGTH_SHORT
+                                            ).show()
+                                        }.onFailure { err ->
+                                            tokenError = err.message ?: "Unavailable"
+                                        }
+                                    }
+                                }
+                            },
+                            modifier = Modifier.testTag("settings_push_token_refresh_button")
+                        ) {
+                            if (refreshingToken) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(18.dp),
+                                    strokeWidth = 2.dp
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Default.Refresh,
+                                    contentDescription = "Refresh FCM token"
+                                )
+                            }
+                        }
+                    },
+                    onClick = {
+                        if (fcmToken.isNotBlank()) {
+                            val cm = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                            cm?.setPrimaryClip(android.content.ClipData.newPlainText("DialDuo FCM Token", fcmToken))
+                            android.widget.Toast.makeText(
+                                context,
+                                "FCM push token copied",
+                                android.widget.Toast.LENGTH_SHORT
+                            ).show()
+                        } else if (!refreshingToken) {
+                            refreshingToken = true
+                            tokenError = null
+                            scope.launch {
+                                val res = vm.refreshFcmPushToken()
+                                refreshingToken = false
+                                res.onFailure { err ->
+                                    tokenError = err.message ?: "Unavailable"
+                                }
+                            }
+                        }
+                    },
+                    modifier = Modifier.testTag("settings_push_token_row")
+                )
+            }
+
             // ── Backup & Restore ──
             stickyHeader { SettingsSection("Backup & Restore") }
             item {
@@ -861,7 +975,7 @@ fun SettingsScreen(
                 val backupSubtitle = if (backupSettings.autoBackupEnabled) {
                     "Auto backup: ${backupSettings.frequency.label} • ${backupSettings.autoBackupFolderLabel.ifBlank { "Folder set" }}"
                 } else {
-                    "Back up settings, SIP accounts, history & recordings"
+                    "Google Drive, local folder & auto backup"
                 }
                 SettingsRow(
                     icon = Icons.Default.Folder,

@@ -36,10 +36,12 @@ import com.ipdial.data.backup.BackupOptions
 import com.ipdial.data.backup.BackupSettings
 import com.ipdial.util.CryptoHelper
 import com.google.gson.JsonObject
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import java.util.UUID
@@ -116,6 +118,9 @@ class AccountRepository(private val context: Context) {
     private val backupLastAtMsKey = androidx.datastore.preferences.core.longPreferencesKey("backup_last_at_ms")
     private val backupLastStatusKey = stringPreferencesKey("backup_last_status")
     private val backupLastDestinationKey = stringPreferencesKey("backup_last_destination")
+    private val notifyBackOnlineKey = booleanPreferencesKey("notify_back_online_enabled")
+    private val pushCallEnabledKey = booleanPreferencesKey("push_call_enabled")
+    private val fcmPushTokenKey = stringPreferencesKey("fcm_push_token")
 
     private val myBlMsisdnKey = stringPreferencesKey("mybl_msisdn")
     private val myBlAccessTokenKey = stringPreferencesKey("mybl_access_token")
@@ -190,7 +195,7 @@ class AccountRepository(private val context: Context) {
                 }
             }
         }
-    }
+    }.flowOn(Dispatchers.IO)
 
     val globalRingtone: Flow<String?> = context.dataStore.data.map { prefs ->
         prefs[ringtoneKey] ?: builtInRingtoneUri()
@@ -305,7 +310,7 @@ class AccountRepository(private val context: Context) {
 
     val turnServer: Flow<String> = context.dataStore.data.map { it[turnServerKey] ?: "" }
     val turnUsername: Flow<String> = context.dataStore.data.map { it[turnUsernameKey] ?: "" }
-    val turnPassword: Flow<String> = context.dataStore.data.map { decryptPassword(it[turnPasswordKey] ?: "") }
+    val turnPassword: Flow<String> = context.dataStore.data.map { decryptPassword(it[turnPasswordKey] ?: "") }.flowOn(Dispatchers.IO)
     val turnTransport: Flow<TurnTransport> = context.dataStore.data.map { prefs ->
         try { TurnTransport.valueOf(prefs[turnTransportKey] ?: "UDP") } catch (_: Exception) { TurnTransport.UDP }
     }
@@ -327,6 +332,16 @@ class AccountRepository(private val context: Context) {
     }
     val groupSubsequentCalls: Flow<Boolean> = context.dataStore.data.map { it[groupSubsequentCallsKey] ?: true }
     val disableProximitySensor: Flow<Boolean> = context.dataStore.data.map { it[disableProximityKey] ?: false }
+    val notifyBackOnlineEnabled: Flow<Boolean> = context.dataStore.data.map { it[notifyBackOnlineKey] ?: true }
+    val pushCallEnabled: Flow<Boolean> = context.dataStore.data.map {
+        val enabled = it[pushCallEnabledKey] ?: true
+        mirrorBooleanSync("push_call_enabled", enabled)
+        enabled
+    }
+    val fcmPushToken: Flow<String> = context.dataStore.data.map { it[fcmPushTokenKey] ?: "" }
+
+    fun isPushCallEnabledSync(): Boolean = syncPrefs.getBoolean("push_call_enabled", true)
+    fun getFcmPushTokenSync(): String = syncPrefs.getString("fcm_push_token", "") ?: ""
 
     val backupSettings: Flow<BackupSettings> = context.dataStore.data.map { prefs ->
         BackupSettings(
@@ -367,7 +382,7 @@ class AccountRepository(private val context: Context) {
             lastFetchedAtMs = prefs[myBlLastFetchedAtMsKey] ?: 0L,
             requiresReauth = prefs[myBlRequiresReauthKey] ?: false
         )
-    }
+    }.flowOn(Dispatchers.IO)
 
     suspend fun saveMyBlSession(msisdn: String, accessToken: String, refreshToken: String = "") {
         context.dataStore.edit { prefs ->
@@ -408,7 +423,7 @@ class AccountRepository(private val context: Context) {
         val type = object : TypeToken<List<CirkleLineAccount>>() {}.type
         val list: List<CirkleLineAccount> = runCatching { gson.fromJson<List<CirkleLineAccount>>(json, type) }.getOrNull() ?: emptyList()
         list.map { unsecureCirkleLine(it) }
-    }
+    }.flowOn(Dispatchers.IO)
 
     suspend fun upsertCirkleLine(line: CirkleLineAccount) {
         val current = cirkleLines.first().toMutableList()
@@ -499,7 +514,7 @@ class AccountRepository(private val context: Context) {
         val type = object : TypeToken<List<TeletalkLineAccount>>() {}.type
         val list: List<TeletalkLineAccount> = runCatching { gson.fromJson<List<TeletalkLineAccount>>(json, type) }.getOrNull() ?: emptyList()
         list.map { unsecureTeletalkLine(it) }
-    }
+    }.flowOn(Dispatchers.IO)
 
     suspend fun upsertTeletalkLine(line: TeletalkLineAccount) {
         val current = teletalkLines.first().toMutableList()
@@ -560,7 +575,7 @@ class AccountRepository(private val context: Context) {
         val type = object : TypeToken<List<GpLineAccount>>() {}.type
         val list: List<GpLineAccount> = runCatching { gson.fromJson<List<GpLineAccount>>(json, type) }.getOrNull() ?: emptyList()
         list.map { unsecureGpLine(it) }
-    }
+    }.flowOn(Dispatchers.IO)
 
     suspend fun upsertGpLine(line: GpLineAccount) {
         val current = gpLines.first().toMutableList()
@@ -658,7 +673,7 @@ class AccountRepository(private val context: Context) {
         val type = object : TypeToken<List<RobiLineAccount>>() {}.type
         val list: List<RobiLineAccount> = runCatching { gson.fromJson<List<RobiLineAccount>>(json, type) }.getOrNull() ?: emptyList()
         list.map { unsecureRobiLine(it) }
-    }
+    }.flowOn(Dispatchers.IO)
 
     suspend fun upsertRobiLine(line: RobiLineAccount) {
         val current = robiLines.first().toMutableList()
@@ -759,7 +774,7 @@ class AccountRepository(private val context: Context) {
         val json = prefs[balanceCardOrderKey] ?: return@map emptyList()
         val type = object : TypeToken<List<String>>() {}.type
         runCatching { gson.fromJson<List<String>>(json, type) }.getOrNull() ?: emptyList()
-    }
+    }.flowOn(Dispatchers.IO)
 
     suspend fun saveBalanceCardOrder(order: List<String>) {
         val cleaned = order.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
@@ -774,7 +789,7 @@ class AccountRepository(private val context: Context) {
         val type = object : TypeToken<List<String>>() {}.type
         val list = runCatching { gson.fromJson<List<String>>(json, type) }.getOrNull() ?: emptyList()
         list.map { it.trim() }.filter { it.isNotEmpty() }.toSet()
-    }
+    }.flowOn(Dispatchers.IO)
 
     val headerBalanceCustomized: Flow<Boolean> = context.dataStore.data.map { prefs ->
         prefs[headerBalanceCustomizedKey] ?: false
@@ -793,7 +808,7 @@ class AccountRepository(private val context: Context) {
         val json = prefs[sipBalanceCacheKey] ?: return@map emptyMap()
         val type = object : TypeToken<Map<String, String>>() {}.type
         runCatching { gson.fromJson<Map<String, String>>(json, type) }.getOrNull() ?: emptyMap()
-    }
+    }.flowOn(Dispatchers.IO)
 
     suspend fun saveSipBalanceCache(accountId: String, displayText: String) {
         val id = accountId.trim()
@@ -887,6 +902,16 @@ class AccountRepository(private val context: Context) {
     }
     suspend fun setGroupSubsequentCalls(enabled: Boolean) = context.dataStore.edit { it[groupSubsequentCallsKey] = enabled }
     suspend fun setDisableProximitySensor(disabled: Boolean) = context.dataStore.edit { it[disableProximityKey] = disabled }
+    suspend fun setNotifyBackOnlineEnabled(enabled: Boolean) = context.dataStore.edit { it[notifyBackOnlineKey] = enabled }
+    suspend fun setPushCallEnabled(enabled: Boolean) {
+        mirrorBooleanSync("push_call_enabled", enabled)
+        context.dataStore.edit { it[pushCallEnabledKey] = enabled }
+    }
+    suspend fun saveFcmPushToken(token: String) {
+        val clean = token.trim()
+        mirrorStringSync("fcm_push_token", clean)
+        context.dataStore.edit { it[fcmPushTokenKey] = clean }
+    }
     suspend fun setBalanceSupportBannerDismissed(dismissed: Boolean) {
         mirrorBooleanSync("balance_support_banner_dismissed", dismissed)
         context.dataStore.edit { it[balanceSupportBannerDismissedKey] = dismissed }
@@ -914,6 +939,8 @@ class AccountRepository(private val context: Context) {
             prefs.remove(inCallStyleKey)
             prefs.remove(defaultDomainKey)
             prefs.remove(dialpadSheetTransparencyKey)
+            prefs.remove(notifyBackOnlineKey)
+            prefs.remove(pushCallEnabledKey)
         }
     }
 
@@ -1027,6 +1054,8 @@ class AccountRepository(private val context: Context) {
             prefs[dialpadSheetTransparencyKey]?.let { addProperty("dialpadSheetTransparency", it.coerceIn(0f, 1f)) }
             addProperty("groupSubsequentCalls", prefs[groupSubsequentCallsKey] ?: true)
             addProperty("disableProximitySensor", prefs[disableProximityKey] ?: false)
+            addProperty("notifyBackOnlineEnabled", prefs[notifyBackOnlineKey] ?: true)
+            addProperty("pushCallEnabled", prefs[pushCallEnabledKey] ?: true)
             prefs[headerBalanceSelectionsKey]?.let { addProperty("headerBalanceSelectionsJson", it) }
             addProperty("headerBalanceCustomized", prefs[headerBalanceCustomizedKey] ?: false)
             prefs[ringtoneKey]?.let { addProperty("globalRingtone", it) }
@@ -1119,6 +1148,12 @@ class AccountRepository(private val context: Context) {
             }
             if (json.has("groupSubsequentCalls")) prefs[groupSubsequentCallsKey] = bool("groupSubsequentCalls", true)
             if (json.has("disableProximitySensor")) prefs[disableProximityKey] = bool("disableProximitySensor", false)
+            if (json.has("notifyBackOnlineEnabled")) prefs[notifyBackOnlineKey] = bool("notifyBackOnlineEnabled", true)
+            if (json.has("pushCallEnabled")) {
+                val enabled = bool("pushCallEnabled", true)
+                prefs[pushCallEnabledKey] = enabled
+                mirrorBooleanSync("push_call_enabled", enabled)
+            }
             if (json.has("headerBalanceSelectionsJson")) {
                 val rawJson = str("headerBalanceSelectionsJson")
                 if (rawJson.isNotBlank()) prefs[headerBalanceSelectionsKey] = rawJson

@@ -1,0 +1,86 @@
+package com.ipdial.service
+
+/**
+ * Pure, testable helper for building RFC 8599 SIP Push Notification Contact URI
+ * parameters and fallback REGISTER headers from the device's FCM registration token.
+ */
+object SipPushContactPolicy {
+    const val PROVIDER_FCM = "fcm"
+
+    data class PushRegistrationConfig(
+        val enabled: Boolean = true,
+        val fcmToken: String = "",
+        val senderId: String = ""
+    ) {
+        val sanitizedToken: String get() = sanitizeParamValue(fcmToken)
+        val sanitizedSenderId: String get() = sanitizeParamValue(senderId)
+        val isActive: Boolean get() = enabled && sanitizedToken.isNotEmpty()
+    }
+
+    /**
+     * Retains only RFC 3261 `paramchar`-safe characters (`alphanumeric` and `-_.!~*'():+&$/[]`)
+     * so quotes, semicolons, whitespace, or angle brackets never break PJSIP Contact URI parsing.
+     */
+    fun sanitizeParamValue(raw: String?): String {
+        if (raw.isNullOrBlank()) return ""
+        return raw.trim().filter { ch ->
+            ch.isLetterOrDigit() || ch in "-_.!~*'():+&$/[]"
+        }
+    }
+
+    /**
+     * Builds the RFC 8599 Contact URI parameter suffix for `AccountSipConfig.contactUriParams`,
+     * e.g. `;pn-provider=fcm;pn-param=750652547225;pn-prid=<token>`.
+     * Returns an empty string when push calls are disabled or no FCM token is available yet.
+     */
+    fun buildContactUriParams(config: PushRegistrationConfig): String {
+        if (!config.isActive) return ""
+        return buildString {
+            append(";pn-provider=").append(PROVIDER_FCM)
+            if (config.sanitizedSenderId.isNotEmpty()) {
+                append(";pn-param=").append(config.sanitizedSenderId)
+            }
+            append(";pn-prid=").append(config.sanitizedToken)
+        }
+    }
+
+    /**
+     * Builds compact SIP REGISTER headers (`X-Push-Provider`, `X-Push-Param`, `X-Push-Token`)
+     * used automatically as a fallback if PJSIP rejects `contactUriParams` for exceeding
+     * `PJSIP_MAX_URL_SIZE` (e.g. long SIP usernames or IPv6 + TLS Contact URIs).
+     */
+    fun buildFallbackRegisterHeaders(config: PushRegistrationConfig): List<Pair<String, String>> {
+        if (!config.isActive) return emptyList()
+        val headers = mutableListOf(
+            "X-Push-Provider" to PROVIDER_FCM,
+            "X-Push-Token" to config.sanitizedToken
+        )
+        if (config.sanitizedSenderId.isNotEmpty()) {
+            headers.add("X-Push-Param" to config.sanitizedSenderId)
+        }
+        return headers
+    }
+
+    fun hasEffectiveConfigChanged(
+        prev: PushRegistrationConfig?,
+        next: PushRegistrationConfig
+    ): Boolean {
+        if (prev == null) return next.isActive
+        return buildContactUriParams(prev) != buildContactUriParams(next)
+    }
+
+    fun isContactUriTooLongError(error: Throwable): Boolean {
+        var cur: Throwable? = error
+        while (cur != null) {
+            val msg = cur.message.orEmpty()
+            if (msg.contains("URI too long", ignoreCase = true) ||
+                msg.contains("171039") ||
+                msg.contains("PJSIP_EURITOOLONG", ignoreCase = true)
+            ) {
+                return true
+            }
+            cur = cur.cause
+        }
+        return false
+    }
+}

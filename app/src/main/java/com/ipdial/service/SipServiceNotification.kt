@@ -39,11 +39,14 @@ const val NOTIF_CHANNEL_CALL = "incoming_call_v5"
 const val NOTIF_CHANNEL_CALL_SILENT = "incoming_call_silent_v1"
 const val NOTIF_CHANNEL_ONGOING_CALL = "ongoing_call_panel_v1"
 const val NOTIF_CHANNEL_MISSED = "missed_calls_v1"
+const val NOTIF_CHANNEL_CONNECTIVITY = "connectivity_status_v1"
 const val NOTIF_ID_SERVICE = 1001
 const val NOTIF_ID_INCOMING = 1002
 const val NOTIF_ID_MISSED = 1003
 private const val LEGACY_NOTIF_ID_SIM_MINIMIZED_BANNER = 1004
 const val NOTIF_ID_ONGOING_CALL = 1005
+const val NOTIF_ID_BACK_ONLINE = 1006
+const val NOTIF_ID_PUSH_WAKE = 1007
 
 const val ACTION_ANSWER = "com.ipdial.ANSWER"
 const val ACTION_DECLINE = "com.ipdial.DECLINE"
@@ -56,10 +59,14 @@ const val ACTION_SILENCE_RINGER = "com.ipdial.SILENCE_RINGER"
 const val ACTION_CHECK_REGISTRATION = "com.ipdial.CHECK_REGISTRATION"
 const val ACTION_RETRY_ACCOUNT = "com.ipdial.RETRY_ACCOUNT"
 const val ACTION_KEEPALIVE_TICK = "com.ipdial.KEEPALIVE_TICK"
+const val ACTION_PUSH_CALL_WAKE = "com.ipdial.PUSH_CALL_WAKE"
 
 @Volatile var activeCallStartTime: Long = 0L
 
-fun createNotificationChannels(context: Context) {
+@Volatile private var channelsInitialized: Boolean = false
+
+fun createNotificationChannels(context: Context, force: Boolean = false) {
+    if (channelsInitialized && !force) return
     val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
 
     nm.createNotificationChannel(
@@ -111,6 +118,18 @@ fun createNotificationChannels(context: Context) {
             setShowBadge(true)
         }
     )
+
+    nm.createNotificationChannel(
+        NotificationChannel(
+            NOTIF_CHANNEL_CONNECTIVITY,
+            context.getString(R.string.notif_channel_connectivity_name),
+            NotificationManager.IMPORTANCE_DEFAULT
+        ).apply {
+            description = context.getString(R.string.notif_channel_connectivity_desc)
+            setShowBadge(false)
+        }
+    )
+    channelsInitialized = true
 }
 
 data class ServiceNotificationBalanceSummary(
@@ -455,6 +474,7 @@ fun cancelIncomingNotification(context: Context) {
     com.ipdial.service.sim.SimOngoingCallService.stop(context)
     val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
     try { nm?.cancel(NOTIF_ID_INCOMING) } catch (_: Throwable) {}
+    try { nm?.cancel(NOTIF_ID_PUSH_WAKE) } catch (_: Throwable) {}
     try { nm?.cancel(LEGACY_NOTIF_ID_SIM_MINIMIZED_BANNER) } catch (_: Throwable) {}
 }
 
@@ -465,6 +485,100 @@ fun cancelSipIncomingNotification(context: Context) {
     ) {
         cancelIncomingNotification(context)
     }
+}
+
+private fun hasPostNotificationsPermission(context: Context): Boolean {
+    if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.TIRAMISU) return true
+    return androidx.core.content.ContextCompat.checkSelfPermission(
+        context,
+        android.Manifest.permission.POST_NOTIFICATIONS
+    ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+}
+
+fun showBackOnlineNotification(context: Context, title: String, body: String) {
+    if (!hasPostNotificationsPermission(context)) return
+    try {
+        createNotificationChannels(context)
+    } catch (_: Throwable) {}
+    val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+    val tapIntent = Intent(context, MainActivity::class.java).apply {
+        flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+    }
+    val tapPi = PendingIntent.getActivity(
+        context,
+        1006,
+        tapIntent,
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+    )
+    val notif = NotificationCompat.Builder(context, NOTIF_CHANNEL_CONNECTIVITY)
+        .setSmallIcon(R.drawable.ic_notif_call)
+        .setContentTitle(title)
+        .setContentText(body)
+        .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+        .setContentIntent(tapPi)
+        .setAutoCancel(true)
+        .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+        .setCategory(NotificationCompat.CATEGORY_STATUS)
+        .build()
+    try {
+        nm.notify(NOTIF_ID_BACK_ONLINE, notif)
+    } catch (t: Throwable) {
+        Log.w("SipService", "Failed to post back-online notification: ${t.message}")
+    }
+}
+
+fun cancelBackOnlineNotification(context: Context) {
+    val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+    try { nm?.cancel(NOTIF_ID_BACK_ONLINE) } catch (_: Throwable) {}
+}
+
+fun showPushCallWakingNotification(
+    context: Context,
+    callerName: String,
+    callerNumber: String
+) {
+    if (!hasPostNotificationsPermission(context)) return
+    try {
+        createNotificationChannels(context)
+    } catch (_: Throwable) {}
+    val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+    val title = callerName.trim().ifBlank { callerNumber.trim().ifBlank { "Incoming call" } }
+    val body = if (callerName.isNotBlank() && callerNumber.isNotBlank()) {
+        "$callerNumber • Connecting incoming call…"
+    } else {
+        "Connecting incoming call…"
+    }
+    val tapIntent = Intent(context, MainActivity::class.java).apply {
+        flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+    }
+    val tapPi = PendingIntent.getActivity(
+        context,
+        1007,
+        tapIntent,
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+    )
+    val notif = NotificationCompat.Builder(context, NOTIF_CHANNEL_CALL_SILENT)
+        .setSmallIcon(R.drawable.ic_notif_call)
+        .setContentTitle(title)
+        .setContentText(body)
+        .setContentIntent(tapPi)
+        .setAutoCancel(true)
+        .setOnlyAlertOnce(true)
+        .setTimeoutAfter(15_000L)
+        .setPriority(NotificationCompat.PRIORITY_HIGH)
+        .setCategory(NotificationCompat.CATEGORY_CALL)
+        .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+        .build()
+    try {
+        nm.notify(NOTIF_ID_PUSH_WAKE, notif)
+    } catch (t: Throwable) {
+        Log.w("SipService", "Failed to post push-wake notification: ${t.message}")
+    }
+}
+
+fun cancelPushCallWakingNotification(context: Context) {
+    val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+    try { nm?.cancel(NOTIF_ID_PUSH_WAKE) } catch (_: Throwable) {}
 }
 
 fun showMissedCallNotification(context: Context, callerName: String, remoteUri: String) {
@@ -509,6 +623,7 @@ fun showCallNotificationStatic(
     }
     val session = sipSession ?: simSession
     val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+    try { nm.cancel(NOTIF_ID_PUSH_WAKE) } catch (_: Throwable) {}
     if (session == null) {
         try { nm.cancel(NOTIF_ID_INCOMING) } catch (_: Throwable) {}
         return
