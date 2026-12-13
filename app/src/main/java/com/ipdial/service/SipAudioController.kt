@@ -63,7 +63,7 @@ object SipAudioController {
                 val baseGain = if (isEmulator) MIC_GAIN_EMULATOR else MIC_GAIN_REAL
                 val txLevel = if (muted) 0f else baseGain
                 targetIds.forEach { cid ->
-                    SipEngine.callMap[cid]?.let { call ->
+                    SipEngine.callMap[cid]?.takeUnless { it.hasScheduledNativeDelete() }?.let { call ->
                         try {
                             val ci = call.info
                             for (i in 0 until ci.media.size.toInt()) {
@@ -102,6 +102,7 @@ object SipAudioController {
                 SipEngine.logEx("Adjusting call volume (listening) to factor: $factor", false)
                 val level = callVolumeToPjsipLevel(factor)
                 SipEngine.callMap.forEach { (cid, call) ->
+                    if (call.hasScheduledNativeDelete()) return@forEach
                     try {
                         val ci = call.info
                         for (i in 0 until ci.media.size.toInt()) {
@@ -143,7 +144,7 @@ object SipAudioController {
             listOfNotNull(conf.primaryLeg?.callId ?: SipEngine._callSession.value?.callId)
         }
         return candidateIds.mapNotNull { cid ->
-            SipEngine.callMap[cid]?.let { cid to it }
+            SipEngine.callMap[cid]?.takeUnless { it.hasScheduledNativeDelete() }?.let { cid to it }
         }
     }
 
@@ -270,7 +271,7 @@ object SipAudioController {
                 }
 
                 targetIds.forEach { cid ->
-                    val call = SipEngine.callMap[cid] ?: return@forEach
+                    val call = SipEngine.callMap[cid]?.takeUnless { it.hasScheduledNativeDelete() } ?: return@forEach
                     val leg = SipEngine.sipLegs[cid] ?: return@forEach
                     try {
                         if (onHold) {

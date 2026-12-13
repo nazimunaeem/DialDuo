@@ -31,9 +31,20 @@ class SipAccountDelegate(
 
     @Volatile
     private var isDisposed = false
+    private val nativeDeleted = java.util.concurrent.atomic.AtomicBoolean(false)
 
     fun markDisposed() {
         isDisposed = true
+    }
+
+    fun deleteSafely() {
+        markDisposed()
+        if (!nativeDeleted.compareAndSet(false, true)) return
+        try {
+            delete()
+        } catch (e: Throwable) {
+            log("Account $accountId native delete error: ${e.message}", false)
+        }
     }
 
     override fun onRegState(prm: OnRegStateParam) {

@@ -136,13 +136,11 @@ class SipAudioRouter(
     fun routeAudioToEarpiece(): Boolean {
         val session = SipEngine.callSession.value
         if (session != null && session.callId >= 0) {
-            try {
-                val connection = SipConnectionService.getConnection(session.callId)
-                @Suppress("DEPRECATION")
-                connection?.setAudioRoute(android.telecom.CallAudioState.ROUTE_WIRED_OR_EARPIECE)
-            } catch (t: Throwable) {
-                Log.w(TAG, "Connection earpiece route failed: ${t.message}")
-            }
+            @Suppress("DEPRECATION")
+            SipConnectionService.setAudioRoute(
+                session.callId,
+                android.telecom.CallAudioState.ROUTE_WIRED_OR_EARPIECE
+            )
         }
         stopBluetoothScoIfNeeded()
         try {
@@ -183,16 +181,11 @@ class SipAudioRouter(
         }
         val session = SipEngine.callSession.value
         if (session != null && session.callId >= 0) {
-            try {
-                val connection = SipConnectionService.getConnection(session.callId)
-                if (connection != null) {
-                    @Suppress("DEPRECATION")
-                    connection.setAudioRoute(android.telecom.CallAudioState.ROUTE_SPEAKER)
-                    Log.d(TAG, "Routed audio via Telecom Connection to speaker=true")
-                }
-            } catch (t: Throwable) {
-                Log.w(TAG, "Connection speaker route failed: ${t.message}")
-            }
+            @Suppress("DEPRECATION")
+            SipConnectionService.setAudioRoute(
+                session.callId,
+                android.telecom.CallAudioState.ROUTE_SPEAKER
+            )
         }
 
         stopBluetoothScoIfNeeded()
@@ -254,14 +247,11 @@ class SipAudioRouter(
     fun routeAudioToBluetooth(): Boolean {
         val session = SipEngine.callSession.value
         if (session != null && session.callId >= 0) {
-            try {
-                val connection = SipConnectionService.getConnection(session.callId)
-                @Suppress("DEPRECATION")
-                connection?.setAudioRoute(android.telecom.CallAudioState.ROUTE_BLUETOOTH)
-                Log.d(TAG, "Routed audio via Telecom Connection to Bluetooth")
-            } catch (t: Throwable) {
-                Log.w(TAG, "Connection Bluetooth route failed: ${t.message}")
-            }
+            @Suppress("DEPRECATION")
+            SipConnectionService.setAudioRoute(
+                session.callId,
+                android.telecom.CallAudioState.ROUTE_BLUETOOTH
+            )
         }
         try {
             audioManager.mode = AudioManager.MODE_IN_COMMUNICATION

@@ -323,8 +323,10 @@ fun buildOngoingCallNotification(
         )
     }
 
+    val safeCallerTitle = formattedText.callerTitle.trim().ifBlank { "Unknown" }
+
     val callerPerson = androidx.core.app.Person.Builder()
-        .setName(formattedText.callerTitle)
+        .setName(safeCallerTitle)
         .setImportant(true)
         .build()
 
@@ -365,7 +367,7 @@ fun buildOngoingCallNotification(
 
     val builder = NotificationCompat.Builder(context, NOTIF_CHANNEL_ONGOING_CALL)
         .setSmallIcon(R.drawable.ic_notif_call)
-        .setContentTitle(formattedText.callerTitle)
+        .setContentTitle(safeCallerTitle)
         .setContentText(formattedText.secondaryLine)
         .setPriority(NotificationCompat.PRIORITY_DEFAULT)
         .setCategory(NotificationCompat.CATEGORY_CALL)
@@ -404,6 +406,7 @@ fun buildFallbackOngoingCallNotification(
     callerNameOverride: String = "",
     conferenceState: com.ipdial.data.model.ConferenceUiState? = null
 ): Notification {
+    val isSimCall = session.transport == com.ipdial.data.model.CallTransport.SIM
     val targetCallId = session.callId
     val formattedText = if (conferenceState != null && callerNameOverride.isBlank() &&
         (conferenceState.isInConference || conferenceState.secondaryHeldLeg != null || conferenceState.callWaitingLeg != null)
@@ -415,6 +418,7 @@ fun buildFallbackOngoingCallNotification(
             callerNameOverride = callerNameOverride
         )
     }
+    val safeCallerTitle = formattedText.callerTitle.trim().ifBlank { "Unknown" }
 
     val showCallIntent = IncomingCallPresentationHelper.buildActiveCallUiIntent(
         context = context,
@@ -430,18 +434,30 @@ fun buildFallbackOngoingCallNotification(
         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
     )
 
-    val hangupPi = PendingIntent.getBroadcast(
-        context,
-        15,
-        Intent(context, com.ipdial.service.sim.SimCallActionReceiver::class.java).apply {
-            action = com.ipdial.service.sim.SimCallActionReceiver.ACTION_SIM_HANGUP
-        },
-        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-    )
+    val hangupPi = if (isSimCall) {
+        PendingIntent.getBroadcast(
+            context,
+            15,
+            Intent(context, com.ipdial.service.sim.SimCallActionReceiver::class.java).apply {
+                action = com.ipdial.service.sim.SimCallActionReceiver.ACTION_SIM_HANGUP
+            },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+    } else {
+        PendingIntent.getService(
+            context,
+            22,
+            Intent(context, SipService::class.java).apply {
+                action = ACTION_HANGUP
+                putExtra("callId", targetCallId)
+            },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+    }
 
     val builder = NotificationCompat.Builder(context, NOTIF_CHANNEL_ONGOING_CALL)
         .setSmallIcon(R.drawable.ic_notif_call)
-        .setContentTitle(formattedText.callerTitle)
+        .setContentTitle(safeCallerTitle)
         .setContentText(formattedText.secondaryLine)
         .setPriority(NotificationCompat.PRIORITY_DEFAULT)
         .setCategory(NotificationCompat.CATEGORY_CALL)
@@ -690,16 +706,28 @@ fun showCallNotificationStatic(
                 }
             }
         } else {
+            val sipConfState = SipEngine.sipConferenceState.value
             try {
                 val notif = buildOngoingCallNotification(
                     context = context,
                     session = session,
                     callerNameOverride = callerName,
-                    conferenceState = SipEngine.sipConferenceState.value
+                    conferenceState = sipConfState
                 )
                 nm.notify(NOTIF_ID_ONGOING_CALL, notif)
             } catch (t: Throwable) {
-                Log.w("SipService", "Failed to post ongoing SIP call notification: ${t.message}")
+                Log.w("SipService", "CallStyle ongoing SIP notification failed, using fallback: ${t.message}")
+                try {
+                    val fallbackNotif = buildFallbackOngoingCallNotification(
+                        context = context,
+                        session = session,
+                        callerNameOverride = callerName,
+                        conferenceState = sipConfState
+                    )
+                    nm.notify(NOTIF_ID_ONGOING_CALL, fallbackNotif)
+                } catch (fallbackErr: Throwable) {
+                    Log.w("SipService", "Failed to post fallback ongoing SIP call notification: ${fallbackErr.message}")
+                }
             }
         }
         return

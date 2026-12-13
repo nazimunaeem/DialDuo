@@ -25,11 +25,54 @@ class SipConnectionService : ConnectionService() {
             activeConnections.remove(callId)
         }
 
+        private fun runOnMain(block: () -> Unit) {
+            if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
+                block()
+            } else {
+                android.os.Handler(android.os.Looper.getMainLooper()).post(block)
+            }
+        }
+
+        internal fun shouldAttachOutgoingSession(
+            session: com.ipdial.data.model.CallSession?,
+            hasActiveCall: Boolean
+        ): Boolean =
+            session != null &&
+                session.callId >= 0 &&
+                session.state != com.ipdial.data.model.CallState.DISCONNECTED &&
+                hasActiveCall
+
+        fun updateCallState(
+            callId: Int,
+            newState: com.ipdial.data.model.CallState,
+            direction: com.ipdial.data.model.CallDirection?
+        ) {
+            if (callId < 0) return
+            val conn = activeConnections[callId] ?: return
+            if (conn.isDestroyed) return
+            runOnMain {
+                if (conn.isDestroyed || !SipEngine.hasActiveCall(callId)) return@runOnMain
+                try {
+                    when (newState) {
+                        com.ipdial.data.model.CallState.CONFIRMED -> conn.setActive()
+                        com.ipdial.data.model.CallState.EARLY -> if (direction == com.ipdial.data.model.CallDirection.OUTGOING) {
+                            conn.setRinging()
+                        }
+                        com.ipdial.data.model.CallState.CONNECTING -> conn.setDialing()
+                        else -> {}
+                    }
+                    Log.d(TAG, "updateCallState: callId=$callId telecom connection updated to $newState")
+                } catch (e: Throwable) {
+                    Log.w(TAG, "updateCallState($callId, $newState) failed: ${e.message}")
+                }
+            }
+        }
+
         fun syncHoldState(callId: Int, onHold: Boolean) {
             val conn = activeConnections[callId] ?: return
             if (conn.isDestroyed) return
-            android.os.Handler(android.os.Looper.getMainLooper()).post {
-                if (conn.isDestroyed) return@post
+            runOnMain {
+                if (conn.isDestroyed) return@runOnMain
                 try {
                     if (onHold && conn.state != Connection.STATE_HOLDING) {
                         conn.setOnHold()
@@ -38,6 +81,20 @@ class SipConnectionService : ConnectionService() {
                     }
                 } catch (e: Throwable) {
                     Log.w(TAG, "syncHoldState($callId, $onHold) failed: ${e.message}")
+                }
+            }
+        }
+
+        fun setAudioRoute(callId: Int, route: Int) {
+            if (callId < 0) return
+            val conn = activeConnections[callId]?.takeUnless { it.isDestroyed } ?: return
+            runOnMain {
+                if (conn.isDestroyed) return@runOnMain
+                try {
+                    @Suppress("DEPRECATION")
+                    conn.setAudioRoute(route)
+                } catch (e: Throwable) {
+                    Log.w(TAG, "setAudioRoute($callId, $route) failed: ${e.message}")
                 }
             }
         }
@@ -52,12 +109,8 @@ class SipConnectionService : ConnectionService() {
          * thread) also calling this.
          */
         fun disconnectCall(callId: Int, causeCode: Int = DisconnectCause.REMOTE) {
-            val conn = activeConnections[callId]
+            val conn = activeConnections[callId] ?: return
             Log.d(TAG, "disconnectCall: callId=$callId cause=$causeCode activeConnections=${activeConnections.keys}")
-            if (conn == null) {
-                Log.d(TAG, "disconnectCall: no active connection for callId=$callId (already cleaned up or never registered)")
-                return
-            }
             // Atomic CAS on the destroyed flag to ensure only one thread wins the
             // race to tear down this connection.
             synchronized(conn) {
@@ -68,13 +121,13 @@ class SipConnectionService : ConnectionService() {
                 conn.isDestroyed = true
             }
             activeConnections.remove(callId)
-            try {
-                conn.setDisconnected(DisconnectCause(causeCode))
-            } catch (e: Throwable) {
-                Log.e(TAG, "disconnectCall: setDisconnected failed for callId=$callId: ${e.message}")
-            }
-            // conn.destroy() must run on the Main thread.
-            android.os.Handler(android.os.Looper.getMainLooper()).post {
+            // Connection.setDisconnected() and destroy() must run on the Main thread.
+            runOnMain {
+                try {
+                    conn.setDisconnected(DisconnectCause(causeCode))
+                } catch (e: Throwable) {
+                    Log.e(TAG, "disconnectCall: setDisconnected failed for callId=$callId: ${e.message}")
+                }
                 try {
                     conn.destroy()
                     Log.d(TAG, "disconnectCall: tore down callId=$callId (cause=$causeCode)")
@@ -86,15 +139,23 @@ class SipConnectionService : ConnectionService() {
 
         fun destroyAll() {
             Log.d(TAG, "destroyAll: tearing down ${activeConnections.size} active connection(s)")
-            for ((callId, conn) in activeConnections.toMap()) {
-                if (!conn.isDestroyed) {
-                    conn.isDestroyed = true
-                    try {
-                        conn.setDisconnected(android.telecom.DisconnectCause(android.telecom.DisconnectCause.REMOTE))
-                    } catch (e: Throwable) {
-                        Log.e(TAG, "destroyAll: setDisconnected failed for callId=$callId: ${e.message}")
+            val snapshot = activeConnections.toMap()
+            activeConnections.clear()
+            for ((callId, conn) in snapshot) {
+                val shouldTeardown = synchronized(conn) {
+                    if (conn.isDestroyed) false
+                    else {
+                        conn.isDestroyed = true
+                        true
                     }
-                    android.os.Handler(android.os.Looper.getMainLooper()).post {
+                }
+                if (shouldTeardown) {
+                    runOnMain {
+                        try {
+                            conn.setDisconnected(DisconnectCause(DisconnectCause.REMOTE))
+                        } catch (e: Throwable) {
+                            Log.e(TAG, "destroyAll: setDisconnected failed for callId=$callId: ${e.message}")
+                        }
                         try {
                             conn.destroy()
                         } catch (e: Throwable) {
@@ -103,7 +164,6 @@ class SipConnectionService : ConnectionService() {
                     }
                 }
             }
-            activeConnections.clear()
         }
     }
 
@@ -216,11 +276,12 @@ class SipConnectionService : ConnectionService() {
                     if (connection.isDestroyed) return@withContext
                     if (success) {
                         val session = SipEngine.callSession.value
-                        if (session != null && session.callId >= 0 && session.state != com.ipdial.data.model.CallState.DISCONNECTED) {
-                            connection.callId = session.callId
-                            registerConnection(session.callId, connection)
+                        if (shouldAttachOutgoingSession(session, session != null && SipEngine.hasActiveCall(session.callId))) {
+                            val activeSession = session!!
+                            connection.callId = activeSession.callId
+                            registerConnection(activeSession.callId, connection)
                             try {
-                                when (session.state) {
+                                when (activeSession.state) {
                                     com.ipdial.data.model.CallState.CONFIRMED -> connection.setActive()
                                     com.ipdial.data.model.CallState.EARLY -> connection.setRinging()
                                     else -> connection.setDialing()
@@ -228,7 +289,7 @@ class SipConnectionService : ConnectionService() {
                             } catch (e: Throwable) {
                                 Log.w(TAG, "onCreateOutgoingConnection: setDialing/state failed: ${e.message}")
                             }
-                            com.ipdial.util.SipLogger.log(TAG, "Connection registered successfully with callId=${session.callId}")
+                            com.ipdial.util.SipLogger.log(TAG, "Connection registered successfully with callId=${activeSession.callId}")
                         } else {
                             Log.e(TAG, "SipEngine.makeCall succeeded but callSession unavailable (callId=${session?.callId})")
                             com.ipdial.util.SipLogger.log(TAG, "SipEngine.makeCall succeeded but callSession unavailable (callId=${session?.callId})")
@@ -236,13 +297,14 @@ class SipConnectionService : ConnectionService() {
                         }
                     } else {
                         val sessionNow = SipEngine.callSession.value
-                        if (sessionNow != null && sessionNow.state != com.ipdial.data.model.CallState.DISCONNECTED && sessionNow.callId >= 0) {
-                            Log.d(TAG, "makeCall blocked by active session, linking connection to existing callId=${sessionNow.callId}")
-                            com.ipdial.util.SipLogger.log(TAG, "makeCall blocked by active session, linking connection to existing callId=${sessionNow.callId}")
-                            connection.callId = sessionNow.callId
-                            registerConnection(sessionNow.callId, connection)
+                        if (shouldAttachOutgoingSession(sessionNow, sessionNow != null && SipEngine.hasActiveCall(sessionNow.callId))) {
+                            val activeNow = sessionNow!!
+                            Log.d(TAG, "makeCall blocked by active session, linking connection to existing callId=${activeNow.callId}")
+                            com.ipdial.util.SipLogger.log(TAG, "makeCall blocked by active session, linking connection to existing callId=${activeNow.callId}")
+                            connection.callId = activeNow.callId
+                            registerConnection(activeNow.callId, connection)
                             try {
-                                when (sessionNow.state) {
+                                when (activeNow.state) {
                                     com.ipdial.data.model.CallState.CONFIRMED -> connection.setActive()
                                     com.ipdial.data.model.CallState.EARLY -> connection.setRinging()
                                     else -> connection.setDialing()
@@ -279,12 +341,14 @@ class SipConnectionService : ConnectionService() {
             if (connection.isDestroyed) return
             connection.isDestroyed = true
         }
-        try {
-            connection.setDisconnected(DisconnectCause(causeCode))
-        } catch (_: Throwable) {}
-        try {
-            connection.destroy()
-        } catch (_: Throwable) {}
+        runOnMain {
+            try {
+                connection.setDisconnected(DisconnectCause(causeCode))
+            } catch (_: Throwable) {}
+            try {
+                connection.destroy()
+            } catch (_: Throwable) {}
+        }
     }
 
     override fun onCreateIncomingConnection(

@@ -160,11 +160,13 @@ jobs:
           print("Restored app/google-services.json from GitHub Secrets.")
           PY
 
-      - name: Run unit tests
+      - name: Run unit tests (FCM & No-GMS)
         if: inputs.run_tests
-        run: ./gradlew :app:testDebugUnitTest --stacktrace
+        run: |
+          ./gradlew :app:testDebugUnitTest --stacktrace
+          ./gradlew :app:testDebugUnitTest -PenableFcm=false --stacktrace
 
-      - name: Build signed APK
+      - name: Build, verify & stage signed APKs (FCM & No-GMS)
         env:
           STORE_FILE: ${{ runner.temp }}/dialduo-release.jks
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
@@ -172,32 +174,35 @@ jobs:
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
           TRUECALLER_CLIENT_SECRET: ${{ secrets.TRUECALLER_CLIENT_SECRET }}
         run: |
+          VERSION="${{ steps.version.outputs.version }}"
+          CODE="${{ steps.version.outputs.code }}"
           if [ -n "$TRUECALLER_CLIENT_SECRET" ]; then
             printf 'TRUECALLER_CLIENT_SECRET=%s\n' "$TRUECALLER_CLIENT_SECRET" > .env
           fi
-          ./gradlew :app:assembleRelease --stacktrace
-          rm -f .env
-
-      - name: Verify APK signature
-        run: |
-          APK=app/build/outputs/apk/release/app-release.apk
-          test -f "$APK" || { echo "::error::$APK was not generated"; exit 1; }
-          APKSIGNER=$(find "${ANDROID_HOME}/build-tools" -name apksigner -type f | sort -V | tail -1)
-          "$APKSIGNER" verify --verbose --print-certs "$APK"
-
-      - name: Stage APK artifact
-        run: |
-          VERSION="${{ steps.version.outputs.version }}"
-          CODE="${{ steps.version.outputs.code }}"
           mkdir -p dist
-          APK_NAME="DialDuo-v${VERSION}-b${CODE}-signed.apk"
-          cp app/build/outputs/apk/release/app-release.apk "dist/${APK_NAME}"
+          APKSIGNER=$(find "${ANDROID_HOME}/build-tools" -name apksigner -type f | sort -V | tail -1)
+          APK=app/build/outputs/apk/release/app-release.apk
+
+          APK_FCM="DialDuo-v${VERSION}-b${CODE}-signed.apk"
+          ./gradlew :app:assembleRelease --stacktrace
+          test -f "$APK" || { echo "::error::$APK (FCM) was not generated"; exit 1; }
+          "$APKSIGNER" verify --verbose --print-certs "$APK"
+          cp "$APK" "dist/${APK_FCM}"
+
+          APK_NOGMS="DialDuo-v${VERSION}-b${CODE}-no-gms-signed.apk"
+          ./gradlew :app:assembleRelease -PenableFcm=false --stacktrace
+          test -f "$APK" || { echo "::error::$APK (No-GMS) was not generated"; exit 1; }
+          "$APKSIGNER" verify --verbose --print-certs "$APK"
+          cp "$APK" "dist/${APK_NOGMS}"
+
+          rm -f .env
           ls -lh dist
           {
-            echo "### Signed Release APK Exported"
-            echo "- **File**: \`${APK_NAME}\`"
+            echo "### Signed Release APKs Exported"
+            echo "- **With Google Play Services (Push Calls)**: \`${APK_FCM}\`"
+            echo "- **Without Google Play Services**: \`${APK_NOGMS}\`"
             echo "- **Version**: \`${VERSION}\` (build \`${CODE}\`)"
-            echo "- Download it from the **Artifacts** section at the bottom of this workflow run."
+            echo "- Download them from the **Artifacts** section at the bottom of this workflow run."
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Clean up temporary secrets

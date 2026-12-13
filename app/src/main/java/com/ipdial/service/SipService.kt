@@ -1099,7 +1099,23 @@ class SipService : Service() {
         }
     }
 
+    private fun hasCoreServiceDependencies(): Boolean =
+        ::audioManager.isInitialized &&
+            ::repo.isInitialized &&
+            ::wakeLockManager.isInitialized &&
+            ::ringtonePlayer.isInitialized &&
+            ::audioRouter.isInitialized
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (!hasCoreServiceDependencies() ||
+            checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) !=
+            android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) {
+            Log.w("SipService", "onStartCommand stopped safely: missing RECORD_AUDIO or uninitialized service dependencies")
+            startServiceForeground()
+            stopSelf()
+            return START_NOT_STICKY
+        }
         val requestedDelayFg = intent?.getBooleanExtra("delayStartForeground", false) ?: false
         val delayFg = requestedDelayFg &&
             lastForegroundMode == null &&
@@ -2129,10 +2145,10 @@ class SipService : Service() {
                         try { ringtonePlayer.stopRingtone() } catch (_: Throwable) {}
                         SipEngine.setPreferredAudioRoute(null)
                         SipEngine.setConfirmedAudioRoute(null)
-                        audioRouter.restoreAudio()
+                        try { audioRouter.restoreAudio() } catch (_: Throwable) {}
 
                         stopCallWakeLockRenewal()
-                        wakeLockManager.releaseCallWakeLocks()
+                        try { wakeLockManager.releaseCallWakeLocks() } catch (_: Throwable) {}
                         cancelSipIncomingNotification(this@SipService)
                         if (sessionToLog != null) {
                             CallPresentationTracker.onCallEndedCleanup(CallPresentationTracker.callKeyFor(sessionToLog))
@@ -2213,12 +2229,16 @@ class SipService : Service() {
                                 if (silencedCallId != session.callId) {
                                     try { ringtonePlayer.playRingtone() } catch (_: Throwable) {}
                                 }
-                                wakeLockManager.acquireWakeLockForIncoming()
-                                wakeLockManager.acquireCallWakeLocks(
-                                    acquireWifi = SipForegroundPolicy.shouldAcquireCallWifiLock(session)
-                                )
-                                wakeLockManager.releaseProximityWakeLock()
-                                startCallWakeLockRenewal()
+                                try {
+                                    wakeLockManager.acquireWakeLockForIncoming()
+                                    wakeLockManager.acquireCallWakeLocks(
+                                        acquireWifi = SipForegroundPolicy.shouldAcquireCallWifiLock(session)
+                                    )
+                                    wakeLockManager.releaseProximityWakeLock()
+                                    startCallWakeLockRenewal()
+                                } catch (t: Throwable) {
+                                    Log.w("SipService", "Incoming WakeLock setup failed: ${t.message}")
+                                }
                                 syncForegroundNotificationAndType(session)
                                 if (speakerChanged) {
                                     audioRouter.routeAudioToDefault()
@@ -2261,11 +2281,15 @@ class SipService : Service() {
                                     }
                                 }
 
-                                wakeLockManager.acquireCallWakeLocks(
-                                    acquireWifi = SipForegroundPolicy.shouldAcquireCallWifiLock(session)
-                                )
-                                startCallWakeLockRenewal()
-                                updateSipProximityWakeLock(session)
+                                try {
+                                    wakeLockManager.acquireCallWakeLocks(
+                                        acquireWifi = SipForegroundPolicy.shouldAcquireCallWifiLock(session)
+                                    )
+                                    startCallWakeLockRenewal()
+                                    updateSipProximityWakeLock(session)
+                                } catch (t: Throwable) {
+                                    Log.w("SipService", "Confirmed WakeLock setup failed: ${t.message}")
+                                }
                                 lastWasConfirmed = true
                                 if (callStartTime == 0L) {
                                     callStartTime = System.currentTimeMillis()
@@ -2285,7 +2309,7 @@ class SipService : Service() {
                                 }
                                 try { ringtonePlayer.stopRingtone() } catch (_: Throwable) {}
                                 stopCallWakeLockRenewal()
-                                wakeLockManager.releaseCallWakeLocks()
+                                try { wakeLockManager.releaseCallWakeLocks() } catch (_: Throwable) {}
                                 cancelSipIncomingNotification(this@SipService)
                                 syncForegroundNotificationAndType(session, force = true)
                             }
@@ -2352,16 +2376,21 @@ class SipService : Service() {
     }
 
     private fun updateSipProximityWakeLock(session: com.ipdial.data.model.CallSession) {
+        if (!::wakeLockManager.isInitialized) return
         val isBtRoute = SipEngine.confirmedAudioRoute.value == AudioDeviceMode.BLUETOOTH
-        if (SipForegroundPolicy.shouldAcquireSipProximityWakeLock(
-                session = session,
-                disableProximitySensor = com.ipdial.AppState.disableProximitySensor,
-                isBluetoothRouteActive = isBtRoute
-            )
-        ) {
-            wakeLockManager.acquireProximityWakeLock()
-        } else {
-            wakeLockManager.releaseProximityWakeLock()
+        try {
+            if (SipForegroundPolicy.shouldAcquireSipProximityWakeLock(
+                    session = session,
+                    disableProximitySensor = com.ipdial.AppState.disableProximitySensor,
+                    isBluetoothRouteActive = isBtRoute
+                )
+            ) {
+                wakeLockManager.acquireProximityWakeLock()
+            } else {
+                wakeLockManager.releaseProximityWakeLock()
+            }
+        } catch (t: Throwable) {
+            Log.w("SipService", "Proximity WakeLock update failed: ${t.message}")
         }
     }
 
@@ -2377,9 +2406,13 @@ class SipService : Service() {
                 ) {
                     break
                 }
-                wakeLockManager.acquireCallWakeLocks(
-                    acquireWifi = SipForegroundPolicy.shouldAcquireCallWifiLock(activeSession)
-                )
+                try {
+                    wakeLockManager.acquireCallWakeLocks(
+                        acquireWifi = SipForegroundPolicy.shouldAcquireCallWifiLock(activeSession)
+                    )
+                } catch (t: Throwable) {
+                    Log.w("SipService", "WakeLock renewal failed: ${t.message}")
+                }
             }
         }
     }

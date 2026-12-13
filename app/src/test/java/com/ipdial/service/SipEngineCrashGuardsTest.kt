@@ -1,0 +1,73 @@
+package com.ipdial.service
+
+import com.ipdial.data.model.CallDirection
+import com.ipdial.data.model.CallSession
+import com.ipdial.data.model.CallState
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class SipEngineCrashGuardsTest {
+
+    @Test
+    fun runOnPjsipThread_swallowsExceptionsWhenEndpointUnavailable() {
+        var invoked = false
+        SipEngine.runOnPjsipThread {
+            invoked = true
+            throw IllegalStateException("Simulated native PJSIP error")
+        }
+        assertTrue(invoked)
+    }
+
+    @Test
+    fun safeAudioDeviceMediaHelpers_returnNullWhenAdmIsNull() {
+        assertNull(SipEngine.safeCaptureDevMedia(null))
+        assertNull(SipEngine.safePlaybackDevMedia(null))
+    }
+
+    @Test
+    fun hasActiveCall_returnsFalseForInvalidOrUnknownCallIds() {
+        assertFalse(SipEngine.hasActiveCall(-1))
+        assertFalse(SipEngine.hasActiveCall(99999))
+    }
+
+    @Test
+    fun sipConnectionService_ignoresMissingOrNegativeConnectionsSafely() {
+        SipConnectionService.updateCallState(-1, CallState.CONFIRMED, CallDirection.OUTGOING)
+        SipConnectionService.updateCallState(99999, CallState.EARLY, CallDirection.INCOMING)
+        @Suppress("DEPRECATION")
+        SipConnectionService.setAudioRoute(-1, android.telecom.CallAudioState.ROUTE_SPEAKER)
+        @Suppress("DEPRECATION")
+        SipConnectionService.setAudioRoute(99999, android.telecom.CallAudioState.ROUTE_BLUETOOTH)
+        SipConnectionService.disconnectCall(-1)
+        SipConnectionService.disconnectCall(99999)
+    }
+
+    @Test
+    fun shouldAttachOutgoingSession_requiresLiveActiveSipCall() {
+        val activeSession = CallSession(
+            callId = 3,
+            accountId = "acc1",
+            remoteUri = "sip:100@example.com",
+            remoteDisplayName = "100",
+            direction = CallDirection.OUTGOING,
+            state = CallState.CALLING
+        )
+        assertTrue(SipConnectionService.shouldAttachOutgoingSession(activeSession, hasActiveCall = true))
+        assertFalse(SipConnectionService.shouldAttachOutgoingSession(activeSession, hasActiveCall = false))
+        assertFalse(
+            SipConnectionService.shouldAttachOutgoingSession(
+                activeSession.copy(callId = -1),
+                hasActiveCall = true
+            )
+        )
+        assertFalse(
+            SipConnectionService.shouldAttachOutgoingSession(
+                activeSession.copy(state = CallState.DISCONNECTED),
+                hasActiveCall = true
+            )
+        )
+        assertFalse(SipConnectionService.shouldAttachOutgoingSession(null, hasActiveCall = true))
+    }
+}

@@ -105,11 +105,18 @@ object SipEngine {
 
     /** Queue [block] to run on the single PJSIP thread (serialized). */
     internal fun runOnPjsipThread(block: () -> Unit) {
+        val safeRunnable = Runnable {
+            try {
+                block()
+            } catch (t: Throwable) {
+                log("runOnPjsipThread error: ${t.message}", true)
+            }
+        }
         val posted = synchronized(threadLock) {
             val h = pjsipHandler
             val t = pjsipThread
             if (h != null && t != null && t.isAlive && !isStoppingThread) {
-                h.post(block)
+                h.post(safeRunnable)
             } else {
                 false
             }
@@ -122,13 +129,9 @@ object SipEngine {
         val h = synchronized(threadLock) {
             if (endpoint != null && !isStoppingThread) ensurePjsipThread() else pjsipHandler?.takeIf { !isStoppingThread }
         }
-        if (h != null && h.post(block)) return
+        if (h != null && h.post(safeRunnable)) return
         if (endpoint == null) {
-            try {
-                block()
-            } catch (e: Throwable) {
-                log("runOnPjsipThread (no thread): ${e.message}", true)
-            }
+            safeRunnable.run()
         }
     }
 
@@ -675,8 +678,12 @@ object SipEngine {
     }
 
     internal fun logEx(message: String, isError: Boolean = false) {
-        if (isError) Log.e(TAG, message) else Log.d(TAG, message)
-        com.ipdial.util.SipLogger.log(TAG, message)
+        try {
+            if (isError) Log.e(TAG, message) else Log.d(TAG, message)
+        } catch (_: Throwable) {}
+        try {
+            com.ipdial.util.SipLogger.log(TAG, message)
+        } catch (_: Throwable) {}
     }
 
     internal fun registerCurrentThreadEx() {
@@ -703,10 +710,24 @@ object SipEngine {
 
     /** Safely dispose and delete a native account without holding pjsipLock across PJSUA_LOCK. */
     private fun deleteAccountNative(account: SipAccountDelegate?) {
-        if (account == null) return
-        account.markDisposed()
-        account.delete()
+        account?.deleteSafely()
     }
+
+    internal fun safeCaptureDevMedia(adm: AudDevManager?): AudioMedia? =
+        try {
+            adm?.captureDevMedia
+        } catch (e: Throwable) {
+            log("safeCaptureDevMedia unavailable: ${e.message}", false)
+            null
+        }
+
+    internal fun safePlaybackDevMedia(adm: AudDevManager?): AudioMedia? =
+        try {
+            adm?.playbackDevMedia
+        } catch (e: Throwable) {
+            log("safePlaybackDevMedia unavailable: ${e.message}", false)
+            null
+        }
 
     private fun log(message: String, isError: Boolean = false) = logEx(message, isError)
 
@@ -872,17 +893,17 @@ object SipEngine {
 
                 val writer = object : LogWriter() {
                     override fun write(entry: LogEntry) {
-                        val msg = entry.msg
-                        if (!msg.isNullOrBlank()) {
-                            val trimmed = msg.trim()
-                            com.ipdial.util.SipLogger.log("PJSIP", trimmed)
-                            Log.d("PJSIP", trimmed)
-                            if (trimmed.contains("RX ", ignoreCase = false) ||
-                                trimmed.contains("Balance", ignoreCase = true) ||
-                                trimmed.contains("Credit", ignoreCase = true) ||
-                                trimmed.contains("iTelSwitch", ignoreCase = true)
-                            ) {
-                                try {
+                        try {
+                            val msg = entry.msg
+                            if (!msg.isNullOrBlank()) {
+                                val trimmed = msg.trim()
+                                com.ipdial.util.SipLogger.log("PJSIP", trimmed)
+                                Log.d("PJSIP", trimmed)
+                                if (trimmed.contains("RX ", ignoreCase = false) ||
+                                    trimmed.contains("Balance", ignoreCase = true) ||
+                                    trimmed.contains("Credit", ignoreCase = true) ||
+                                    trimmed.contains("iTelSwitch", ignoreCase = true)
+                                ) {
                                     val parsed = MizuBalanceEngine.extractFromRawSipLogMessage(trimmed)
                                     if (parsed != null) {
                                         val matchedId = MizuBalanceEngine.matchAccountIdForRawSipPacket(
@@ -893,9 +914,9 @@ object SipEngine {
                                             reportSipDetectedBalance(matchedId, parsed)
                                         }
                                     }
-                                } catch (_: Throwable) {}
+                                }
                             }
-                        }
+                        } catch (_: Throwable) {}
                     }
                 }
                 this.logWriter = writer
@@ -1609,7 +1630,8 @@ object SipEngine {
      */
     private fun connectRecordingMedia() {
         val rec = recorder ?: return
-        val captureDev = try { endpoint?.audDevManager()?.captureDevMedia } catch (_: Throwable) { null }
+        val adm = try { endpoint?.audDevManager() } catch (_: Throwable) { null }
+        val captureDev = safeCaptureDevMedia(adm)
         if (captureDev != null) {
             try {
                 captureDev.startTransmit(rec)
@@ -1620,6 +1642,7 @@ object SipEngine {
             log("startRecording: captureDevMedia null when starting recorder; will bridge on media ready", false)
         }
         callMap.forEach { (cid, call) ->
+            if (call.hasScheduledNativeDelete()) return@forEach
             val leg = sipLegs[cid]
             if (leg != null && leg.isOnHold) return@forEach
             try {
@@ -1692,14 +1715,18 @@ object SipEngine {
         val recentlyConfirmed = sipLegConnectedAtMs.values.any { now - it < 1200L }
         val delayMs = if (recentlyConfirmed) 350L else 80L
         pjsipHandler?.postDelayed({
-            if (recordingEpoch.get() != expectedEpoch || recorder == null || !recordingAnnouncementEnabled) {
-                return@postDelayed
-            }
-            registerCurrentThreadEx()
-            synchronized(pjsipLock) {
-                if (recordingEpoch.get() == expectedEpoch && recorder != null && recordingAnnouncementEnabled) {
-                    playRecordingAnnouncementLocked()
+            try {
+                if (recordingEpoch.get() != expectedEpoch || recorder == null || !recordingAnnouncementEnabled) {
+                    return@postDelayed
                 }
+                registerCurrentThreadEx()
+                synchronized(pjsipLock) {
+                    if (recordingEpoch.get() == expectedEpoch && recorder != null && recordingAnnouncementEnabled) {
+                        playRecordingAnnouncementLocked()
+                    }
+                }
+            } catch (e: Throwable) {
+                log("scheduleRecordingAnnouncement error: ${e.message}", true)
             }
         }, delayMs)
     }
@@ -1715,14 +1742,16 @@ object SipEngine {
         try {
             val player = object : org.pjsip.pjsua2.AudioMediaPlayer() {
                 override fun onEof(): Boolean {
-                    runOnPjsipThread {
-                        registerCurrentThreadEx()
-                        synchronized(pjsipLock) {
-                            if (announcementToken.get() == token) {
-                                stopAnnouncementPlayerLocked()
+                    try {
+                        runOnPjsipThread {
+                            registerCurrentThreadEx()
+                            synchronized(pjsipLock) {
+                                if (announcementToken.get() == token) {
+                                    stopAnnouncementPlayerLocked()
+                                }
                             }
                         }
-                    }
+                    } catch (_: Throwable) {}
                     return false
                 }
             }
@@ -1740,13 +1769,17 @@ object SipEngine {
 
             val safetyDelayMs = (WavNormalizer.estimateDurationMs(file) + 1200L).coerceIn(2500L, 10000L)
             pjsipHandler?.postDelayed({
-                if (announcementToken.get() == token && announcementPlayer != null) {
-                    registerCurrentThreadEx()
-                    synchronized(pjsipLock) {
-                        if (announcementToken.get() == token) {
-                            stopAnnouncementPlayerLocked()
+                try {
+                    if (announcementToken.get() == token && announcementPlayer != null) {
+                        registerCurrentThreadEx()
+                        synchronized(pjsipLock) {
+                            if (announcementToken.get() == token) {
+                                stopAnnouncementPlayerLocked()
+                            }
                         }
                     }
+                } catch (e: Throwable) {
+                    log("announcement safety timer error: ${e.message}", true)
                 }
             }, safetyDelayMs)
         } catch (e: Throwable) {
@@ -1757,8 +1790,8 @@ object SipEngine {
 
     private fun connectAnnouncementPlayerLocked(player: org.pjsip.pjsua2.AudioMediaPlayer) {
         val adm = try { endpoint?.audDevManager() } catch (_: Throwable) { null }
-        val captureMedia = adm?.captureDevMedia
-        val playbackMedia = adm?.playbackDevMedia
+        val captureMedia = safeCaptureDevMedia(adm)
+        val playbackMedia = safePlaybackDevMedia(adm)
 
         val conf = _sipConferenceState.value
         val confForeground = conf.isInConference && conf.primaryLeg?.inConference == true && !conf.isConferenceOnHold
@@ -1780,6 +1813,7 @@ object SipEngine {
             try { player.startTransmit(rec) } catch (_: Throwable) {}
         }
         callMap.forEach { (cid, call) ->
+            if (call.hasScheduledNativeDelete()) return@forEach
             val auds = activeAudioMediasLocked(call)
             if (cid in audibleIds) {
                 val leg = sipLegs[cid]
@@ -1805,9 +1839,10 @@ object SipEngine {
         announcementPlayer = null
         try {
             val adm = try { endpoint?.audDevManager() } catch (_: Throwable) { null }
-            adm?.playbackDevMedia?.let { try { player.stopTransmit(it) } catch (_: Throwable) {} }
+            safePlaybackDevMedia(adm)?.let { try { player.stopTransmit(it) } catch (_: Throwable) {} }
             recorder?.let { rec -> try { player.stopTransmit(rec) } catch (_: Throwable) {} }
             callMap.values.forEach { call ->
+                if (call.hasScheduledNativeDelete()) return@forEach
                 activeAudioMediasLocked(call).forEach { aud ->
                     try { player.stopTransmit(aud) } catch (_: Throwable) {}
                 }
@@ -2452,7 +2487,7 @@ object SipEngine {
 
     private fun holdUnheldCallsExceptLocked(excludeCallId: Int) {
         callMap.forEach { (cid, call) ->
-            if (cid == excludeCallId) return@forEach
+            if (cid == excludeCallId || call.hasScheduledNativeDelete()) return@forEach
             val leg = sipLegs[cid] ?: return@forEach
             if (!leg.isOnHold && leg.state == CallState.CONFIRMED) {
                 try {
@@ -2490,7 +2525,7 @@ object SipEngine {
 
                 // Hold current foreground call/conference
                 primaryGroup.forEach { cid ->
-                    val call = callMap[cid] ?: return@forEach
+                    val call = callMap[cid]?.takeUnless { it.hasScheduledNativeDelete() } ?: return@forEach
                     val leg = sipLegs[cid] ?: return@forEach
                     if (!leg.isOnHold && leg.state == CallState.CONFIRMED) {
                         try {
@@ -2506,7 +2541,7 @@ object SipEngine {
 
                 // Unhold secondary call/conference
                 secondaryGroup.forEach { cid ->
-                    val call = callMap[cid] ?: return@forEach
+                    val call = callMap[cid]?.takeUnless { it.hasScheduledNativeDelete() } ?: return@forEach
                     val leg = sipLegs[cid] ?: return@forEach
                     if (leg.isOnHold) {
                         try {
@@ -2550,8 +2585,9 @@ object SipEngine {
                 mergeableIds.forEach { cid ->
                     val leg = sipLegs[cid] ?: return@forEach
                     if (leg.isOnHold) {
+                        val call = callMap[cid]?.takeUnless { it.hasScheduledNativeDelete() } ?: return@forEach
                         try {
-                            callMap[cid]?.reinvite(createUnholdCallOpParam())
+                            call.reinvite(createUnholdCallOpParam())
                             sipLegs[cid] = leg.copy(isOnHold = false)
                             SipConnectionService.syncHoldState(cid, false)
                         } catch (e: Throwable) {
@@ -2588,9 +2624,10 @@ object SipEngine {
                 remainingConfIds.forEach { cid ->
                     val leg = sipLegs[cid] ?: return@forEach
                     if (!leg.isOnHold && leg.state == CallState.CONFIRMED) {
+                        val call = callMap[cid]?.takeUnless { it.hasScheduledNativeDelete() } ?: return@forEach
                         try {
                             disconnectCallMediaLinksLocked(cid)
-                            callMap[cid]?.setHold(CallOpParam(true))
+                            call.setHold(CallOpParam(true))
                             sipLegs[cid] = leg.copy(isOnHold = true)
                             SipConnectionService.syncHoldState(cid, true)
                         } catch (e: Throwable) {
@@ -2602,12 +2639,15 @@ object SipEngine {
                 // Ensure split target is active & unheld
                 val targetLeg = sipLegs[targetCallId]
                 if (targetLeg != null && targetLeg.isOnHold) {
-                    try {
-                        callMap[targetCallId]?.reinvite(createUnholdCallOpParam())
-                        sipLegs[targetCallId] = targetLeg.copy(isOnHold = false)
-                        SipConnectionService.syncHoldState(targetCallId, false)
-                    } catch (e: Throwable) {
-                        log("splitFromConference: reinvite failed for $targetCallId: ${e.message}", true)
+                    val targetCall = callMap[targetCallId]?.takeUnless { it.hasScheduledNativeDelete() }
+                    if (targetCall != null) {
+                        try {
+                            targetCall.reinvite(createUnholdCallOpParam())
+                            sipLegs[targetCallId] = targetLeg.copy(isOnHold = false)
+                            SipConnectionService.syncHoldState(targetCallId, false)
+                        } catch (e: Throwable) {
+                            log("splitFromConference: reinvite failed for $targetCallId: ${e.message}", true)
+                        }
                     }
                 }
 
@@ -2685,7 +2725,7 @@ object SipEngine {
         log("Hangup requested for callId=$id")
 
         val pendingCall = if (id == -1) pendingOutgoingCall else null
-        val call = callMap[id] ?: pendingCall
+        val call = (callMap[id] ?: pendingCall)?.takeUnless { it.hasScheduledNativeDelete() }
 
         if (call == null) {
             log("hangupCall: no active call object found for callId=$id — force-clearing leg")
@@ -2958,10 +2998,10 @@ object SipEngine {
     }
 
     internal fun disconnectCallMediaLinksLocked(callId: Int) {
-        val call = callMap[callId] ?: return
+        val call = callMap[callId]?.takeUnless { it.hasScheduledNativeDelete() } ?: return
         val adm = try { endpoint?.audDevManager() } catch (_: Throwable) { null }
-        val captureMedia = adm?.captureDevMedia
-        val playbackMedia = adm?.playbackDevMedia
+        val captureMedia = safeCaptureDevMedia(adm)
+        val playbackMedia = safePlaybackDevMedia(adm)
         val auds = activeAudioMediasLocked(call)
         auds.forEach { aud ->
             playbackMedia?.let { try { aud.stopTransmit(it) } catch (_: Throwable) {} }
@@ -2969,7 +3009,7 @@ object SipEngine {
             recorder?.let { rec -> try { aud.stopTransmit(rec) } catch (_: Throwable) {} }
         }
         callMap.forEach { (otherId, otherCall) ->
-            if (otherId == callId) return@forEach
+            if (otherId == callId || otherCall.hasScheduledNativeDelete()) return@forEach
             val otherAuds = activeAudioMediasLocked(otherCall)
             auds.forEach { aud ->
                 otherAuds.forEach { otherAud ->
@@ -2982,8 +3022,8 @@ object SipEngine {
 
     internal fun rebuildConferenceAudioBridgeLocked() {
         val adm = try { endpoint?.audDevManager() } catch (_: Throwable) { null } ?: return
-        val captureMedia = adm.captureDevMedia
-        val playbackMedia = adm.playbackDevMedia
+        val captureMedia = safeCaptureDevMedia(adm)
+        val playbackMedia = safePlaybackDevMedia(adm)
 
         val conf = _sipConferenceState.value
         val confForeground = conf.isInConference && conf.primaryLeg?.inConference == true && !conf.isConferenceOnHold
@@ -3006,6 +3046,7 @@ object SipEngine {
         val baseGain = if (isEmulator) SipAudioController.MIC_GAIN_EMULATOR else SipAudioController.MIC_GAIN_REAL
 
         callMap.forEach { (cid, call) ->
+            if (call.hasScheduledNativeDelete()) return@forEach
             val auds = activeAudioMediasLocked(call)
             if (auds.isEmpty()) return@forEach
             val isAudible = cid in audibleIds
@@ -3081,7 +3122,7 @@ object SipEngine {
             registerCurrentThreadEx()
             synchronized(pjsipLock) {
                 try {
-                    val call = callMap[callId] ?: return@runOnPjsipThread
+                    val call = callMap[callId]?.takeUnless { it.hasScheduledNativeDelete() } ?: return@runOnPjsipThread
                     SipEngine.audioRouter?.requestAudioFocus()
                     rebuildConferenceAudioBridgeLocked()
 
@@ -3296,7 +3337,7 @@ object SipEngine {
             registerCurrentThreadEx()
             synchronized(pjsipLock) {
                 val session = _callSession.value ?: return@synchronized null
-                val call = callMap[session.callId] ?: return@synchronized null
+                val call = callMap[session.callId]?.takeUnless { it.hasScheduledNativeDelete() } ?: return@synchronized null
                 try {
                     val ci = call.info
                     var codecName = ""
@@ -3331,7 +3372,7 @@ object SipEngine {
             registerCurrentThreadEx()
             val session = _callSession.value
                 ?: return@runOnPjsipThreadAndWait "NO_SESSION" to false
-            val call = callMap[session.callId]
+            val call = callMap[session.callId]?.takeUnless { it.hasScheduledNativeDelete() }
                 ?: return@runOnPjsipThreadAndWait "NO_CALL" to false
 
             // Check if media is active

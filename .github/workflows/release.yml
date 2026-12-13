@@ -219,11 +219,13 @@ jobs:
           print("Restored app/google-services.json from GitHub Secrets.")
           PY
 
-      - name: Run unit tests
+      - name: Run unit tests (FCM & No-GMS)
         if: steps.gate.outputs.should_release == 'true'
-        run: ./gradlew :app:testDebugUnitTest --stacktrace
+        run: |
+          ./gradlew :app:testDebugUnitTest --stacktrace
+          ./gradlew :app:testDebugUnitTest -PenableFcm=false --stacktrace
 
-      - name: Build signed APK
+      - name: Build & verify signed APKs (FCM & No-GMS)
         if: steps.gate.outputs.should_release == 'true'
         env:
           STORE_FILE: ${{ runner.temp }}/dialduo-release.jks
@@ -232,26 +234,25 @@ jobs:
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
           TRUECALLER_CLIENT_SECRET: ${{ secrets.TRUECALLER_CLIENT_SECRET }}
         run: |
+          VERSION="${{ steps.version.outputs.version }}"
           if [ -n "$TRUECALLER_CLIENT_SECRET" ]; then
             printf 'TRUECALLER_CLIENT_SECRET=%s\n' "$TRUECALLER_CLIENT_SECRET" > .env
           fi
-          ./gradlew :app:assembleRelease --stacktrace
-          rm -f .env
-
-      - name: Verify APK signature
-        if: steps.gate.outputs.should_release == 'true'
-        run: |
-          APK=app/build/outputs/apk/release/app-release.apk
-          test -f "$APK" || { echo "::error::$APK was not generated"; exit 1; }
-          APKSIGNER=$(find "${ANDROID_HOME}/build-tools" -name apksigner -type f | sort -V | tail -1)
-          "$APKSIGNER" verify --verbose --print-certs "$APK"
-
-      - name: Stage release artifacts
-        if: steps.gate.outputs.should_release == 'true'
-        run: |
-          VERSION="${{ steps.version.outputs.version }}"
           mkdir -p dist
-          cp app/build/outputs/apk/release/app-release.apk "dist/DialDuo-v${VERSION}.apk"
+          APKSIGNER=$(find "${ANDROID_HOME}/build-tools" -name apksigner -type f | sort -V | tail -1)
+
+          ./gradlew :app:assembleRelease --stacktrace
+          APK=app/build/outputs/apk/release/app-release.apk
+          test -f "$APK" || { echo "::error::$APK (FCM) was not generated"; exit 1; }
+          "$APKSIGNER" verify --verbose --print-certs "$APK"
+          cp "$APK" "dist/DialDuo-v${VERSION}.apk"
+
+          ./gradlew :app:assembleRelease -PenableFcm=false --stacktrace
+          test -f "$APK" || { echo "::error::$APK (No-GMS) was not generated"; exit 1; }
+          "$APKSIGNER" verify --verbose --print-certs "$APK"
+          cp "$APK" "dist/DialDuo-v${VERSION}-no-gms.apk"
+
+          rm -f .env
           ls -lh dist
 
       - name: Generate release notes
@@ -294,7 +295,8 @@ jobs:
               echo ""
             fi
             echo "### Downloads"
-            echo "- Signed release APK: \`DialDuo-v${VERSION}.apk\`"
+            echo "- Universal APK (Google Play Services / Push Calls): \`DialDuo-v${VERSION}.apk\`"
+            echo "- Universal APK (No Google Play Services): \`DialDuo-v${VERSION}-no-gms.apk\`"
             echo ""
             echo "_Built from commit \`${COMMIT_SHA}\`._"
           } > dist/release-notes.md
@@ -339,3 +341,4 @@ jobs:
           fail_on_unmatched_files: true
           files: |
             dist/DialDuo-v${{ needs.build.outputs.version }}.apk
+            dist/DialDuo-v${{ needs.build.outputs.version }}-no-gms.apk

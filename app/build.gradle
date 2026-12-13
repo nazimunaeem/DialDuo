@@ -5,12 +5,15 @@ plugins {
     id 'com.google.android.libraries.mapsplatform.secrets-gradle-plugin'
 }
 
+def enableFcm = !project.hasProperty("enableFcm") ||
+    project.property("enableFcm").toString().toBoolean()
+
 def hasGoogleServicesConfig = [
     file("google-services.json"),
     file("src/debug/google-services.json"),
     file("src/release/google-services.json")
 ].any { it.exists() }
-if (hasGoogleServicesConfig) {
+if (enableFcm && hasGoogleServicesConfig) {
     apply plugin: 'com.google.gms.google-services'
 }
 
@@ -28,6 +31,15 @@ android {
             useSupportLibrary true
         }
         resConfigs "en"
+        buildConfigField "boolean", "FCM_ENABLED", "${enableFcm}"
+    }
+
+    sourceSets {
+        main {
+            def pushSourceDir = enableFcm ? "src/fcm/java" : "src/nofcm/java"
+            java.srcDir(pushSourceDir)
+            kotlin.srcDir(pushSourceDir)
+        }
     }
 
     def keystorePropertiesFile = rootProject.file("keystore.properties")
@@ -183,9 +195,11 @@ dependencies {
     implementation 'com.squareup.okhttp3:okhttp:4.12.0'
     implementation 'com.googlecode.libphonenumber:libphonenumber:8.13.45'
 
-    // Firebase Cloud Messaging for Push Calls (no sign-in required; uses Firebase BoM)
-    implementation platform('com.google.firebase:firebase-bom:34.12.0')
-    implementation 'com.google.firebase:firebase-messaging'
+    if (enableFcm) {
+        // Firebase Cloud Messaging for Push Calls (no sign-in required; uses Firebase BoM)
+        implementation platform('com.google.firebase:firebase-bom:34.12.0')
+        implementation 'com.google.firebase:firebase-messaging'
+    }
 
     testImplementation 'junit:junit:4.13.2'
     // Unused androidTest dependencies commented out to speed up dependency resolution:

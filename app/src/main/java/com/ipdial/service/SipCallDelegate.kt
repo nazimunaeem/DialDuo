@@ -173,6 +173,10 @@ class SipCallDelegate(
         }
         SipEngine.registerCurrentThreadEx()
         synchronized(SipEngine.pjsipLock) {
+            if (SipEngine.endpoint == null) {
+                log("$callerLabel: endpoint destroyed before delete lock — skipping native delete for callId=$callId", false)
+                return
+            }
             try {
                 delete()
                 log("$callerLabel: native call $callId deleted", false)
@@ -190,13 +194,13 @@ class SipCallDelegate(
             }
             return
         }
-        if (currentCallId >= 0) {
-            SipEngine.promotePendingOutgoingCallIfNeeded(currentCallId, this)
-        }
-        @Suppress("DEPRECATION")
-        val threadInfo = "${Thread.currentThread().name}[${Thread.currentThread().id}]"
-        log("ONCALLSTATE ENTRY: callId=$currentCallId thread=$threadInfo session=${_callSession.value?.callId}/${_callSession.value?.state} callMapSize=${callMap.size} callMapHasId=${callMap.containsKey(currentCallId)}", false)
         try {
+            if (currentCallId >= 0) {
+                SipEngine.promotePendingOutgoingCallIfNeeded(currentCallId, this)
+            }
+            @Suppress("DEPRECATION")
+            val threadInfo = "${Thread.currentThread().name}[${Thread.currentThread().id}]"
+            log("ONCALLSTATE ENTRY: callId=$currentCallId thread=$threadInfo session=${_callSession.value?.callId}/${_callSession.value?.state} callMapSize=${callMap.size} callMapHasId=${callMap.containsKey(currentCallId)}", false)
 
             val ci = try { info } catch (e: Throwable) {
                 log("Failed to get call info for call $currentCallId: ${e.message}", true)
@@ -429,23 +433,9 @@ class SipCallDelegate(
                     }
                 }
 
-                SipConnectionService.getConnection(currentCallId)?.let { conn ->
-                    try {
-                        val legDirection = SipEngine.sipLegs[currentCallId]?.direction
-                            ?: _callSession.value?.direction
-                        when (newState) {
-                            CallState.CONFIRMED -> conn.setActive()
-                            CallState.EARLY -> if (legDirection == CallDirection.OUTGOING) {
-                                conn.setRinging()
-                            }
-                            CallState.CONNECTING -> conn.setDialing()
-                            else -> {}
-                        }
-                        log("ONCALLSTATE ELSE: callId=$currentCallId telecom connection updated to $newState", false)
-                    } catch (e: Throwable) {
-                        log("Failed to update telecom connection state: ${e.message}", true)
-                    }
-                } ?: log("ONCALLSTATE ELSE: callId=$currentCallId no telecom connection found", false)
+                val legDirection = SipEngine.sipLegs[currentCallId]?.direction
+                    ?: _callSession.value?.direction
+                SipConnectionService.updateCallState(currentCallId, newState, legDirection)
             }
         } catch (e: Throwable) {
             log("ONCALLSTATE EXCEPTION: callId=$currentCallId error=${e.message}", true)
@@ -505,28 +495,32 @@ class SipCallDelegate(
         // then run native pjsua2 media queries and conference-bridge wiring on the
         // single PjsipThread so the native SIP worker thread never deadlocks with
         // app-side pjsua2 operations.
-        val currentCallId = try { getId() } catch (_: Throwable) { -1 }
-        if (currentCallId >= 0) {
-            SipEngine.promotePendingOutgoingCallIfNeeded(currentCallId, this)
-        }
         try {
-            if (audioManager.mode != AudioManager.MODE_IN_COMMUNICATION) {
-                audioManager.mode = AudioManager.MODE_IN_COMMUNICATION
+            val currentCallId = try { getId() } catch (_: Throwable) { -1 }
+            if (currentCallId >= 0) {
+                SipEngine.promotePendingOutgoingCallIfNeeded(currentCallId, this)
             }
-            val legMuted = (currentCallId >= 0 && SipEngine.sipLegs[currentCallId]?.isMuted == true) ||
-                SipEngine.callSession.value?.isMuted == true
-            audioManager.isMicrophoneMute = legMuted
-            SipEngine.audioRouter?.requestAudioFocus()
-        } catch (e: Throwable) {
-            log("Audio setup failed in onCallMediaState: ${e.message}", true)
-        }
+            try {
+                if (audioManager.mode != AudioManager.MODE_IN_COMMUNICATION) {
+                    audioManager.mode = AudioManager.MODE_IN_COMMUNICATION
+                }
+                val legMuted = (currentCallId >= 0 && SipEngine.sipLegs[currentCallId]?.isMuted == true) ||
+                    SipEngine.callSession.value?.isMuted == true
+                audioManager.isMicrophoneMute = legMuted
+                SipEngine.audioRouter?.requestAudioFocus()
+            } catch (e: Throwable) {
+                log("Audio setup failed in onCallMediaState: ${e.message}", true)
+            }
 
-        SipEngine.runOnPjsipThread {
-            if (hasScheduledNativeDelete() || SipEngine.endpoint == null) return@runOnPjsipThread
-            SipEngine.registerCurrentThreadEx()
-            synchronized(SipEngine.pjsipLock) {
-                onCallMediaStateLocked(currentCallId)
+            SipEngine.runOnPjsipThread {
+                if (hasScheduledNativeDelete() || SipEngine.endpoint == null) return@runOnPjsipThread
+                SipEngine.registerCurrentThreadEx()
+                synchronized(SipEngine.pjsipLock) {
+                    onCallMediaStateLocked(currentCallId)
+                }
             }
+        } catch (e: Throwable) {
+            log("onCallMediaState outer failed: ${e.message}", true)
         }
     }
 
@@ -546,9 +540,9 @@ class SipCallDelegate(
             val currentCallId = if (capturedCallId >= 0) capturedCallId else try { getId() } catch (_: Throwable) { -1 }
             log("onCallMediaState: callId=$currentCallId state=${ci.stateText} mediaCount=${ci.media.size}", false)
 
-            val adm = endpoint()?.audDevManager()
-            val captureMedia = adm?.captureDevMedia
-            val playbackMedia = adm?.playbackDevMedia
+            val adm = try { endpoint()?.audDevManager() } catch (_: Throwable) { null }
+            val captureMedia = SipEngine.safeCaptureDevMedia(adm)
+            val playbackMedia = SipEngine.safePlaybackDevMedia(adm)
 
             var hasActiveAudio = false
             for (i in 0 until ci.media.size.toInt()) {
