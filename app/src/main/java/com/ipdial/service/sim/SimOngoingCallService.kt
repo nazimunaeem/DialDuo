@@ -296,25 +296,37 @@ class SimOngoingCallService : Service() {
                     conferenceState = SimCallManager.simConferenceState.value
                 )
             } catch (_: Throwable) {
-                buildFallbackOngoingCallNotification(
-                    context = this,
-                    session = placeholderSession
-                )
+                try {
+                    buildFallbackOngoingCallNotification(
+                        context = this,
+                        session = placeholderSession
+                    )
+                } catch (t: Throwable) {
+                    android.util.Log.w("SimOngoingCallService", "Fallback notification failed: ${t.message}")
+                    null
+                }
             }
-            val phoneCallType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_PHONE_CALL
-            } else {
-                0
-            }
-            if (tryStartForeground(notification, phoneCallType)) {
-                return
+            if (notification != null) {
+                val phoneCallType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_PHONE_CALL
+                } else {
+                    0
+                }
+                if (tryStartForeground(notification, phoneCallType)) {
+                    return
+                }
             }
         }
 
-        val fallbackNotif = buildFallbackOngoingCallNotification(
-            context = this,
-            session = placeholderSession
-        )
+        val fallbackNotif = try {
+            buildFallbackOngoingCallNotification(
+                context = this,
+                session = placeholderSession
+            )
+        } catch (t: Throwable) {
+            android.util.Log.w("SimOngoingCallService", "Initial fallback notification failed: ${t.message}")
+            return
+        }
         if (tryPromoteFallbackForeground(fallbackNotif)) {
             return
         }

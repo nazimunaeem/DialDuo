@@ -33,7 +33,12 @@ class SipRingtonePlayer(
     val isRingingOrVibrating: Boolean
         get() = isPlayingRingtone || isVibrating || ringtone?.isPlaying == true || mediaPlayer?.isPlaying == true
 
-    private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+    private val scopeExceptionHandler = CoroutineExceptionHandler { _, throwable ->
+        Log.e(TAG, "Unhandled ringtone player error: ${throwable.message}", throwable)
+        isPlayingRingtone = false
+        isVibrating = false
+    }
+    private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob() + scopeExceptionHandler)
 
     init {
         vibrator = try {
@@ -58,25 +63,35 @@ class SipRingtonePlayer(
             return
         }
 
-        val ringerMode = audioManager.ringerMode
+        val ringerMode = try {
+            audioManager.ringerMode
+        } catch (_: Throwable) {
+            AudioManager.RINGER_MODE_NORMAL
+        }
         isPlayingRingtone = true
 
-        if (ringtoneWakeLock == null) {
-            val pm = context.getSystemService(Context.POWER_SERVICE) as PowerManager
-            ringtoneWakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "IPDial:ringtone_wake")
+        try {
+            if (ringtoneWakeLock == null) {
+                val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
+                ringtoneWakeLock = pm?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "IPDial:ringtone_wake")?.apply {
+                    setReferenceCounted(false)
+                }
+            }
+            ringtoneWakeLock?.acquire(30000L)
+        } catch (t: Throwable) {
+            Log.w(TAG, "Failed to acquire ringtone wake lock: ${t.message}")
         }
-        ringtoneWakeLock?.acquire(30000L)
 
         ringtoneJob = scope.launch {
             try {
-                val dndEnabled = repo.dndEnabled.first()
+                val dndEnabled = runCatching { repo.dndEnabled.first() }.getOrDefault(false)
                 if (dndEnabled || SipEngine.isDndActive()) {
                     Log.d(TAG, "DND active (repo=$dndEnabled), aborting ringtone/vibration")
                     withContext(Dispatchers.Main) { stopRingtone() }
                     return@launch
                 }
-                val ringtoneUriStr = repo.globalRingtone.first()
-                val vibrateEnabled = repo.globalVibrate.first()
+                val ringtoneUriStr = runCatching { repo.globalRingtone.first() }.getOrNull()
+                val vibrateEnabled = runCatching { repo.globalVibrate.first() }.getOrDefault(true)
 
                 withContext(Dispatchers.Main) {
                     if (!isPlayingRingtone || ringtone?.isPlaying == true || mediaPlayer?.isPlaying == true) {
@@ -84,9 +99,13 @@ class SipRingtonePlayer(
                     }
 
                     if (ringerMode == AudioManager.RINGER_MODE_NORMAL && ringtoneUriStr != "silent") {
-                        val ringtoneUri = if (ringtoneUriStr != null) {
-                            normalizeRingtoneUri(ringtoneUriStr)
-                        } else {
+                        val ringtoneUri = try {
+                            if (ringtoneUriStr != null) {
+                                normalizeRingtoneUri(ringtoneUriStr)
+                            } else {
+                                RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
+                            }
+                        } catch (_: Throwable) {
                             RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
                         }
 
@@ -113,52 +132,67 @@ class SipRingtonePlayer(
                             }
                             mp.start()
                             mediaPlayer = mp
-                        } catch (e: Exception) {
+                        } catch (ce: CancellationException) {
+                            try { mp?.release() } catch (_: Throwable) {}
+                            throw ce
+                        } catch (e: Throwable) {
                             Log.e(TAG, "MediaPlayer failed for ringtone, falling back to RingtoneManager", e)
-                            mp?.release()
-                            var fallback = RingtoneManager.getRingtone(context, ringtoneUri)
-                            if (fallback == null) {
-                                // Unresolvable URI (e.g. an old name-form android.resource
-                                // URI) — use a real system ringtone rather than a default
-                                // notification "ding".
-                                fallback = RingtoneManager.getRingtone(
-                                    context, RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
-                                )
+                            try { mp?.release() } catch (_: Throwable) {}
+                            try {
+                                var fallback = RingtoneManager.getRingtone(context, ringtoneUri)
+                                if (fallback == null) {
+                                    // Unresolvable URI (e.g. an old name-form android.resource
+                                    // URI) — use a real system ringtone rather than a default
+                                    // notification "ding".
+                                    fallback = RingtoneManager.getRingtone(
+                                        context, RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
+                                    )
+                                }
+                                ringtone = fallback
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                                    ringtone?.isLooping = true
+                                }
+                                ringtone?.play()
+                            } catch (rtErr: Throwable) {
+                                Log.e(TAG, "RingtoneManager fallback failed: ${rtErr.message}", rtErr)
                             }
-                            ringtone = fallback
-                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                                ringtone?.isLooping = true
-                            }
-                            ringtone?.play()
                         }
                     }
 
-                    val shouldVibrate = vibrator?.hasVibrator() == true && (
-                        ringerMode == AudioManager.RINGER_MODE_VIBRATE ||
-                            (vibrateEnabled && ringerMode != AudioManager.RINGER_MODE_SILENT)
-                        )
-                    if (shouldVibrate && isPlayingRingtone) {
-                        isVibrating = true
-                        val effect = VibrationEffect.createWaveform(longArrayOf(0, 800, 600), 0)
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                            vibrator?.vibrate(
-                                effect,
-                                VibrationAttributes.createForUsage(VibrationAttributes.USAGE_RINGTONE)
+                    try {
+                        val shouldVibrate = vibrator?.hasVibrator() == true && (
+                            ringerMode == AudioManager.RINGER_MODE_VIBRATE ||
+                                (vibrateEnabled && ringerMode != AudioManager.RINGER_MODE_SILENT)
                             )
-                        } else {
-                            @Suppress("DEPRECATION")
-                            val attrs = android.media.AudioAttributes.Builder()
-                                .setUsage(android.media.AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
-                                .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                                .build()
-                            @Suppress("DEPRECATION")
-                            vibrator?.vibrate(effect, attrs)
+                        if (shouldVibrate && isPlayingRingtone) {
+                            isVibrating = true
+                            val effect = VibrationEffect.createWaveform(longArrayOf(0, 800, 600), 0)
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                vibrator?.vibrate(
+                                    effect,
+                                    VibrationAttributes.createForUsage(VibrationAttributes.USAGE_RINGTONE)
+                                )
+                            } else {
+                                @Suppress("DEPRECATION")
+                                val attrs = android.media.AudioAttributes.Builder()
+                                    .setUsage(android.media.AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
+                                    .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                                    .build()
+                                @Suppress("DEPRECATION")
+                                vibrator?.vibrate(effect, attrs)
+                            }
                         }
+                    } catch (vibErr: Throwable) {
+                        isVibrating = false
+                        Log.w(TAG, "Ringtone vibration failed: ${vibErr.message}")
                     }
                 }
-            } catch (e: Exception) {
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (e: Throwable) {
                 Log.e(TAG, "Failed to play ringtone", e)
                 isPlayingRingtone = false
+                isVibrating = false
             }
         }
     }

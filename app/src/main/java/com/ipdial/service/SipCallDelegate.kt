@@ -34,13 +34,12 @@ class SipCallDelegate(
     private val onBalanceDetected: (String, MizuParsedBalance) -> Unit = { _, _ -> }
 ) : Call(acct, callId) {
 
-    @Volatile
-    private var _isDeleteScheduled = false
+    private val deleteScheduled = java.util.concurrent.atomic.AtomicBoolean(false)
     private var ecEnforcedForCallId = -1
     private var mediaDumpScheduled = false
     private var audioWatchdogActive = false
 
-    internal fun hasScheduledNativeDelete(): Boolean = _isDeleteScheduled
+    internal fun hasScheduledNativeDelete(): Boolean = deleteScheduled.get()
     // Last codec detected for this call — used to avoid redundant state updates.
     private var detectedCodec: String? = null
 
@@ -126,8 +125,7 @@ class SipCallDelegate(
      * second lifecycle would clone the same dialog.
      */
     internal fun scheduleNativeDelete(callId: Int) {
-        if (_isDeleteScheduled) return
-        _isDeleteScheduled = true
+        if (!deleteScheduled.compareAndSet(false, true)) return
         // Delay native delete by 2000ms (2s) so PJSIP worker finishes sending
         // 200 OK for remote BYE over UDP/TCP before destroying internal C++ struct.
         // 500ms was too short for unreliable UDP networks; 2s provides
@@ -148,7 +146,7 @@ class SipCallDelegate(
                             log("DELAYED DELETE: native call $callId deleted", false)
                         } catch (e: Throwable) {
                             // Double-delete from a raced hangup is benign now that the
-                            // shared _isDeleteScheduled guard serializes the schedule.
+                            // shared AtomicBoolean guard serializes deletion.
                             log("DELAYED DELETE: delete threw for callId=$callId: ${e.message}", true)
                         }
                     }
@@ -157,6 +155,31 @@ class SipCallDelegate(
                 }
             }
         }, 2000L)
+    }
+
+    /**
+     * Synchronously deletes the native Call object once if delayed deletion has not
+     * already been claimed, ensuring PJSIP native structs are never double-deleted.
+     */
+    internal fun deleteNowIfNotScheduled(callId: Int, callerLabel: String) {
+        if (!deleteScheduled.compareAndSet(false, true)) {
+            log("$callerLabel: native delete already claimed for callId=$callId", false)
+            return
+        }
+        val ep = SipEngine.endpoint
+        if (ep == null) {
+            log("$callerLabel: endpoint already destroyed — skipping native delete for callId=$callId", false)
+            return
+        }
+        SipEngine.registerCurrentThreadEx()
+        synchronized(SipEngine.pjsipLock) {
+            try {
+                delete()
+                log("$callerLabel: native call $callId deleted", false)
+            } catch (e: Throwable) {
+                log("$callerLabel: native delete threw for callId=$callId: ${e.message}", true)
+            }
+        }
     }
 
     override fun onCallState(prm: OnCallStateParam) {
@@ -499,7 +522,7 @@ class SipCallDelegate(
         }
 
         SipEngine.runOnPjsipThread {
-            if (_isDeleteScheduled || SipEngine.endpoint == null) return@runOnPjsipThread
+            if (hasScheduledNativeDelete() || SipEngine.endpoint == null) return@runOnPjsipThread
             SipEngine.registerCurrentThreadEx()
             synchronized(SipEngine.pjsipLock) {
                 onCallMediaStateLocked(currentCallId)
@@ -509,7 +532,7 @@ class SipCallDelegate(
 
     private fun onCallMediaStateLocked(capturedCallId: Int) {
         try {
-            if (_isDeleteScheduled || SipEngine.endpoint == null) return
+            if (hasScheduledNativeDelete() || SipEngine.endpoint == null) return
             val ci = try { info } catch (e: Throwable) {
                 log("Failed to get call info in onCallMediaState: ${e.message}", true)
                 return

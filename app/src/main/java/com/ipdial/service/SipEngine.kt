@@ -601,6 +601,7 @@ object SipEngine {
         // up the new global values.
         if (accounts.isNotEmpty()) {
             runOnPjsipThread {
+                registerCurrentThreadEx()
                 fresh.forEach { reAddAccountIfNeeded(it) }
             }
         }
@@ -859,6 +860,8 @@ object SipEngine {
 
                 try {
                     ep.libCreate()
+                    @Suppress("DEPRECATION")
+                    registeredThreads.add(Thread.currentThread().id)
                     log("#$callId: PJSIP libCreate() successful")
                 } catch (e: Throwable) {
                     log("#$callId: CRITICAL: PJSIP libCreate() failed: ${e.message}", true)
@@ -1823,9 +1826,15 @@ object SipEngine {
 
     fun updateCallSessionName(name: String, targetCallId: Int = -1) {
         val id = if (targetCallId >= 0) targetCallId else _callSession.value?.callId ?: -1
-        if (id >= 0 && sipLegs.containsKey(id)) {
-            updateSipLeg(id) { it.copy(remoteDisplayName = name) }
-        } else {
+        val updatedInLegs = synchronized(stateSyncLock) {
+            if (id >= 0 && sipLegs.containsKey(id)) {
+                updateSipLeg(id) { it.copy(remoteDisplayName = name) }
+                true
+            } else {
+                false
+            }
+        }
+        if (!updatedInLegs) {
             _callSession.value = _callSession.value?.copy(remoteDisplayName = name)
         }
     }
@@ -1948,62 +1957,74 @@ object SipEngine {
     }
 
     internal fun registerIncomingLeg(session: CallSession) {
-        sipLegs[session.callId] = session
-        if (sipLegs.size == 1) {
-            focusedSipCallId = session.callId
-            sipConferenceMuted = false
+        synchronized(stateSyncLock) {
+            sipLegs[session.callId] = session
+            if (sipLegs.size == 1) {
+                focusedSipCallId = session.callId
+                sipConferenceMuted = false
+            }
+            syncSipState()
         }
-        syncSipState()
     }
 
     internal fun updateSipLeg(callId: Int, transform: (CallSession) -> CallSession) {
-        val current = sipLegs[callId] ?: return
-        val updated = transform(current)
-        if (updated.state == CallState.CONFIRMED && !sipLegConnectedAtMs.containsKey(callId)) {
-            sipLegConnectedAtMs[callId] = System.currentTimeMillis()
+        synchronized(stateSyncLock) {
+            val current = sipLegs[callId] ?: return
+            val updated = transform(current)
+            if (updated.state == CallState.CONFIRMED && !sipLegConnectedAtMs.containsKey(callId)) {
+                sipLegConnectedAtMs[callId] = System.currentTimeMillis()
+            }
+            sipLegs[callId] = updated
+            syncSipState()
         }
-        sipLegs[callId] = updated
-        syncSipState()
     }
 
     internal fun updateAllAudibleLegsMute(muted: Boolean) {
-        sipConferenceMuted = muted
-        val confState = _sipConferenceState.value
-        val inConfForeground = confState.isInConference && confState.primaryLeg?.inConference == true
-        if (inConfForeground) {
-            conferenceCallIds.toList().forEach { cid ->
-                sipLegs[cid]?.let { leg ->
-                    sipLegs[cid] = leg.copy(isMuted = muted)
+        synchronized(stateSyncLock) {
+            sipConferenceMuted = muted
+            val confState = _sipConferenceState.value
+            val inConfForeground = confState.isInConference && confState.primaryLeg?.inConference == true
+            if (inConfForeground) {
+                conferenceCallIds.toList().forEach { cid ->
+                    sipLegs[cid]?.let { leg ->
+                        sipLegs[cid] = leg.copy(isMuted = muted)
+                    }
+                }
+            } else {
+                val targetId = confState.primaryLeg?.callId ?: _callSession.value?.callId ?: -1
+                if (targetId >= 0) {
+                    sipLegs[targetId]?.let { leg ->
+                        sipLegs[targetId] = leg.copy(isMuted = muted)
+                    }
                 }
             }
-        } else {
-            val targetId = confState.primaryLeg?.callId ?: _callSession.value?.callId ?: -1
-            if (targetId >= 0) {
-                sipLegs[targetId]?.let { leg ->
-                    sipLegs[targetId] = leg.copy(isMuted = muted)
-                }
-            }
+            syncSipState()
         }
-        syncSipState()
     }
 
     internal fun updateAllAudibleLegsSpeaker(enabled: Boolean) {
-        sipLegs.keys.toList().forEach { cid ->
-            sipLegs[cid]?.let { leg -> sipLegs[cid] = leg.copy(isSpeaker = enabled) }
+        synchronized(stateSyncLock) {
+            sipLegs.keys.toList().forEach { cid ->
+                sipLegs[cid]?.let { leg -> sipLegs[cid] = leg.copy(isSpeaker = enabled) }
+            }
+            _callSession.value = _callSession.value?.copy(isSpeaker = enabled)
+            syncSipState()
         }
-        _callSession.value = _callSession.value?.copy(isSpeaker = enabled)
-        syncSipState()
     }
 
     internal fun updateAllAudibleLegsRxVolume(factor: Float) {
-        sipLegs.keys.toList().forEach { cid ->
-            sipLegs[cid]?.let { leg -> sipLegs[cid] = leg.copy(rxVolume = factor) }
+        synchronized(stateSyncLock) {
+            sipLegs.keys.toList().forEach { cid ->
+                sipLegs[cid]?.let { leg -> sipLegs[cid] = leg.copy(rxVolume = factor) }
+            }
+            syncSipState()
         }
-        syncSipState()
     }
 
     internal fun hasAnyLiveSipCall(): Boolean =
-        sipLegs.values.any { it.state != CallState.DISCONNECTED && it.state != CallState.IDLE }
+        synchronized(stateSyncLock) {
+            sipLegs.values.any { it.state != CallState.DISCONNECTED && it.state != CallState.IDLE }
+        }
 
     internal fun handleLegDisconnected(
         callId: Int,
@@ -2011,78 +2032,87 @@ object SipEngine {
         statusReason: String?,
         shouldRecordSessionNullGrace: Boolean
     ): Boolean {
-        val endedLeg = sipLegs.remove(callId)
-        val connectedAt = sipLegConnectedAtMs.remove(callId) ?: 0L
-        conferenceCallIds.remove(callId)
-        if (conferenceCallIds.size < 2) {
-            conferenceCallIds.clear()
-        }
-        if (focusedSipCallId == callId) {
-            val nextLeg = sipLegs.values.firstOrNull {
-                !CallConferencePolicy.isIncomingRingingLeg(
-                    CallLegInfo(
-                        callId = it.callId,
-                        direction = it.direction,
-                        state = it.state,
-                        isOnHold = it.isOnHold
-                    )
-                ) && !it.isOnHold
-            } ?: sipLegs.values.firstOrNull()
-            focusedSipCallId = nextLeg?.callId
-        }
+        var endedLegForCallback: CallSession? = null
+        var connectedAtForCallback = 0L
+        synchronized(stateSyncLock) {
+            val endedLeg = sipLegs.remove(callId)
+            val connectedAt = sipLegConnectedAtMs.remove(callId) ?: 0L
+            conferenceCallIds.remove(callId)
+            if (conferenceCallIds.size < 2) {
+                conferenceCallIds.clear()
+            }
+            if (focusedSipCallId == callId) {
+                val nextLeg = sipLegs.values.firstOrNull {
+                    !CallConferencePolicy.isIncomingRingingLeg(
+                        CallLegInfo(
+                            callId = it.callId,
+                            direction = it.direction,
+                            state = it.state,
+                            isOnHold = it.isOnHold
+                        )
+                    ) && !it.isOnHold
+                } ?: sipLegs.values.firstOrNull()
+                focusedSipCallId = nextLeg?.callId
+            }
 
-        val otherLegsRemain = sipLegs.values.any {
-            it.state != CallState.DISCONNECTED && it.state != CallState.IDLE
-        }
+            val otherLegsRemain = sipLegs.values.any {
+                it.state != CallState.DISCONNECTED && it.state != CallState.IDLE
+            }
 
-        if (endedLeg != null && otherLegsRemain) {
-            try {
-                onSipLegEnded?.invoke(
-                    endedLeg.copy(
+            if (endedLeg != null && otherLegsRemain) {
+                endedLegForCallback = endedLeg
+                connectedAtForCallback = connectedAt
+            } else {
+                // Final call ended
+                conferenceCallIds.clear()
+                sipConferenceMuted = false
+                focusedSipCallId = null
+                if (shouldRecordSessionNullGrace) {
+                    val isBusy = statusCode == 486 || statusCode == 487
+                    val delayMs = if (isBusy) 2000L else 500L
+                    beginDisconnectHold(delayMs)
+                }
+                if (endedLeg != null) {
+                    _callSession.value = endedLeg.copy(
                         state = CallState.DISCONNECTED,
                         disconnectCode = if (statusCode > 0) statusCode else null,
-                        disconnectReason = statusReason?.takeIf { it.isNotBlank() }
-                    ),
-                    if (statusCode > 0) statusCode else null,
-                    statusReason,
-                    connectedAt
-                )
-            } catch (e: Throwable) {
-                log("onSipLegEnded failed: ${e.message}", true)
-            }
-            runOnPjsipThread {
-                registerCurrentThreadEx()
-                synchronized(pjsipLock) {
-                    rebuildConferenceAudioBridgeLocked()
+                        disconnectReason = statusReason?.takeIf { it.isNotBlank() },
+                        isConference = false,
+                        participantCount = 1
+                    )
                 }
+                _sipConferenceState.value = ConferenceUiState()
+                return true // Final call — proceed with disconnect grace + audio teardown
             }
-            syncSipState()
-            return false // NOT final call — keep audio & CallActivity alive
         }
 
-        // Final call ended
-        conferenceCallIds.clear()
-        sipConferenceMuted = false
-        focusedSipCallId = null
-        if (shouldRecordSessionNullGrace) {
-            val isBusy = statusCode == 486 || statusCode == 487
-            val delayMs = if (isBusy) 2000L else 500L
-            beginDisconnectHold(delayMs)
-        }
-        if (endedLeg != null) {
-            _callSession.value = endedLeg.copy(
-                state = CallState.DISCONNECTED,
-                disconnectCode = if (statusCode > 0) statusCode else null,
-                disconnectReason = statusReason?.takeIf { it.isNotBlank() },
-                isConference = false,
-                participantCount = 1
+        val callbackLeg = endedLegForCallback ?: return false
+        try {
+            onSipLegEnded?.invoke(
+                callbackLeg.copy(
+                    state = CallState.DISCONNECTED,
+                    disconnectCode = if (statusCode > 0) statusCode else null,
+                    disconnectReason = statusReason?.takeIf { it.isNotBlank() }
+                ),
+                if (statusCode > 0) statusCode else null,
+                statusReason,
+                connectedAtForCallback
             )
+        } catch (e: Throwable) {
+            log("onSipLegEnded failed: ${e.message}", true)
         }
-        _sipConferenceState.value = ConferenceUiState()
-        return true // Final call — proceed with disconnect grace + audio teardown
+        runOnPjsipThread {
+            registerCurrentThreadEx()
+            synchronized(pjsipLock) {
+                rebuildConferenceAudioBridgeLocked()
+            }
+        }
+        syncSipState()
+        return false // NOT final call — keep audio & CallActivity alive
     }
 
-    fun hasActiveCall(callId: Int): Boolean = callMap.containsKey(callId)
+    fun hasActiveCall(callId: Int): Boolean =
+        callId >= 0 && callMap.containsKey(callId) && callMap[callId]?.hasScheduledNativeDelete() != true
 
     fun nullSessionIfStale() {
         val session = _callSession.value ?: return
@@ -2330,11 +2360,7 @@ object SipEngine {
             }
         }
         if (!call.hasScheduledNativeDelete()) {
-            synchronized(pjsipLock) {
-                try {
-                    call.delete()
-                } catch (_: Throwable) {}
-            }
+            call.deleteNowIfNotScheduled(-1, "cleanupFailedOutgoingCall")
         } else {
             log("makeCall: onCallState already scheduled native delete — skipping immediate delete")
         }
@@ -2344,12 +2370,16 @@ object SipEngine {
     fun answerCall(callId: Int) {
         runOnPjsipThread {
             registerCurrentThreadEx()
+            if (endpoint == null) return@runOnPjsipThread
             val targetId = if (callId >= 0) callId else _sipConferenceState.value.callWaitingLeg?.callId
                 ?: _callSession.value?.callId ?: -1
-            sipLegs[targetId]?.accountId?.let { accId ->
-                accountConfigs[accId]?.let { configureCodecs(it) }
-            }
-            callMap[targetId]?.let { call ->
+            val call = callMap[targetId] ?: return@runOnPjsipThread
+            if (call.hasScheduledNativeDelete()) return@runOnPjsipThread
+            synchronized(pjsipLock) {
+                if (endpoint == null || call.hasScheduledNativeDelete()) return@runOnPjsipThread
+                sipLegs[targetId]?.accountId?.let { accId ->
+                    accountConfigs[accId]?.let { configureCodecs(it) }
+                }
                 try {
                     val prm = CallOpParam(true).apply { statusCode = pjsip_status_code.PJSIP_SC_OK }
                     call.answer(prm)
@@ -2363,15 +2393,19 @@ object SipEngine {
     fun answerCallWaitingHoldCurrent(waitingCallId: Int) {
         runOnPjsipThread {
             registerCurrentThreadEx()
+            if (endpoint == null) return@runOnPjsipThread
             synchronized(pjsipLock) {
                 holdUnheldCallsExceptLocked(excludeCallId = waitingCallId)
             }
             focusedSipCallId = waitingCallId
             syncSipState()
-            sipLegs[waitingCallId]?.accountId?.let { accId ->
-                accountConfigs[accId]?.let { configureCodecs(it) }
-            }
-            callMap[waitingCallId]?.let { call ->
+            val call = callMap[waitingCallId] ?: return@runOnPjsipThread
+            if (call.hasScheduledNativeDelete()) return@runOnPjsipThread
+            synchronized(pjsipLock) {
+                if (endpoint == null || call.hasScheduledNativeDelete()) return@runOnPjsipThread
+                sipLegs[waitingCallId]?.accountId?.let { accId ->
+                    accountConfigs[accId]?.let { configureCodecs(it) }
+                }
                 try {
                     val prm = CallOpParam(true).apply { statusCode = pjsip_status_code.PJSIP_SC_OK }
                     call.answer(prm)
@@ -2385,6 +2419,7 @@ object SipEngine {
     fun answerCallWaitingEndCurrent(waitingCallId: Int) {
         runOnPjsipThread {
             registerCurrentThreadEx()
+            if (endpoint == null) return@runOnPjsipThread
             val confState = _sipConferenceState.value
             val toHangup = if (confState.isInConference && confState.primaryLeg?.inConference == true) {
                 confState.conferenceParticipants.map { it.callId }
@@ -2394,10 +2429,13 @@ object SipEngine {
             toHangup.forEach { cid -> hangupCallOnThread(cid) }
             focusedSipCallId = waitingCallId
             syncSipState()
-            sipLegs[waitingCallId]?.accountId?.let { accId ->
-                accountConfigs[accId]?.let { configureCodecs(it) }
-            }
-            callMap[waitingCallId]?.let { call ->
+            val call = callMap[waitingCallId] ?: return@runOnPjsipThread
+            if (call.hasScheduledNativeDelete()) return@runOnPjsipThread
+            synchronized(pjsipLock) {
+                if (endpoint == null || call.hasScheduledNativeDelete()) return@runOnPjsipThread
+                sipLegs[waitingCallId]?.accountId?.let { accId ->
+                    accountConfigs[accId]?.let { configureCodecs(it) }
+                }
                 try {
                     val prm = CallOpParam(true).apply { statusCode = pjsip_status_code.PJSIP_SC_OK }
                     call.answer(prm)
@@ -2602,18 +2640,20 @@ object SipEngine {
             val call = callMap.remove(id)
             if (call != null) {
                 runOnPjsipThread {
-                    try { call.delete() } catch (_: Throwable) {}
+                    call.deleteNowIfNotScheduled(id, "forceClearCallSession")
                 }
             }
             SipConnectionService.disconnectCall(id, android.telecom.DisconnectCause.LOCAL)
         }
-        sipLegs.clear()
-        sipLegConnectedAtMs.clear()
-        conferenceCallIds.clear()
-        sipConferenceMuted = false
-        focusedSipCallId = null
-        _callSession.value = null
-        _sipConferenceState.value = ConferenceUiState()
+        synchronized(stateSyncLock) {
+            sipLegs.clear()
+            sipLegConnectedAtMs.clear()
+            conferenceCallIds.clear()
+            sipConferenceMuted = false
+            focusedSipCallId = null
+            _callSession.value = null
+            _sipConferenceState.value = ConferenceUiState()
+        }
     }
 
     fun hangupCall(callId: Int = -1) {
@@ -2691,7 +2731,7 @@ object SipEngine {
             log("hangupCall exception: ${e.message} — force clearing leg", true)
             if (id != -1) {
                 try { callMap.remove(id) } catch (_: Throwable) {}
-                try { call.delete() } catch (_: Throwable) {}
+                call.deleteNowIfNotScheduled(id, "hangupCallOnThread:exception")
             }
             val isFinal = handleLegDisconnected(id, 0, null, shouldRecordSessionNullGrace = false)
             if (isFinal) {
@@ -3193,7 +3233,9 @@ object SipEngine {
             registerCurrentThreadEx()
             try {
                 isManagingTransports = true
-                callMap.values.forEach { it.delete() }
+                callMap.entries.toList().forEach { (cid, call) ->
+                    call.deleteNowIfNotScheduled(cid, "destroy")
+                }
                 callMap.clear()
                 accountMap.values.forEach { deleteAccountNative(it) }
                 accountMap.clear()

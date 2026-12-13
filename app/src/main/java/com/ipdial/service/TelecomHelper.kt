@@ -66,16 +66,23 @@ object TelecomHelper {
 
     fun reportIncomingCall(context: Context, number: String, name: String, callId: Int = -1) {
         val telecomManager = context.getSystemService(Context.TELECOM_SERVICE) as? TelecomManager ?: return
-        ensurePhoneAccountRegistered(context)
-        val handle = getPhoneAccountHandle(context)
-
-        val cleanNumber = number.removePrefix("sip:").ifBlank { "Unknown" }
         try {
+            ensurePhoneAccountRegistered(context)
+            val handle = getPhoneAccountHandle(context)
+
+            val cleanNumber = number
+                .removePrefix("sip:")
+                .removePrefix("sips:")
+                .trim()
+                .ifBlank { "Unknown" }
+            val safeUri = runCatching { Uri.fromParts("ipdial", cleanNumber, null) }
+                .getOrElse { Uri.fromParts("ipdial", "Unknown", null) }
+            val safeName = name.trim().ifBlank { cleanNumber }
             val extras = Bundle().apply {
-                putParcelable(TelecomManager.EXTRA_INCOMING_CALL_ADDRESS, Uri.fromParts("ipdial", cleanNumber, null))
+                putParcelable(TelecomManager.EXTRA_INCOMING_CALL_ADDRESS, safeUri)
                 putBoolean("android.telecom.extra.SKIP_CALL_LOGGING", true)
                 val incomingExtras = Bundle().apply {
-                    putString(EXTRA_CALLER_NAME, name)
+                    putString(EXTRA_CALLER_NAME, safeName)
                     putInt(EXTRA_CALL_ID, callId)
                     putBoolean("android.telecom.extra.SKIP_CALL_LOGGING", true)
                 }

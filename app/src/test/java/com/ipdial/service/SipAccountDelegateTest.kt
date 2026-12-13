@@ -2,6 +2,8 @@ package com.ipdial.service
 
 import com.ipdial.data.model.RegStatus
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SipAccountDelegateTest {
@@ -21,5 +23,63 @@ class SipAccountDelegateTest {
         assertEquals(RegStatus.REGISTERING, SipAccountDelegate.classifyRegStatus(100, isActive = false))
         assertEquals(RegStatus.REGISTERED, SipAccountDelegate.classifyRegStatus(200, isActive = true))
         assertEquals(RegStatus.UNREGISTERED, SipAccountDelegate.classifyRegStatus(200, isActive = false))
+    }
+
+    @Test
+    fun shouldAcceptIncomingCallback_rejectsDisposedUninitializedOrNegativeCallIds() {
+        assertTrue(
+            SipAccountDelegate.shouldAcceptIncomingCallback(
+                isDisposed = false,
+                endpointReady = true,
+                audioReady = true,
+                callId = 0,
+                hasAccountConfig = true
+            )
+        )
+        assertFalse(
+            SipAccountDelegate.shouldAcceptIncomingCallback(
+                isDisposed = true,
+                endpointReady = true,
+                audioReady = true,
+                callId = 0,
+                hasAccountConfig = true
+            )
+        )
+        assertFalse(
+            SipAccountDelegate.shouldAcceptIncomingCallback(
+                isDisposed = false,
+                endpointReady = false,
+                audioReady = true,
+                callId = 0,
+                hasAccountConfig = true
+            )
+        )
+        assertFalse(
+            SipAccountDelegate.shouldAcceptIncomingCallback(
+                isDisposed = false,
+                endpointReady = true,
+                audioReady = false,
+                callId = 0,
+                hasAccountConfig = true
+            )
+        )
+        assertFalse(
+            SipAccountDelegate.shouldAcceptIncomingCallback(
+                isDisposed = false,
+                endpointReady = true,
+                audioReady = true,
+                callId = -1,
+                hasAccountConfig = true
+            )
+        )
+        assertFalse(
+            SipAccountDelegate.shouldAcceptIncomingCallback(
+                isDisposed = false,
+                endpointReady = true,
+                audioReady = true,
+                callId = 0,
+                hasAccountConfig = false
+            )
+        )
     }
 }

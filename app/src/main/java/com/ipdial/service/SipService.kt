@@ -475,47 +475,63 @@ class SipService : Service() {
         }
 
         SipEngine.onIncomingCall = { session ->
-            cancelPushCallWakingNotification(this)
-            incomingCallHandler.handle(session)
+            try {
+                cancelPushCallWakingNotification(this)
+                incomingCallHandler.handle(session)
+            } catch (t: Throwable) {
+                Log.e("SipService", "onIncomingCall handler error for callId=${session.callId}: ${t.message}", t)
+            }
         }
 
         SipEngine.onCallWaitingReceived = { session ->
-            incomingCallHandler.handleCallWaiting(session) {
+            try {
+                incomingCallHandler.handleCallWaiting(session) {
+                    syncForegroundNotificationAndType(SipEngine.callSession.value, force = true)
+                }
+                if (SipEngine.callSession.value?.state == CallState.CONFIRMED) {
+                    playInCallWaitingBeep()
+                }
                 syncForegroundNotificationAndType(SipEngine.callSession.value, force = true)
+            } catch (t: Throwable) {
+                Log.e("SipService", "onCallWaitingReceived error for callId=${session.callId}: ${t.message}", t)
             }
-            if (SipEngine.callSession.value?.state == CallState.CONFIRMED) {
-                playInCallWaitingBeep()
-            }
-            syncForegroundNotificationAndType(SipEngine.callSession.value, force = true)
         }
 
         SipEngine.onSipLegEnded = { endedLeg, disconnectCode, disconnectReason, connectedAtMs ->
-            val duration = if (connectedAtMs > 0L) {
-                ((System.currentTimeMillis() - connectedAtMs) / 1000L).coerceAtLeast(0L)
-            } else {
-                0L
+            try {
+                val duration = if (connectedAtMs > 0L) {
+                    ((System.currentTimeMillis() - connectedAtMs) / 1000L).coerceAtLeast(0L)
+                } else {
+                    0L
+                }
+                val missed = connectedAtMs == 0L && endedLeg.direction == CallDirection.INCOMING
+                val entry = com.ipdial.data.model.CallLogEntry(
+                    id = endedLeg.callLogId,
+                    accountId = endedLeg.accountId,
+                    remoteUri = endedLeg.remoteUri,
+                    remoteDisplayName = endedLeg.remoteDisplayName,
+                    direction = endedLeg.direction,
+                    timestampMs = endedLeg.startedAtMs,
+                    durationSeconds = duration,
+                    missed = missed,
+                    disconnectCode = disconnectCode,
+                    disconnectReason = disconnectReason,
+                    isHdAudio = CallAudioQualityHelper.isSessionHdAudio(endedLeg)
+                )
+                scope.launch(Dispatchers.IO) {
+                    try {
+                        com.ipdial.data.repository.CallLogRepository.getInstance(applicationContext).insert(entry)
+                    } catch (t: Throwable) {
+                        Log.w("SipService", "Failed to save ended SIP leg call log: ${t.message}")
+                    }
+                }
+                if (missed) {
+                    showMissedCallNotification(this@SipService, endedLeg.remoteDisplayName, endedLeg.remoteUri)
+                }
+                syncForegroundNotificationAndType(SipEngine.callSession.value, force = true)
+            } catch (t: Throwable) {
+                Log.e("SipService", "onSipLegEnded error for callId=${endedLeg.callId}: ${t.message}", t)
             }
-            val missed = connectedAtMs == 0L && endedLeg.direction == CallDirection.INCOMING
-            val entry = com.ipdial.data.model.CallLogEntry(
-                id = endedLeg.callLogId,
-                accountId = endedLeg.accountId,
-                remoteUri = endedLeg.remoteUri,
-                remoteDisplayName = endedLeg.remoteDisplayName,
-                direction = endedLeg.direction,
-                timestampMs = endedLeg.startedAtMs,
-                durationSeconds = duration,
-                missed = missed,
-                disconnectCode = disconnectCode,
-                disconnectReason = disconnectReason,
-                isHdAudio = CallAudioQualityHelper.isSessionHdAudio(endedLeg)
-            )
-            scope.launch(Dispatchers.IO) {
-                com.ipdial.data.repository.CallLogRepository.getInstance(applicationContext).insert(entry)
-            }
-            if (missed) {
-                showMissedCallNotification(this@SipService, endedLeg.remoteDisplayName, endedLeg.remoteUri)
-            }
-            syncForegroundNotificationAndType(SipEngine.callSession.value, force = true)
         }
 
         SipEngine.onOutgoingCallStarted = { session ->
@@ -546,10 +562,14 @@ class SipService : Service() {
         }
 
         SipEngine.onCallDisconnected = { callId ->
-            Log.d("SipService", "onCallDisconnected: callId=$callId — stopping ringtone/vibration and dismissing incoming UI")
-            SipEngine.setDndActive(false)
-            ringtonePlayer.stopRingtone()
-            cancelSipIncomingNotification(this)
+            try {
+                Log.d("SipService", "onCallDisconnected: callId=$callId — stopping ringtone/vibration and dismissing incoming UI")
+                SipEngine.setDndActive(false)
+                ringtonePlayer.stopRingtone()
+                cancelSipIncomingNotification(this)
+            } catch (t: Throwable) {
+                Log.e("SipService", "onCallDisconnected error for callId=$callId: ${t.message}", t)
+            }
 
             // Removed the force-null of SipEngine._callSession here: SipCallDelegate
             // owns session teardown via scheduleSessionNull(), which keeps the session
@@ -2461,10 +2481,15 @@ class SipService : Service() {
             }
         } catch (t: Throwable) {
             Log.w("SipService", "Primary notification builder failed, using fallback: ${t.message}")
-            if (mode == SipForegroundPolicy.ForegroundMode.ACTIVE_CALL && session != null) {
-                buildFallbackOngoingCallNotification(this, session, conferenceState = confState)
-            } else {
-                buildServiceNotification(this, null)
+            try {
+                if (mode == SipForegroundPolicy.ForegroundMode.ACTIVE_CALL && session != null) {
+                    buildFallbackOngoingCallNotification(this, session, conferenceState = confState)
+                } else {
+                    buildServiceNotification(this, null)
+                }
+            } catch (fallbackErr: Throwable) {
+                Log.e("SipService", "Fallback notification builder failed: ${fallbackErr.message}")
+                return false
             }
         }
 

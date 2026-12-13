@@ -192,6 +192,25 @@ class SipAccountDelegate(
             regLastErr = regLastErr,
             reason = reason
         )
+
+        internal fun shouldAcceptIncomingCallback(
+            isDisposed: Boolean,
+            endpointReady: Boolean,
+            audioReady: Boolean,
+            callId: Int,
+            hasAccountConfig: Boolean
+        ): Boolean = !isDisposed && endpointReady && audioReady && callId >= 0 && hasAccountConfig
+    }
+
+    private fun removeCallMappingIfOwned(callId: Int, call: SipCallDelegate) {
+        if (callMap[callId] === call) {
+            callMap.remove(callId)
+        }
+    }
+
+    private fun cleanupIncomingCallOnThread(callId: Int, call: SipCallDelegate, callerLabel: String) {
+        removeCallMappingIfOwned(callId, call)
+        call.deleteNowIfNotScheduled(callId, callerLabel)
     }
 
     override fun onIncomingCall(prm: OnIncomingCallParam) {
@@ -199,7 +218,24 @@ class SipAccountDelegate(
         // callback returns, so any value read asynchronously inside the deferred
         // Handler block would be corrupted (e.g. prm.callId 0 -> 1799220516 ->
         // 913576). Capture it synchronously now and use the local copy everywhere.
-        val callId = prm.callId
+        val callId = try {
+            prm.callId
+        } catch (e: Throwable) {
+            log("onIncomingCall: failed to read callId: ${e.message}", true)
+            return
+        }
+        val endpointReady = SipEngine.endpoint != null
+        val audioReady = SipEngine.isAudioManagerInitialized()
+        val hasAccountConfig = accountConfigs.containsKey(accountId)
+        if (!shouldAcceptIncomingCallback(isDisposed, endpointReady, audioReady, callId, hasAccountConfig)) {
+            log(
+                "Ignoring onIncomingCall callId=$callId for $accountId " +
+                    "(disposed=$isDisposed, endpoint=$endpointReady, audio=$audioReady, hasConfig=$hasAccountConfig)",
+                false
+            )
+            return
+        }
+
         log("onIncomingCall callback from PJSIP: callId=$callId", false)
         try {
             val call = SipCallDelegate(
@@ -222,12 +258,32 @@ class SipAccountDelegate(
             // native operations never race the worker's transaction processing.
             SipEngine.runOnPjsipThread {
                 try {
+                    SipEngine.registerCurrentThreadEx()
+                    if (isDisposed || SipEngine.endpoint == null || !SipEngine.isAccountLive(accountId)) {
+                        log("Dropping incoming call #$callId — account $accountId disposed/reconnecting or endpoint destroyed", false)
+                        removeCallMappingIfOwned(callId, call)
+                        if (SipEngine.endpoint != null && !isDisposed) {
+                            call.deleteNowIfNotScheduled(callId, "onIncomingCall:account_disposed")
+                        }
+                        return@runOnPjsipThread
+                    }
+                    if (callMap[callId] !== call || call.hasScheduledNativeDelete()) {
+                        log("Skipping incoming call #$callId — call already ended or superseded before processing", false)
+                        cleanupIncomingCallOnThread(callId, call, "onIncomingCall:already_ended")
+                        return@runOnPjsipThread
+                    }
+
                     if (!accountConfigs.containsKey(accountId)) {
                         log("Rejecting incoming call #$callId for disabled account $accountId", true)
                         val busyPrm = CallOpParam().apply { statusCode = pjsip_status_code.PJSIP_SC_DECLINE }
-                        try { call.answer(busyPrm) } catch (_: Throwable) {}
-                        synchronized(SipEngine.pjsipLock) { call.delete() }
-                        callMap.remove(callId)
+                        try {
+                            synchronized(SipEngine.pjsipLock) {
+                                if (!isDisposed && SipEngine.endpoint != null && !call.hasScheduledNativeDelete()) {
+                                    call.answer(busyPrm)
+                                }
+                            }
+                        } catch (_: Throwable) {}
+                        cleanupIncomingCallOnThread(callId, call, "onIncomingCall:disabled")
                         return@runOnPjsipThread
                     }
 
@@ -236,30 +292,45 @@ class SipAccountDelegate(
                     ) {
                         log("Rejecting incoming call #$callId with 486 Busy Here — active SIM or max SIP calls (${callMap.keys})", false)
                         val busyPrm = CallOpParam().apply { statusCode = pjsip_status_code.PJSIP_SC_BUSY_HERE }
-                        try { call.answer(busyPrm) } catch (_: Throwable) {}
-                        synchronized(SipEngine.pjsipLock) { call.delete() }
-                        callMap.remove(callId)
+                        try {
+                            synchronized(SipEngine.pjsipLock) {
+                                if (!isDisposed && SipEngine.endpoint != null && !call.hasScheduledNativeDelete()) {
+                                    call.answer(busyPrm)
+                                }
+                            }
+                        } catch (_: Throwable) {}
+                        cleanupIncomingCallOnThread(callId, call, "onIncomingCall:busy")
                         return@runOnPjsipThread
                     }
 
-                    val isCallWaiting = callMap.any { it.key != callId }
+                    val isCallWaiting = callMap.keys.any { it != callId }
 
                     val opPrm = CallOpParam().apply { statusCode = pjsip_status_code.PJSIP_SC_RINGING }
                     try {
                         log("Answering incoming call #$callId with RINGING (callWaiting=$isCallWaiting)", false)
-                        call.answer(opPrm)
+                        synchronized(SipEngine.pjsipLock) {
+                            if (isDisposed || SipEngine.endpoint == null || call.hasScheduledNativeDelete() || callMap[callId] !== call) {
+                                throw IllegalStateException("Call $callId no longer valid before RINGING")
+                            }
+                            call.answer(opPrm)
+                        }
                     } catch (e: Throwable) {
                         log("Failed to answer incoming call #$callId with RINGING: ${e.message}", true)
-                        synchronized(SipEngine.pjsipLock) { call.delete() }
-                        callMap.remove(callId)
+                        cleanupIncomingCallOnThread(callId, call, "onIncomingCall:ringing_failed")
                         return@runOnPjsipThread
                     }
 
+                    val session: CallSession
                     try {
-                        val ci = call.info ?: run {
-                            log("Call info is null for incoming call #$callId", true)
-                            synchronized(SipEngine.pjsipLock) { call.delete() }
-                            callMap.remove(callId)
+                        val ci = synchronized(SipEngine.pjsipLock) {
+                            if (isDisposed || SipEngine.endpoint == null || call.hasScheduledNativeDelete() || callMap[callId] !== call) {
+                                null
+                            } else {
+                                call.info
+                            }
+                        } ?: run {
+                            log("Call info unavailable for incoming call #$callId", true)
+                            cleanupIncomingCallOnThread(callId, call, "onIncomingCall:null_info")
                             return@runOnPjsipThread
                         }
 
@@ -270,7 +341,7 @@ class SipAccountDelegate(
                         SipEngine.pendingDisconnectInfo = null
 
                         val accountLabel = accountConfigs[accountId]?.displayName.orEmpty()
-                        val session = CallSession(
+                        session = CallSession(
                             callId = callId,
                             accountId = accountId,
                             remoteUri = ci.remoteUri ?: "",
@@ -280,7 +351,14 @@ class SipAccountDelegate(
                             lineLabel = accountLabel
                         )
                         SipEngine.registerIncomingLeg(session)
+                    } catch (e: Throwable) {
+                        log("Failed to process incoming call info: ${e.message}", true)
+                        cleanupIncomingCallOnThread(callId, call, "onIncomingCall:info_failed")
+                        SipEngine.handleLegDisconnected(callId, 0, null, shouldRecordSessionNullGrace = false)
+                        return@runOnPjsipThread
+                    }
 
+                    try {
                         if (isCallWaiting) {
                             val cwHandler = SipEngine.onCallWaitingReceived
                             if (cwHandler == null) {
@@ -295,10 +373,7 @@ class SipAccountDelegate(
                             handler?.invoke(session)
                         }
                     } catch (e: Throwable) {
-                        log("Failed to process incoming call info: ${e.message}", true)
-                        synchronized(SipEngine.pjsipLock) { call.delete() }
-                        callMap.remove(callId)
-                        SipEngine.handleLegDisconnected(callId, 0, null, shouldRecordSessionNullGrace = false)
+                        log("Incoming call callback dispatch failed for #$callId: ${e.message}", true)
                     }
                 } catch (e: Throwable) {
                     log("onIncomingCall failed: ${e.message}", true)

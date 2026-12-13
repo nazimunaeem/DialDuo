@@ -499,28 +499,26 @@ fun showBackOnlineNotification(context: Context, title: String, body: String) {
     if (!hasPostNotificationsPermission(context)) return
     try {
         createNotificationChannels(context)
-    } catch (_: Throwable) {}
-    val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
-    val tapIntent = Intent(context, MainActivity::class.java).apply {
-        flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-    }
-    val tapPi = PendingIntent.getActivity(
-        context,
-        1006,
-        tapIntent,
-        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-    )
-    val notif = NotificationCompat.Builder(context, NOTIF_CHANNEL_CONNECTIVITY)
-        .setSmallIcon(R.drawable.ic_notif_call)
-        .setContentTitle(title)
-        .setContentText(body)
-        .setStyle(NotificationCompat.BigTextStyle().bigText(body))
-        .setContentIntent(tapPi)
-        .setAutoCancel(true)
-        .setPriority(NotificationCompat.PRIORITY_DEFAULT)
-        .setCategory(NotificationCompat.CATEGORY_STATUS)
-        .build()
-    try {
+        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+        val tapIntent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val tapPi = PendingIntent.getActivity(
+            context,
+            1006,
+            tapIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val notif = NotificationCompat.Builder(context, NOTIF_CHANNEL_CONNECTIVITY)
+            .setSmallIcon(R.drawable.ic_notif_call)
+            .setContentTitle(title.ifBlank { context.getString(R.string.app_name) })
+            .setContentText(body)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+            .setContentIntent(tapPi)
+            .setAutoCancel(true)
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setCategory(NotificationCompat.CATEGORY_STATUS)
+            .build()
         nm.notify(NOTIF_ID_BACK_ONLINE, notif)
     } catch (t: Throwable) {
         Log.w("SipService", "Failed to post back-online notification: ${t.message}")
@@ -540,36 +538,34 @@ fun showPushCallWakingNotification(
     if (!hasPostNotificationsPermission(context)) return
     try {
         createNotificationChannels(context)
-    } catch (_: Throwable) {}
-    val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
-    val title = callerName.trim().ifBlank { callerNumber.trim().ifBlank { "Incoming call" } }
-    val body = if (callerName.isNotBlank() && callerNumber.isNotBlank()) {
-        "$callerNumber • Connecting incoming call…"
-    } else {
-        "Connecting incoming call…"
-    }
-    val tapIntent = Intent(context, MainActivity::class.java).apply {
-        flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-    }
-    val tapPi = PendingIntent.getActivity(
-        context,
-        1007,
-        tapIntent,
-        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-    )
-    val notif = NotificationCompat.Builder(context, NOTIF_CHANNEL_CALL_SILENT)
-        .setSmallIcon(R.drawable.ic_notif_call)
-        .setContentTitle(title)
-        .setContentText(body)
-        .setContentIntent(tapPi)
-        .setAutoCancel(true)
-        .setOnlyAlertOnce(true)
-        .setTimeoutAfter(15_000L)
-        .setPriority(NotificationCompat.PRIORITY_HIGH)
-        .setCategory(NotificationCompat.CATEGORY_CALL)
-        .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-        .build()
-    try {
+        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+        val title = callerName.trim().ifBlank { callerNumber.trim().ifBlank { "Incoming call" } }
+        val body = if (callerName.isNotBlank() && callerNumber.isNotBlank()) {
+            "$callerNumber • Connecting incoming call…"
+        } else {
+            "Connecting incoming call…"
+        }
+        val tapIntent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val tapPi = PendingIntent.getActivity(
+            context,
+            1007,
+            tapIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val notif = NotificationCompat.Builder(context, NOTIF_CHANNEL_CALL_SILENT)
+            .setSmallIcon(R.drawable.ic_notif_call)
+            .setContentTitle(title)
+            .setContentText(body)
+            .setContentIntent(tapPi)
+            .setAutoCancel(true)
+            .setOnlyAlertOnce(true)
+            .setTimeoutAfter(15_000L)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setCategory(NotificationCompat.CATEGORY_CALL)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .build()
         nm.notify(NOTIF_ID_PUSH_WAKE, notif)
     } catch (t: Throwable) {
         Log.w("SipService", "Failed to post push-wake notification: ${t.message}")
@@ -582,30 +578,62 @@ fun cancelPushCallWakingNotification(context: Context) {
 }
 
 fun showMissedCallNotification(context: Context, callerName: String, remoteUri: String) {
-    val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-    val displayName = callerName.ifBlank {
-        remoteUri.removePrefix("sip:").substringBefore("@")
-    }
+    if (!hasPostNotificationsPermission(context)) return
+    try {
+        createNotificationChannels(context)
+        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+        val displayName = callerName.trim().ifBlank {
+            remoteUri.removePrefix("sip:").removePrefix("sips:").substringBefore("@").ifBlank { "Unknown" }
+        }
 
-    val tapIntent = Intent(context, MainActivity::class.java).apply {
-        flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-    }
-    val tapPi = PendingIntent.getActivity(
-        context, 0, tapIntent,
-        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-    )
+        val tapIntent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val tapPi = PendingIntent.getActivity(
+            context, 0, tapIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
 
-    val notif = NotificationCompat.Builder(context, NOTIF_CHANNEL_MISSED)
-        .setContentTitle("Missed call")
-        .setContentText(displayName)
+        val notif = NotificationCompat.Builder(context, NOTIF_CHANNEL_MISSED)
+            .setContentTitle("Missed call")
+            .setContentText(displayName)
+            .setSmallIcon(R.drawable.ic_notif_call)
+            .setContentIntent(tapPi)
+            .setAutoCancel(true)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setCategory(NotificationCompat.CATEGORY_MISSED_CALL)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .build()
+        nm.notify(NOTIF_ID_MISSED, notif)
+    } catch (t: Throwable) {
+        Log.w("SipService", "Failed to post missed call notification: ${t.message}")
+    }
+}
+
+private fun buildFallbackIncomingCallNotification(
+    context: Context,
+    channelId: String,
+    callerTitle: String,
+    secondaryLine: String,
+    contentPi: PendingIntent,
+    declinePi: PendingIntent,
+    answerPi: PendingIntent
+): android.app.Notification {
+    return NotificationCompat.Builder(context, channelId)
         .setSmallIcon(R.drawable.ic_notif_call)
-        .setContentIntent(tapPi)
-        .setAutoCancel(true)
-        .setPriority(NotificationCompat.PRIORITY_HIGH)
-        .setCategory(NotificationCompat.CATEGORY_MISSED_CALL)
+        .setPriority(NotificationCompat.PRIORITY_MAX)
+        .setCategory(NotificationCompat.CATEGORY_CALL)
+        .setContentIntent(contentPi)
         .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+        .setAutoCancel(false)
+        .setOnlyAlertOnce(true)
+        .setOngoing(true)
+        .setContentTitle(callerTitle.ifBlank { "Unknown" })
+        .setContentText(secondaryLine)
+        .setFullScreenIntent(contentPi, true)
+        .addAction(0, "Decline", declinePi)
+        .addAction(0, "Answer", answerPi)
         .build()
-    nm.notify(NOTIF_ID_MISSED, notif)
 }
 
 fun showCallNotificationStatic(
@@ -629,17 +657,18 @@ fun showCallNotificationStatic(
         return
     }
 
+    try {
+        createNotificationChannels(context)
+    } catch (t: Throwable) {
+        Log.w("SipService", "Failed to create notification channels: ${t.message}")
+    }
+
     val isSimCall = session.transport == com.ipdial.data.model.CallTransport.SIM
     val targetCallId = if (callId >= 0) callId else session.callId
     val isIncomingRinging = session.direction == CallDirection.INCOMING &&
         (session.state == CallState.INCOMING || session.state == CallState.EARLY)
 
     if (!isIncomingRinging) {
-        try {
-            createNotificationChannels(context)
-        } catch (t: Throwable) {
-            Log.w("SipService", "Failed to create notification channels: ${t.message}")
-        }
         if (isSimCall) {
             val simConfState = com.ipdial.service.sim.SimCallManager.simConferenceState.value
             val startedFgs = com.ipdial.service.sim.SimOngoingCallService.startOrUpdate(
@@ -680,11 +709,7 @@ fun showCallNotificationStatic(
         session = session,
         callerNameOverride = callerName
     )
-
-    val callerPerson = androidx.core.app.Person.Builder()
-        .setName(formattedIncoming.callerTitle)
-        .setImportant(true)
-        .build()
+    val safeCallerTitle = formattedIncoming.callerTitle.trim().ifBlank { "Unknown" }
 
     val fullscreenIntent = IncomingCallPresentationHelper.buildActiveCallUiIntent(
         context = context,
@@ -742,25 +767,62 @@ fun showCallNotificationStatic(
         )
     }
 
-    val notif = NotificationCompat.Builder(context, channelId)
-        .setSmallIcon(R.drawable.ic_notif_call)
-        .setPriority(NotificationCompat.PRIORITY_MAX)
-        .setCategory(NotificationCompat.CATEGORY_CALL)
-        .setContentIntent(contentPi)
-        .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-        .setAutoCancel(false)
-        .setOnlyAlertOnce(true)
-        .setOngoing(true)
-        .setContentTitle(formattedIncoming.callerTitle)
-        .setContentText(formattedIncoming.secondaryLine)
-        .setFullScreenIntent(contentPi, true)
-        .setStyle(NotificationCompat.CallStyle.forIncomingCall(callerPerson, declinePi, answerPi))
-        .build()
+    val notif = try {
+        val callerPerson = androidx.core.app.Person.Builder()
+            .setName(safeCallerTitle)
+            .setImportant(true)
+            .build()
+
+        NotificationCompat.Builder(context, channelId)
+            .setSmallIcon(R.drawable.ic_notif_call)
+            .setPriority(NotificationCompat.PRIORITY_MAX)
+            .setCategory(NotificationCompat.CATEGORY_CALL)
+            .setContentIntent(contentPi)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setAutoCancel(false)
+            .setOnlyAlertOnce(true)
+            .setOngoing(true)
+            .setContentTitle(safeCallerTitle)
+            .setContentText(formattedIncoming.secondaryLine)
+            .setFullScreenIntent(contentPi, true)
+            .setStyle(NotificationCompat.CallStyle.forIncomingCall(callerPerson, declinePi, answerPi))
+            .build()
+    } catch (t: Throwable) {
+        Log.w("SipService", "CallStyle incoming notification failed, using fallback: ${t.message}")
+        try {
+            buildFallbackIncomingCallNotification(
+                context = context,
+                channelId = channelId,
+                callerTitle = safeCallerTitle,
+                secondaryLine = formattedIncoming.secondaryLine,
+                contentPi = contentPi,
+                declinePi = declinePi,
+                answerPi = answerPi
+            )
+        } catch (fallbackErr: Throwable) {
+            Log.e("SipService", "Fallback incoming call notification failed: ${fallbackErr.message}")
+            return
+        }
+    }
 
     try {
         nm.notify(NOTIF_ID_INCOMING, notif)
     } catch (t: Throwable) {
-        Log.w("SipService", "Failed to post incoming call notification: ${t.message}")
+        Log.w("SipService", "Failed to post CallStyle incoming notification, retrying fallback: ${t.message}")
+        try {
+            val fallback = buildFallbackIncomingCallNotification(
+                context = context,
+                channelId = channelId,
+                callerTitle = safeCallerTitle,
+                secondaryLine = formattedIncoming.secondaryLine,
+                contentPi = contentPi,
+                declinePi = declinePi,
+                answerPi = answerPi
+            )
+            nm.notify(NOTIF_ID_INCOMING, fallback)
+        } catch (retryErr: Throwable) {
+            Log.w("SipService", "Failed to post fallback incoming call notification: ${retryErr.message}")
+        }
     }
 }
 

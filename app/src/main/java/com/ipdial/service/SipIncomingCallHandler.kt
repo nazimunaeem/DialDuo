@@ -35,67 +35,99 @@ class SipIncomingCallHandler(
             CallPresentationTracker.onCallStarted(session, hostInMain)
             com.ipdial.util.SipLogger.log("SipService", "Incoming call received: ${session.remoteUri}")
             scope.launch {
-                val accountsNow = repo.accounts.first()
-                val callAccount = accountsNow.firstOrNull { it.id == session.accountId }
-                if (callAccount == null || !callAccount.isEnabled) {
-                    Log.d(TAG, "Rejecting incoming call for disabled account ${session.accountId}")
-                    SipEngine.hangupCall(session.callId)
-                    return@launch
-                }
-
-                val isDnd = repo.dndEnabled.first()
-                Log.d(TAG, "DND=$isDnd for callId=${session.callId}")
-                if (isDnd && SipEngine.callSession.value?.callId == session.callId) {
-                    SipEngine.setDndActive(true)
-                }
-
-                val presentOverLock = IncomingCallPresentationHelper.shouldPresentIncomingOverLockScreen(
-                    com.ipdial.AppState.isForeground,
-                    context
-                )
-                if (presentOverLock) {
-                    // Post the actionable call notification (with fullScreenIntent) as soon as
-                    // DND is known, and directly launch CallActivity if locked/screen-off.
-                    showIncomingCallNotificationStatic(context, session.remoteDisplayName, session.callId)
-                }
-                IncomingCallPresentationHelper.launchCallActivityIfPolicyAllows(context, session)
-
-                val displayName = session.remoteDisplayName
-                val cleanNum = com.ipdial.ui.screens.cleanUri(session.remoteUri)
-
-                Log.d(TAG, "Processing incoming call from $cleanNum")
-
-                val cleanedSessionDigits = cleanNum.filter { it.isDigit() }
-
-                var matchedContact: com.ipdial.data.model.Contact? = null
-                if (cleanedSessionDigits.length >= 3) {
-                    matchedContact = contactsRepo.findContactByNumber(cleanNum)
-                        ?: contactsRepo.lookupDeviceContactByNumber(cleanNum)
-                }
-
-                val finalDisplayName = matchedContact?.name ?: cleanNum.ifBlank { displayName }
-                Log.d(TAG, "Final display name: $finalDisplayName")
-
-                SipEngine.updateCallSessionName(finalDisplayName, session.callId)
-
-                if (!SipEngine.hasActiveCall(session.callId)) {
-                    Log.d(TAG, "onIncomingCall: call ${session.callId} ended during contact lookup, skipping Telecom")
-                    return@launch
-                }
-
-                if (IncomingCallPresentationHelper.shouldPresentIncomingOverLockScreen(com.ipdial.AppState.isForeground, context)) {
-                    // Refresh the already visible notification with the resolved
-                    // contact name. setOnlyAlertOnce prevents another ring/vibrate.
-                    showIncomingCallNotificationStatic(context, finalDisplayName, session.callId)
-                }
-
-                withContext(Dispatchers.Main) {
-                    if (!SipEngine.hasActiveCall(session.callId)) {
-                        Log.d(TAG, "onIncomingCall: call ${session.callId} ended before Telecom reporting, skipping")
-                        return@withContext
+                try {
+                    val accountsNow = runCatching { repo.accounts.first() }.getOrNull()
+                    if (accountsNow != null && accountsNow.isNotEmpty()) {
+                        val callAccount = accountsNow.firstOrNull { it.id == session.accountId }
+                        if (callAccount == null || !callAccount.isEnabled) {
+                            Log.d(TAG, "Rejecting incoming call for disabled account ${session.accountId}")
+                            SipEngine.hangupCall(session.callId)
+                            return@launch
+                        }
                     }
-                    Log.d(TAG, "Reporting incoming call to Telecom")
-                    TelecomHelper.reportIncomingCall(context, session.remoteUri, finalDisplayName, session.callId)
+
+                    val isDnd = runCatching { repo.dndEnabled.first() }.getOrDefault(false)
+                    Log.d(TAG, "DND=$isDnd for callId=${session.callId}")
+                    if (isDnd && SipEngine.callSession.value?.callId == session.callId) {
+                        SipEngine.setDndActive(true)
+                    }
+
+                    val presentOverLock = runCatching {
+                        IncomingCallPresentationHelper.shouldPresentIncomingOverLockScreen(
+                            com.ipdial.AppState.isForeground,
+                            context
+                        )
+                    }.getOrDefault(false)
+                    if (presentOverLock) {
+                        // Post the actionable call notification (with fullScreenIntent) as soon as
+                        // DND is known, and directly launch CallActivity if locked/screen-off.
+                        try {
+                            showIncomingCallNotificationStatic(context, session.remoteDisplayName, session.callId)
+                        } catch (t: Throwable) {
+                            Log.w(TAG, "Early incoming call notification failed: ${t.message}")
+                        }
+                    }
+                    try {
+                        IncomingCallPresentationHelper.launchCallActivityIfPolicyAllows(context, session)
+                    } catch (t: Throwable) {
+                        Log.w(TAG, "Failed to launch incoming CallActivity: ${t.message}")
+                    }
+
+                    val displayName = session.remoteDisplayName
+                    val cleanNum = com.ipdial.ui.screens.cleanUri(session.remoteUri)
+
+                    Log.d(TAG, "Processing incoming call from $cleanNum")
+
+                    val cleanedSessionDigits = cleanNum.filter { it.isDigit() }
+
+                    var matchedContact: com.ipdial.data.model.Contact? = null
+                    if (cleanedSessionDigits.length >= 3) {
+                        matchedContact = runCatching { contactsRepo.findContactByNumber(cleanNum) }.getOrNull()
+                            ?: runCatching { contactsRepo.lookupDeviceContactByNumber(cleanNum) }.getOrNull()
+                    }
+
+                    val finalDisplayName = matchedContact?.name ?: cleanNum.ifBlank { displayName }
+                    Log.d(TAG, "Final display name: $finalDisplayName")
+
+                    SipEngine.updateCallSessionName(finalDisplayName, session.callId)
+
+                    if (!SipEngine.hasActiveCall(session.callId)) {
+                        Log.d(TAG, "onIncomingCall: call ${session.callId} ended during contact lookup, skipping Telecom")
+                        return@launch
+                    }
+
+                    val shouldRefreshNotif = runCatching {
+                        IncomingCallPresentationHelper.shouldPresentIncomingOverLockScreen(
+                            com.ipdial.AppState.isForeground,
+                            context
+                        )
+                    }.getOrDefault(false)
+                    if (shouldRefreshNotif) {
+                        // Refresh the already visible notification with the resolved
+                        // contact name. setOnlyAlertOnce prevents another ring/vibrate.
+                        try {
+                            showIncomingCallNotificationStatic(context, finalDisplayName, session.callId)
+                        } catch (t: Throwable) {
+                            Log.w(TAG, "Refresh incoming call notification failed: ${t.message}")
+                        }
+                    }
+
+                    withContext(Dispatchers.Main) {
+                        if (!SipEngine.hasActiveCall(session.callId)) {
+                            Log.d(TAG, "onIncomingCall: call ${session.callId} ended before Telecom reporting, skipping")
+                            return@withContext
+                        }
+                        Log.d(TAG, "Reporting incoming call to Telecom")
+                        try {
+                            TelecomHelper.reportIncomingCall(context, session.remoteUri, finalDisplayName, session.callId)
+                        } catch (t: Throwable) {
+                            Log.w(TAG, "Telecom reportIncomingCall failed: ${t.message}")
+                        }
+                    }
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (t: Throwable) {
+                    Log.e(TAG, "Unhandled error handling incoming call ${session.callId}: ${t.message}", t)
                 }
             }
         }
@@ -104,23 +136,35 @@ class SipIncomingCallHandler(
     fun handleCallWaiting(session: CallSession, onResolved: () -> Unit = {}) {
         Log.d(TAG, "onCallWaitingReceived for callId=${session.callId}")
         scope.launch {
-            val accountsNow = repo.accounts.first()
-            val callAccount = accountsNow.firstOrNull { it.id == session.accountId }
-            if (callAccount == null || !callAccount.isEnabled) {
-                SipEngine.hangupCall(session.callId)
-                return@launch
+            try {
+                val accountsNow = runCatching { repo.accounts.first() }.getOrNull()
+                if (accountsNow != null && accountsNow.isNotEmpty()) {
+                    val callAccount = accountsNow.firstOrNull { it.id == session.accountId }
+                    if (callAccount == null || !callAccount.isEnabled) {
+                        SipEngine.hangupCall(session.callId)
+                        return@launch
+                    }
+                }
+                val displayName = session.remoteDisplayName
+                val cleanNum = com.ipdial.ui.screens.cleanUri(session.remoteUri)
+                val cleanedDigits = cleanNum.filter { it.isDigit() }
+                var matchedContact: com.ipdial.data.model.Contact? = null
+                if (cleanedDigits.length >= 3) {
+                    matchedContact = runCatching { contactsRepo.findContactByNumber(cleanNum) }.getOrNull()
+                        ?: runCatching { contactsRepo.lookupDeviceContactByNumber(cleanNum) }.getOrNull()
+                }
+                val finalDisplayName = matchedContact?.name ?: cleanNum.ifBlank { displayName }
+                SipEngine.updateCallSessionName(finalDisplayName, session.callId)
+                try {
+                    onResolved()
+                } catch (t: Throwable) {
+                    Log.w(TAG, "Call waiting onResolved callback failed: ${t.message}")
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                Log.e(TAG, "Unhandled error handling call waiting ${session.callId}: ${t.message}", t)
             }
-            val displayName = session.remoteDisplayName
-            val cleanNum = com.ipdial.ui.screens.cleanUri(session.remoteUri)
-            val cleanedDigits = cleanNum.filter { it.isDigit() }
-            var matchedContact: com.ipdial.data.model.Contact? = null
-            if (cleanedDigits.length >= 3) {
-                matchedContact = contactsRepo.findContactByNumber(cleanNum)
-                    ?: contactsRepo.lookupDeviceContactByNumber(cleanNum)
-            }
-            val finalDisplayName = matchedContact?.name ?: cleanNum.ifBlank { displayName }
-            SipEngine.updateCallSessionName(finalDisplayName, session.callId)
-            onResolved()
         }
     }
 }
