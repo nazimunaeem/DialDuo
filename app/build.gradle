@@ -37,8 +37,15 @@ android {
     sourceSets {
         main {
             def pushSourceDir = enableFcm ? "src/fcm/java" : "src/nofcm/java"
+            def excludeLegacyMainPush = { org.gradle.api.file.FileTreeElement elem ->
+                def normalized = elem.file.path.replace('\\', '/')
+                normalized.contains('/src/main/java/') &&
+                    (elem.file.name == 'SipPushMessagingService.kt' || elem.file.name == 'SipPushTokenManager.kt')
+            }
             java.srcDir(pushSourceDir)
             kotlin.srcDir(pushSourceDir)
+            java.exclude(excludeLegacyMainPush)
+            kotlin.exclude(excludeLegacyMainPush)
         }
     }
 
