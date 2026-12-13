@@ -160,6 +160,11 @@ jobs:
           print("Restored app/google-services.json from GitHub Secrets.")
           PY
 
+      - name: Remove legacy duplicate push sources if present
+        run: |
+          rm -f app/src/main/java/com/ipdial/service/SipPushMessagingService.kt \
+                app/src/main/java/com/ipdial/service/SipPushTokenManager.kt
+
       - name: Run unit tests (FCM & No-GMS)
         if: inputs.run_tests
         run: |
