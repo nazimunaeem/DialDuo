@@ -140,6 +140,56 @@ class SipForegroundPolicyTest {
     }
 
     @Test
+    fun resolveFallbackForegroundServiceTypes_providesOrderedResilienceForIncomingAndActiveCalls() {
+        assertEquals(
+            listOf(
+                SipForegroundPolicy.FGS_TYPE_SPECIAL_USE,
+                SipForegroundPolicy.FGS_TYPE_DATA_SYNC
+            ),
+            SipForegroundPolicy.resolveFallbackForegroundServiceTypes(
+                SipForegroundPolicy.ForegroundMode.INCOMING_RINGING,
+                sdkInt = 35
+            )
+        )
+        assertEquals(
+            listOf(
+                SipForegroundPolicy.FGS_TYPE_PHONE_CALL,
+                SipForegroundPolicy.FGS_TYPE_MICROPHONE,
+                SipForegroundPolicy.FGS_TYPE_SPECIAL_USE,
+                SipForegroundPolicy.FGS_TYPE_DATA_SYNC
+            ),
+            SipForegroundPolicy.resolveFallbackForegroundServiceTypes(
+                SipForegroundPolicy.ForegroundMode.ACTIVE_CALL,
+                sdkInt = 35
+            )
+        )
+        assertEquals(
+            listOf(
+                SipForegroundPolicy.FGS_TYPE_PHONE_CALL,
+                SipForegroundPolicy.FGS_TYPE_MICROPHONE,
+                SipForegroundPolicy.FGS_TYPE_DATA_SYNC
+            ),
+            SipForegroundPolicy.resolveFallbackForegroundServiceTypes(
+                SipForegroundPolicy.ForegroundMode.ACTIVE_CALL,
+                sdkInt = 30
+            )
+        )
+        assertEquals(
+            listOf(SipForegroundPolicy.FGS_TYPE_DATA_SYNC),
+            SipForegroundPolicy.resolveFallbackForegroundServiceTypes(
+                SipForegroundPolicy.ForegroundMode.IDLE,
+                sdkInt = 34
+            )
+        )
+        assertTrue(
+            SipForegroundPolicy.resolveFallbackForegroundServiceTypes(
+                SipForegroundPolicy.ForegroundMode.ACTIVE_CALL,
+                sdkInt = 28
+            ).isEmpty()
+        )
+    }
+
+    @Test
     fun inCallStyleEnum_exposesClassicAndRedPillEightOptions() {
         assertEquals(
             listOf(com.ipdial.data.model.InCallStyle.Classic, com.ipdial.data.model.InCallStyle.RedPillEight),

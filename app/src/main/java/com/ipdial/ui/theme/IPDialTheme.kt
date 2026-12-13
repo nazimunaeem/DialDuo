@@ -309,7 +309,9 @@ internal fun angledLinearGradientOffsets(
     height: Float,
     angleDeg: Float
 ): Pair<Offset, Offset> {
-    if (width <= 0f || height <= 0f) return Offset.Zero to Offset.Zero
+    if (!width.isFinite() || !height.isFinite() || width <= 0f || height <= 0f) {
+        return Offset.Zero to Offset(1f, 1f)
+    }
     val rad = Math.toRadians(angleDeg.toDouble())
     val dx = sin(rad).toFloat()
     val dy = (-cos(rad)).toFloat()
@@ -846,6 +848,9 @@ fun GlassBlurredButtonBackdrop(
                 this.spotShadowColor = depthShadowColor
             }
             .drawWithCache {
+                if (size.width <= 0f || size.height <= 0f) {
+                    return@drawWithCache onDrawBehind {}
+                }
                 val outline = shape.createOutline(size, layoutDirection, this)
                 val (a1Start, a1End) = angledLinearGradientOffsets(
                     size.width,
@@ -943,6 +948,9 @@ fun GlassColoredButtonBackdrop(
                 this.spotShadowColor = spec.shadowColor
             }
             .drawWithCache {
+                if (size.width <= 0f || size.height <= 0f) {
+                    return@drawWithCache onDrawBehind {}
+                }
                 val outline = shape.createOutline(size, layoutDirection, this)
                 val (a1Start, a1End) = angledLinearGradientOffsets(
                     size.width,
@@ -1338,6 +1346,9 @@ fun Modifier.glass(
             this.spotShadowColor = blurryHaloColor
         }
         .drawWithCache {
+            if (size.width <= 0f || size.height <= 0f) {
+                return@drawWithCache onDrawBehind {}
+            }
             val outline = shape.createOutline(size, layoutDirection, this)
             val (a1Start, a1End) = angledLinearGradientOffsets(
                 size.width,
@@ -1433,18 +1444,23 @@ fun Modifier.glassTopBar(borderWidth: Dp = 0.8.dp): Modifier {
     return this
         .background(fillBrush)
         .drawWithCache {
-            val glowHeightPx = 4.dp.toPx()
+            if (size.width <= 0f || size.height <= 0f) {
+                return@drawWithCache onDrawBehind {}
+            }
+            val glowHeightPx = 4.dp.toPx().coerceAtLeast(1f)
+            val glowStartY = (size.height - glowHeightPx).coerceAtLeast(0f)
+            val glowEndY = (glowStartY + glowHeightPx).coerceAtLeast(glowStartY + 1f)
             val glowBrush = Brush.verticalGradient(
                 colors = listOf(Color.Transparent, blurryLineColor),
-                startY = (size.height - glowHeightPx).coerceAtLeast(0f),
-                endY = size.height
+                startY = glowStartY,
+                endY = glowEndY
             )
             onDrawBehind {
                 val stroke = sharpStroke.toPx()
                 val y = size.height - stroke / 2f
                 drawRect(
                     brush = glowBrush,
-                    topLeft = Offset(0f, (size.height - glowHeightPx).coerceAtLeast(0f)),
+                    topLeft = Offset(0f, glowStartY),
                     size = Size(size.width, glowHeightPx)
                 )
                 drawLine(
@@ -1525,7 +1541,10 @@ fun Modifier.glassBottomPanel(
                 Modifier
             } else {
                 Modifier.drawWithCache {
-                    val glowHeightPx = 4.dp.toPx()
+                    if (size.width <= 0f || size.height <= 0f) {
+                        return@drawWithCache onDrawBehind {}
+                    }
+                    val glowHeightPx = 4.dp.toPx().coerceAtLeast(1f)
                     val glowBrush = Brush.verticalGradient(
                         colors = listOf(blurryRimColor, Color.Transparent),
                         startY = 0f,

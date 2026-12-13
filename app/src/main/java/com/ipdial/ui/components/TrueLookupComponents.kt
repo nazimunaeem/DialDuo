@@ -101,6 +101,9 @@ fun ColorfulTrueFlagIcon(
         modifier = baseModifier.drawWithCache {
             val w = size.width
             val h = size.height
+            if (w <= 0f || h <= 0f) {
+                return@drawWithCache onDrawBehind {}
+            }
             val insetX = (w * 0.07f).roundToInt().toFloat()
             val insetTop = (h * 0.05f).roundToInt().toFloat()
             val insetBottom = (h * 0.05f).roundToInt().toFloat()

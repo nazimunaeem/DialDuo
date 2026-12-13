@@ -3,6 +3,7 @@ package com.ipdial.service
 import com.ipdial.data.model.CallDirection
 import com.ipdial.data.model.CallSession
 import com.ipdial.data.model.CallState
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -69,5 +70,58 @@ class SipEngineCrashGuardsTest {
             )
         )
         assertFalse(SipConnectionService.shouldAttachOutgoingSession(null, hasActiveCall = true))
+    }
+
+    @Test
+    fun evaluateIncomingConnectionRequest_cancelsDuplicatesAndInactiveGhostCalls() {
+        assertEquals(
+            SipConnectionService.IncomingConnectionDecision.ATTACH_NEW,
+            SipConnectionService.evaluateIncomingConnectionRequest(
+                callId = 7,
+                hasActiveCall = true,
+                hasExistingConnection = false
+            )
+        )
+        assertEquals(
+            SipConnectionService.IncomingConnectionDecision.CANCEL_DUPLICATE,
+            SipConnectionService.evaluateIncomingConnectionRequest(
+                callId = 7,
+                hasActiveCall = true,
+                hasExistingConnection = true
+            )
+        )
+        assertEquals(
+            SipConnectionService.IncomingConnectionDecision.CANCEL_INACTIVE,
+            SipConnectionService.evaluateIncomingConnectionRequest(
+                callId = 7,
+                hasActiveCall = false,
+                hasExistingConnection = false
+            )
+        )
+        assertEquals(
+            SipConnectionService.IncomingConnectionDecision.CANCEL_INACTIVE,
+            SipConnectionService.evaluateIncomingConnectionRequest(
+                callId = -1,
+                hasActiveCall = true,
+                hasExistingConnection = false
+            )
+        )
+    }
+
+    @Test
+    fun angledLinearGradientOffsets_neverProducesDegenerateEqualOffsets() {
+        val pairs = listOf(
+            com.ipdial.ui.theme.angledLinearGradientOffsets(0f, 0f, com.ipdial.ui.theme.LIQUID_GLASS_ANGLE_1_DEG),
+            com.ipdial.ui.theme.angledLinearGradientOffsets(0f, 120f, com.ipdial.ui.theme.LIQUID_GLASS_ANGLE_2_DEG),
+            com.ipdial.ui.theme.angledLinearGradientOffsets(120f, 0f, com.ipdial.ui.theme.LIQUID_GLASS_ANGLE_1_DEG),
+            com.ipdial.ui.theme.angledLinearGradientOffsets(-10f, 50f, com.ipdial.ui.theme.LIQUID_GLASS_ANGLE_1_DEG),
+            com.ipdial.ui.theme.angledLinearGradientOffsets(Float.NaN, 100f, com.ipdial.ui.theme.LIQUID_GLASS_ANGLE_2_DEG),
+            com.ipdial.ui.theme.angledLinearGradientOffsets(200f, 80f, com.ipdial.ui.theme.LIQUID_GLASS_ANGLE_1_DEG)
+        )
+        pairs.forEach { (start, end) ->
+            org.junit.Assert.assertNotEquals(start, end)
+            assertTrue(start.x.isFinite() && start.y.isFinite())
+            assertTrue(end.x.isFinite() && end.y.isFinite())
+        }
     }
 }

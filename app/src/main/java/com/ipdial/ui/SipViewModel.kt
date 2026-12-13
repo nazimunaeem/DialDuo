@@ -2025,12 +2025,16 @@ class SipViewModel @JvmOverloads constructor(
 
                 val started = SipEngine.makeCall(account.id, finalUri, resolvedName)
                 if (!started) {
-                    if (SipEngine.callSession.value == null) {
+                    val activeAfter = SipEngine.callSession.value
+                    val liveSessionExists = activeAfter != null &&
+                        activeAfter.state != com.ipdial.data.model.CallState.DISCONNECTED &&
+                        activeAfter.state != com.ipdial.data.model.CallState.IDLE
+                    if (!liveSessionExists) {
                         com.ipdial.service.CallPresentationTracker.onCallEndedCleanup()
-                    }
-                    val msg = account.regStatusText.ifBlank { "Unable to place call — account not ready" }
-                    withContext(Dispatchers.Main) {
-                        Toast.makeText(app, msg, Toast.LENGTH_SHORT).show()
+                        val msg = account.regStatusText.ifBlank { "Unable to place call — account not ready" }
+                        withContext(Dispatchers.Main) {
+                            Toast.makeText(app, msg, Toast.LENGTH_SHORT).show()
+                        }
                     }
                 }
             } catch (ce: kotlinx.coroutines.CancellationException) {

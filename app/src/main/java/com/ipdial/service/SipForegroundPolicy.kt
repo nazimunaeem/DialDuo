@@ -77,6 +77,38 @@ object SipForegroundPolicy {
         return null
     }
 
+    /**
+     * Ordered list of fallback FGS types if the primary bitmask is blocked by
+     * Android 14+ background, permission, or default-dialer eligibility constraints.
+     */
+    fun resolveFallbackForegroundServiceTypes(mode: ForegroundMode, sdkInt: Int): List<Int> {
+        if (sdkInt < 29) return emptyList()
+        val primary = resolveForegroundServiceType(mode, sdkInt)
+        val candidates = when (mode) {
+            ForegroundMode.IDLE -> if (sdkInt >= 34) listOf(FGS_TYPE_DATA_SYNC) else emptyList()
+            ForegroundMode.INCOMING_RINGING -> if (sdkInt >= 34) {
+                listOf(FGS_TYPE_SPECIAL_USE, FGS_TYPE_DATA_SYNC)
+            } else {
+                listOf(FGS_TYPE_DATA_SYNC)
+            }
+            ForegroundMode.ACTIVE_CALL -> when {
+                sdkInt >= 34 -> listOf(
+                    FGS_TYPE_PHONE_CALL,
+                    FGS_TYPE_MICROPHONE,
+                    FGS_TYPE_SPECIAL_USE,
+                    FGS_TYPE_DATA_SYNC
+                )
+                sdkInt >= 30 -> listOf(
+                    FGS_TYPE_PHONE_CALL,
+                    FGS_TYPE_MICROPHONE,
+                    FGS_TYPE_DATA_SYNC
+                )
+                else -> listOf(FGS_TYPE_DATA_SYNC)
+            }
+        }
+        return candidates.filter { it != primary }.distinct()
+    }
+
     fun shouldAcquireCallWifiLock(session: CallSession?): Boolean {
         if (session == null || session.transport == CallTransport.SIM) return false
         return session.state != CallState.DISCONNECTED && session.state != CallState.IDLE

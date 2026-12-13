@@ -11,6 +11,12 @@ class SipConnectionService : ConnectionService() {
     }
     private val serviceScope = CoroutineScope(Dispatchers.IO + SupervisorJob() + serviceExceptionHandler)
 
+    internal enum class IncomingConnectionDecision {
+        ATTACH_NEW,
+        CANCEL_DUPLICATE,
+        CANCEL_INACTIVE
+    }
+
     companion object {
         private const val TAG = "SipConnectionService"
         private val activeConnections = java.util.concurrent.ConcurrentHashMap<Int, SipConnection>()
@@ -31,6 +37,16 @@ class SipConnectionService : ConnectionService() {
             } else {
                 android.os.Handler(android.os.Looper.getMainLooper()).post(block)
             }
+        }
+
+        internal fun evaluateIncomingConnectionRequest(
+            callId: Int,
+            hasActiveCall: Boolean,
+            hasExistingConnection: Boolean
+        ): IncomingConnectionDecision = when {
+            callId < 0 || !hasActiveCall -> IncomingConnectionDecision.CANCEL_INACTIVE
+            hasExistingConnection -> IncomingConnectionDecision.CANCEL_DUPLICATE
+            else -> IncomingConnectionDecision.ATTACH_NEW
         }
 
         internal fun shouldAttachOutgoingSession(
@@ -201,6 +217,13 @@ class SipConnectionService : ConnectionService() {
         Log.d(TAG, "Attempting outgoing call: accountId=$accountId, number=$number")
         com.ipdial.util.SipLogger.log(TAG, "Attempting outgoing call via ConnectionService: accountId=$accountId, number=$number")
 
+        if (accountId.isNullOrBlank() || number.isNullOrBlank()) {
+            Log.e(TAG, "Cannot start call: accountId or number is null/blank")
+            com.ipdial.util.SipLogger.log(TAG, "Cannot start call: accountId or number is null/blank (accountId=$accountId, number=$number)")
+            safelyDestroyConnection(connection, DisconnectCause.ERROR)
+            return Connection.createFailedConnection(DisconnectCause(DisconnectCause.ERROR))
+        }
+
         // GUARD: If an active call session already exists (placed via direct
         // SipEngine.makeCall when the Telecom fallback fired), do NOT place a
         // duplicate INVITE. Register this Telecom connection to the existing session
@@ -226,114 +249,121 @@ class SipConnectionService : ConnectionService() {
             } else {
                 // callId still -1 (INVITE in flight from direct fallback): wait briefly for
                 // the real callId rather than discarding the Telecom Connection.
-                serviceScope.launch {
-                    var attached = false
-                    repeat(60) {
-                        val cur = SipEngine.callSession.value
-                        if (cur == null || cur.state == com.ipdial.data.model.CallState.DISCONNECTED) {
-                            return@repeat
-                        }
-                        if (cur.callId >= 0) {
-                            withContext(Dispatchers.Main) {
-                                if (!connection.isDestroyed) {
-                                    connection.callId = cur.callId
-                                    registerConnection(cur.callId, connection)
-                                    try {
-                                        when (cur.state) {
-                                            com.ipdial.data.model.CallState.CONFIRMED -> connection.setActive()
-                                            com.ipdial.data.model.CallState.EARLY -> connection.setRinging()
-                                            else -> connection.setDialing()
-                                        }
-                                    } catch (e: Throwable) {
-                                        Log.w(TAG, "onCreateOutgoingConnection: async state sync failed: ${e.message}")
-                                    }
-                                }
-                            }
-                            attached = true
-                            return@launch
-                        }
-                        delay(50)
-                    }
-                    if (!attached) {
-                        withContext(Dispatchers.Main) {
-                            safelyDestroyConnection(connection, DisconnectCause.CANCELED)
-                        }
-                    }
-                }
+                attachToInFlightOutgoingSession(connection)
             }
             return connection
         }
 
-        if (!accountId.isNullOrBlank() && !number.isNullOrBlank()) {
-            serviceScope.launch {
-                val success = try {
-                    SipEngine.makeCall(accountId, number, callerName)
-                } catch (e: Throwable) {
-                    Log.e(TAG, "SipEngine.makeCall threw in ConnectionService: ${e.message}", e)
-                    false
-                }
-                withContext(Dispatchers.Main) {
-                    if (connection.isDestroyed) return@withContext
-                    if (success) {
-                        val session = SipEngine.callSession.value
-                        if (shouldAttachOutgoingSession(session, session != null && SipEngine.hasActiveCall(session.callId))) {
-                            val activeSession = session!!
-                            connection.callId = activeSession.callId
-                            registerConnection(activeSession.callId, connection)
-                            try {
-                                when (activeSession.state) {
-                                    com.ipdial.data.model.CallState.CONFIRMED -> connection.setActive()
-                                    com.ipdial.data.model.CallState.EARLY -> connection.setRinging()
-                                    else -> connection.setDialing()
-                                }
-                            } catch (e: Throwable) {
-                                Log.w(TAG, "onCreateOutgoingConnection: setDialing/state failed: ${e.message}")
+        serviceScope.launch {
+            val success = try {
+                SipEngine.makeCall(accountId, number, callerName)
+            } catch (e: Throwable) {
+                Log.e(TAG, "SipEngine.makeCall threw in ConnectionService: ${e.message}", e)
+                false
+            }
+            withContext(Dispatchers.Main) {
+                if (connection.isDestroyed) return@withContext
+                if (success) {
+                    val session = SipEngine.callSession.value
+                    if (shouldAttachOutgoingSession(session, session != null && SipEngine.hasActiveCall(session.callId))) {
+                        val activeSession = session!!
+                        connection.callId = activeSession.callId
+                        registerConnection(activeSession.callId, connection)
+                        try {
+                            when (activeSession.state) {
+                                com.ipdial.data.model.CallState.CONFIRMED -> connection.setActive()
+                                com.ipdial.data.model.CallState.EARLY -> connection.setRinging()
+                                else -> connection.setDialing()
                             }
-                            com.ipdial.util.SipLogger.log(TAG, "Connection registered successfully with callId=${activeSession.callId}")
-                        } else {
-                            Log.e(TAG, "SipEngine.makeCall succeeded but callSession unavailable (callId=${session?.callId})")
-                            com.ipdial.util.SipLogger.log(TAG, "SipEngine.makeCall succeeded but callSession unavailable (callId=${session?.callId})")
-                            safelyDestroyConnection(connection, DisconnectCause.ERROR)
+                        } catch (e: Throwable) {
+                            Log.w(TAG, "onCreateOutgoingConnection: setDialing/state failed: ${e.message}")
                         }
+                        com.ipdial.util.SipLogger.log(TAG, "Connection registered successfully with callId=${activeSession.callId}")
                     } else {
-                        val sessionNow = SipEngine.callSession.value
-                        if (shouldAttachOutgoingSession(sessionNow, sessionNow != null && SipEngine.hasActiveCall(sessionNow.callId))) {
-                            val activeNow = sessionNow!!
-                            Log.d(TAG, "makeCall blocked by active session, linking connection to existing callId=${activeNow.callId}")
-                            com.ipdial.util.SipLogger.log(TAG, "makeCall blocked by active session, linking connection to existing callId=${activeNow.callId}")
-                            connection.callId = activeNow.callId
-                            registerConnection(activeNow.callId, connection)
-                            try {
-                                when (activeNow.state) {
-                                    com.ipdial.data.model.CallState.CONFIRMED -> connection.setActive()
-                                    com.ipdial.data.model.CallState.EARLY -> connection.setRinging()
-                                    else -> connection.setDialing()
-                                }
-                            } catch (e: Throwable) {
-                                Log.w(TAG, "onCreateOutgoingConnection: link state sync failed: ${e.message}")
+                        Log.e(TAG, "SipEngine.makeCall succeeded but callSession unavailable (callId=${session?.callId})")
+                        com.ipdial.util.SipLogger.log(TAG, "SipEngine.makeCall succeeded but callSession unavailable (callId=${session?.callId})")
+                        safelyDestroyConnection(connection, DisconnectCause.ERROR)
+                    }
+                } else {
+                    val sessionNow = SipEngine.callSession.value
+                    if (shouldAttachOutgoingSession(sessionNow, sessionNow != null && SipEngine.hasActiveCall(sessionNow.callId))) {
+                        val activeNow = sessionNow!!
+                        Log.d(TAG, "makeCall blocked by active session, linking connection to existing callId=${activeNow.callId}")
+                        com.ipdial.util.SipLogger.log(TAG, "makeCall blocked by active session, linking connection to existing callId=${activeNow.callId}")
+                        connection.callId = activeNow.callId
+                        registerConnection(activeNow.callId, connection)
+                        try {
+                            when (activeNow.state) {
+                                com.ipdial.data.model.CallState.CONFIRMED -> connection.setActive()
+                                com.ipdial.data.model.CallState.EARLY -> connection.setRinging()
+                                else -> connection.setDialing()
                             }
-                        } else {
-                            Log.e(TAG, "SipEngine.makeCall failed")
-                            com.ipdial.util.SipLogger.log(TAG, "SipEngine.makeCall failed")
-                            try {
-                                android.widget.Toast.makeText(
-                                    applicationContext,
-                                    "Unable to place call — account not ready",
-                                    android.widget.Toast.LENGTH_SHORT
-                                ).show()
-                            } catch (_: Throwable) {}
-                            safelyDestroyConnection(connection, DisconnectCause.ERROR)
+                        } catch (e: Throwable) {
+                            Log.w(TAG, "onCreateOutgoingConnection: link state sync failed: ${e.message}")
                         }
+                    } else if (sessionNow != null && sessionNow.callId < 0 &&
+                        sessionNow.state != com.ipdial.data.model.CallState.DISCONNECTED &&
+                        sessionNow.state != com.ipdial.data.model.CallState.IDLE
+                    ) {
+                        Log.d(TAG, "makeCall blocked by in-flight outgoing session (callId=${sessionNow.callId}), waiting to attach Telecom connection")
+                        attachToInFlightOutgoingSession(connection)
+                    } else {
+                        Log.e(TAG, "SipEngine.makeCall failed")
+                        com.ipdial.util.SipLogger.log(TAG, "SipEngine.makeCall failed")
+                        try {
+                            android.widget.Toast.makeText(
+                                applicationContext,
+                                "Unable to place call — account not ready",
+                                android.widget.Toast.LENGTH_SHORT
+                            ).show()
+                        } catch (_: Throwable) {}
+                        safelyDestroyConnection(connection, DisconnectCause.ERROR)
                     }
                 }
             }
-        } else {
-            Log.e(TAG, "Cannot start call: accountId or number is null/blank")
-            com.ipdial.util.SipLogger.log(TAG, "Cannot start call: accountId or number is null/blank (accountId=$accountId, number=$number)")
-            safelyDestroyConnection(connection, DisconnectCause.ERROR)
         }
 
         return connection
+    }
+
+    private fun attachToInFlightOutgoingSession(connection: SipConnection) {
+        serviceScope.launch {
+            var attached = false
+            repeat(60) {
+                val cur = SipEngine.callSession.value
+                if (cur == null ||
+                    cur.state == com.ipdial.data.model.CallState.DISCONNECTED ||
+                    cur.state == com.ipdial.data.model.CallState.IDLE
+                ) {
+                    return@repeat
+                }
+                if (cur.callId >= 0) {
+                    withContext(Dispatchers.Main) {
+                        if (!connection.isDestroyed) {
+                            connection.callId = cur.callId
+                            registerConnection(cur.callId, connection)
+                            try {
+                                when (cur.state) {
+                                    com.ipdial.data.model.CallState.CONFIRMED -> connection.setActive()
+                                    com.ipdial.data.model.CallState.EARLY -> connection.setRinging()
+                                    else -> connection.setDialing()
+                                }
+                            } catch (e: Throwable) {
+                                Log.w(TAG, "attachToInFlightOutgoingSession: async state sync failed: ${e.message}")
+                            }
+                        }
+                    }
+                    attached = true
+                    return@launch
+                }
+                delay(50)
+            }
+            if (!attached) {
+                withContext(Dispatchers.Main) {
+                    safelyDestroyConnection(connection, DisconnectCause.CANCELED)
+                }
+            }
+        }
     }
 
     private fun safelyDestroyConnection(connection: SipConnection, causeCode: Int) {
@@ -357,12 +387,40 @@ class SipConnectionService : ConnectionService() {
     ): Connection {
         Log.d(TAG, "onCreateIncomingConnection from Telecom framework")
         com.ipdial.util.SipLogger.log(TAG, "onCreateIncomingConnection called by Telecom framework")
-        val connection = SipConnection(applicationContext)
         try {
+            val incomingExtras = request?.extras?.getBundle(TelecomManager.EXTRA_INCOMING_CALL_EXTRAS)
+            val requestedCallId = incomingExtras?.getInt("com.ipdial.EXTRA_CALL_ID", -1) ?: -1
+            val resolvedCallId = if (requestedCallId != -1) {
+                requestedCallId
+            } else {
+                SipEngine.callSession.value
+                    ?.takeIf { it.callId >= 0 && SipEngine.hasActiveCall(it.callId) }
+                    ?.callId
+                    ?: -1
+            }
+
+            val hasActive = resolvedCallId >= 0 && SipEngine.hasActiveCall(resolvedCallId)
+            val existing = if (resolvedCallId >= 0) activeConnections[resolvedCallId] else null
+            when (evaluateIncomingConnectionRequest(
+                callId = resolvedCallId,
+                hasActiveCall = hasActive,
+                hasExistingConnection = existing != null && !existing.isDestroyed
+            )) {
+                IncomingConnectionDecision.CANCEL_INACTIVE -> {
+                    Log.w(TAG, "onCreateIncomingConnection: REJECTING ghost/ended incoming callId=$requestedCallId")
+                    com.ipdial.util.SipLogger.log(TAG, "onCreateIncomingConnection: rejecting ghost incoming callId=$requestedCallId")
+                    return Connection.createCanceledConnection()
+                }
+                IncomingConnectionDecision.CANCEL_DUPLICATE -> {
+                    Log.d(TAG, "onCreateIncomingConnection: ignoring duplicate Telecom request for already-tracked callId=$resolvedCallId")
+                    return Connection.createCanceledConnection()
+                }
+                IncomingConnectionDecision.ATTACH_NEW -> Unit
+            }
+
+            val connection = SipConnection(applicationContext)
             request?.address?.let { connection.setAddress(it, TelecomManager.PRESENTATION_ALLOWED) }
 
-            // Set caller display name from extras if available
-            val incomingExtras = request?.extras?.getBundle(TelecomManager.EXTRA_INCOMING_CALL_EXTRAS)
             val name = incomingExtras?.getString("com.ipdial.EXTRA_CALLER_NAME")
             if (!name.isNullOrBlank()) {
                 connection.setCallerDisplayName(name, TelecomManager.PRESENTATION_ALLOWED)
@@ -372,57 +430,15 @@ class SipConnectionService : ConnectionService() {
             connection.connectionProperties = Connection.PROPERTY_SELF_MANAGED
             connection.setInitializing()
             connection.setRinging()
-
-            // Try to get callId from extras first, fall back to session
-            val callId = incomingExtras?.getInt("com.ipdial.EXTRA_CALL_ID", -1) ?: -1
-            if (callId != -1) {
-                // Reject a re-delivered / ghost incoming connection for a call that is no
-                // longer active in SipEngine. This happens when a self-managed ACTIVE
-                // connection's destroy() re-enters the framework and it re-emits the call.
-                // If the call already ended (remote BYE / local hangup), do NOT reuse or
-                // register it — otherwise the in-app CallScreen can be resurrected.
-                if (!SipEngine.hasActiveCall(callId)) {
-                    Log.w(TAG, "onCreateIncomingConnection: REJECTING ghost/late incoming for ended callId=$callId (not in SipEngine.callMap)")
-                    com.ipdial.util.SipLogger.log(TAG, "onCreateIncomingConnection: rejecting ghost incoming callId=$callId (call already ended)")
-                    safelyDestroyConnection(connection, DisconnectCause.CANCELED)
-                    return connection
-                }
-                // If a connection for this callId already exists, reuse it rather than
-                // creating a duplicate that could resurrect the UI after remote hang-up.
-                val existing = activeConnections[callId]
-                if (existing != null && !existing.isDestroyed) {
-                    Log.d(TAG, "onCreateIncomingConnection: reusing existing connection for callId=$callId")
-                    return existing
-                }
-                connection.callId = callId
-                registerConnection(callId, connection)
-                Log.d(TAG, "Incoming Connection registered with callId=$callId (from extras)")
-                com.ipdial.util.SipLogger.log(TAG, "Incoming Connection registered with callId=$callId (from extras)")
-            } else {
-                // Fallback: only bind if there is a live incoming SIP call matching session.callId
-                val liveSession = SipEngine.callSession.value?.takeIf {
-                    it.callId >= 0 && SipEngine.hasActiveCall(it.callId)
-                }
-                if (liveSession != null) {
-                    val existing = activeConnections[liveSession.callId]
-                    if (existing != null && !existing.isDestroyed) {
-                        return existing
-                    }
-                    connection.callId = liveSession.callId
-                    registerConnection(liveSession.callId, connection)
-                    Log.d(TAG, "Incoming Connection registered with callId=${liveSession.callId} (from session)")
-                    com.ipdial.util.SipLogger.log(TAG, "Incoming Connection registered with callId=${liveSession.callId} (from session)")
-                } else {
-                    Log.w(TAG, "onCreateIncomingConnection: No active SIP call matching incoming request — rejecting")
-                    safelyDestroyConnection(connection, DisconnectCause.CANCELED)
-                }
-            }
+            connection.callId = resolvedCallId
+            registerConnection(resolvedCallId, connection)
+            Log.d(TAG, "Incoming Connection registered with callId=$resolvedCallId")
+            com.ipdial.util.SipLogger.log(TAG, "Incoming Connection registered with callId=$resolvedCallId")
+            return connection
         } catch (t: Throwable) {
             Log.e(TAG, "onCreateIncomingConnection failed: ${t.message}", t)
-            safelyDestroyConnection(connection, DisconnectCause.ERROR)
+            return Connection.createFailedConnection(DisconnectCause(DisconnectCause.ERROR))
         }
-
-        return connection
     }
 }
 
@@ -450,8 +466,10 @@ class SipConnection(private val appContext: android.content.Context) : Connectio
         com.ipdial.util.SipLogger.log("SipConnection", "onShowIncomingCallUi called for callId=$callId")
         try {
             if (isDestroyed || callId == -1 || !SipEngine.hasActiveCall(callId)) return
-            val session = SipEngine.callSession.value ?: return
-            if (session.callId != callId || session.state == com.ipdial.data.model.CallState.DISCONNECTED) return
+            val session = SipEngine.sipLegs[callId]
+                ?: SipEngine.callSession.value?.takeIf { it.callId == callId }
+                ?: return
+            if (session.state == com.ipdial.data.model.CallState.DISCONNECTED) return
             if (IncomingCallPresentationHelper.shouldPresentIncomingOverLockScreen(com.ipdial.AppState.isForeground, appContext)) {
                 showIncomingCallNotificationStatic(appContext, session.remoteDisplayName, callId)
             }

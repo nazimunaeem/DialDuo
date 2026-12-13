@@ -2457,23 +2457,28 @@ class SipService : Service() {
         try {
             val promoted = syncForegroundNotificationAndType(SipEngine.callSession.value, force = true)
             if (!promoted) {
-                Log.e("SipService", "Unable to promote SIP service to foreground cleanly; stopping self")
+                if (isForegroundRunning) {
+                    Log.w("SipService", "Unable to re-promote SIP foreground service type; keeping existing foreground service alive")
+                } else {
+                    Log.e("SipService", "Unable to promote SIP service to foreground cleanly; stopping self")
+                    try {
+                        stopForeground(STOP_FOREGROUND_REMOVE)
+                    } catch (_: Throwable) {
+                    }
+                    stopSelf()
+                }
+            }
+        } catch (e: Throwable) {
+            Log.e("SipService", "startServiceForeground failed", e)
+            if (!isForegroundRunning) {
+                // Never stay alive as an unpromoted service started via startForegroundService(),
+                // or Android would throw ForegroundServiceDidNotStartInTimeException.
                 try {
                     stopForeground(STOP_FOREGROUND_REMOVE)
                 } catch (_: Throwable) {
                 }
                 stopSelf()
             }
-        } catch (e: Throwable) {
-            Log.e("SipService", "startServiceForeground failed", e)
-            // Never stay alive as a service started via startForegroundService()
-            // without having promoted itself to foreground. The system would kill
-            // the whole process anyway via ForegroundServiceDidNotStartInTimeException.
-            try {
-                stopForeground(STOP_FOREGROUND_REMOVE)
-            } catch (_: Throwable) {
-            }
-            stopSelf()
         }
     }
 
@@ -2484,7 +2489,7 @@ class SipService : Service() {
         val mode = SipForegroundPolicy.resolveForegroundMode(session)
         val notifId = SipForegroundPolicy.resolveForegroundNotificationId(mode)
         val primaryType = SipForegroundPolicy.resolveForegroundServiceType(mode, Build.VERSION.SDK_INT)
-        val fallbackType = SipForegroundPolicy.resolveFallbackForegroundServiceType(mode, Build.VERSION.SDK_INT)
+        val fallbackTypes = SipForegroundPolicy.resolveFallbackForegroundServiceTypes(mode, Build.VERSION.SDK_INT)
         val balanceSummary = latestBalanceSummary
         val confState = if (session != null) {
             if (session.transport == com.ipdial.data.model.CallTransport.SIM) {
@@ -2528,7 +2533,7 @@ class SipService : Service() {
 
         val previousMode = lastForegroundMode
         val promoted = startForegroundCompat(notification, primaryType, notifId)
-            || (fallbackType != null && startForegroundCompat(notification, fallbackType, notifId))
+            || fallbackTypes.any { startForegroundCompat(notification, it, notifId) }
             || (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE && try {
                 startForeground(notifId, notification)
                 true
@@ -2551,6 +2556,10 @@ class SipService : Service() {
                 }
             }
             return true
+        }
+
+        if (isForegroundRunning) {
+            try { nm?.notify(notifId, notification) } catch (_: Throwable) {}
         }
 
         // If transitioning out of an active call and FGS type downgrade was blocked in background,
