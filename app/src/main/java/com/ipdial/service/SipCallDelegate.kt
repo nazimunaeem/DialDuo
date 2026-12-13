@@ -34,10 +34,13 @@ class SipCallDelegate(
     private val onBalanceDetected: (String, MizuParsedBalance) -> Unit = { _, _ -> }
 ) : Call(acct, callId) {
 
+    @Volatile
     private var _isDeleteScheduled = false
     private var ecEnforcedForCallId = -1
     private var mediaDumpScheduled = false
     private var audioWatchdogActive = false
+
+    internal fun hasScheduledNativeDelete(): Boolean = _isDeleteScheduled
     // Last codec detected for this call — used to avoid redundant state updates.
     private var detectedCodec: String? = null
 
@@ -163,6 +166,9 @@ class SipCallDelegate(
                 _callSession.value = null
             }
             return
+        }
+        if (currentCallId >= 0) {
+            SipEngine.promotePendingOutgoingCallIfNeeded(currentCallId, this)
         }
         @Suppress("DEPRECATION")
         val threadInfo = "${Thread.currentThread().name}[${Thread.currentThread().id}]"
@@ -429,6 +435,7 @@ class SipCallDelegate(
             inspectSipEventForBalance(try { prm.e } catch (_: Throwable) { null }, MizuBalanceSource.SIP_INFO)
             val currentCallId = try { getId() } catch (_: Throwable) { -1 }
             if (currentCallId != -1) {
+                SipEngine.promotePendingOutgoingCallIfNeeded(currentCallId, this)
                 val callInfo = try { info } catch (_: Throwable) { null }
                 if (callInfo == null || callInfo.state == pjsip_inv_state.PJSIP_INV_STATE_DISCONNECTED || callInfo.state == pjsip_inv_state.PJSIP_INV_STATE_NULL) {
                     val hasLeg = SipEngine.sipLegs.containsKey(currentCallId) || callMap.containsKey(currentCallId)
@@ -476,6 +483,9 @@ class SipCallDelegate(
         // single PjsipThread so the native SIP worker thread never deadlocks with
         // app-side pjsua2 operations.
         val currentCallId = try { getId() } catch (_: Throwable) { -1 }
+        if (currentCallId >= 0) {
+            SipEngine.promotePendingOutgoingCallIfNeeded(currentCallId, this)
+        }
         try {
             if (audioManager.mode != AudioManager.MODE_IN_COMMUNICATION) {
                 audioManager.mode = AudioManager.MODE_IN_COMMUNICATION

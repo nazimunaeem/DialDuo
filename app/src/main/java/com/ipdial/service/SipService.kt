@@ -16,6 +16,8 @@ import com.ipdial.data.model.CallDirection
 import com.ipdial.data.model.CallState
 import com.ipdial.data.model.RegStatus
 import com.ipdial.data.repository.AccountRepository
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -261,7 +263,10 @@ class SipService : Service() {
         }
     }
 
-    private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+    private val scopeExceptionHandler = CoroutineExceptionHandler { _, throwable ->
+        Log.e("SipService", "Uncaught coroutine exception in SipService: ${throwable.message}", throwable)
+    }
+    private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob() + scopeExceptionHandler)
     private var deferForegroundJob: kotlinx.coroutines.Job? = null
     private val engineReady = kotlinx.coroutines.CompletableDeferred<Unit>()
     @Volatile private var engineGeneration: Long = 0L
@@ -514,21 +519,29 @@ class SipService : Service() {
         }
 
         SipEngine.onOutgoingCallStarted = { session ->
-            CallPresentationTracker.onCallStarted(session, com.ipdial.AppState.isMainActivityActive)
-            // Keep the final-state observer's fallback populated even if a very
-            // fast failure conflates CALLING before its collector runs.
-            lastSession = session
-            lastWasHdAudio = CallAudioQualityHelper.isSessionHdAudio(session)
-            val entry = com.ipdial.data.model.CallLogEntry(
-                id = session.callLogId,
-                accountId = session.accountId,
-                remoteUri = session.remoteUri,
-                remoteDisplayName = session.remoteDisplayName,
-                direction = CallDirection.OUTGOING,
-                timestampMs = session.startedAtMs
-            )
-            scope.launch(Dispatchers.IO) {
-                com.ipdial.data.repository.CallLogRepository.getInstance(applicationContext).insert(entry)
+            try {
+                CallPresentationTracker.onCallStarted(session, com.ipdial.AppState.isMainActivityActive)
+                // Keep the final-state observer's fallback populated even if a very
+                // fast failure conflates CALLING before its collector runs.
+                lastSession = session
+                lastWasHdAudio = CallAudioQualityHelper.isSessionHdAudio(session)
+                val entry = com.ipdial.data.model.CallLogEntry(
+                    id = session.callLogId,
+                    accountId = session.accountId,
+                    remoteUri = session.remoteUri,
+                    remoteDisplayName = session.remoteDisplayName,
+                    direction = CallDirection.OUTGOING,
+                    timestampMs = session.startedAtMs
+                )
+                scope.launch(Dispatchers.IO) {
+                    try {
+                        com.ipdial.data.repository.CallLogRepository.getInstance(applicationContext).insert(entry)
+                    } catch (e: Throwable) {
+                        Log.w("SipService", "Failed to persist outgoing call log: ${e.message}")
+                    }
+                }
+            } catch (e: Throwable) {
+                Log.w("SipService", "onOutgoingCallStarted handler failed: ${e.message}")
             }
         }
 
@@ -2000,250 +2013,268 @@ class SipService : Service() {
     private fun observeCallState() {
         scope.launch {
             SipEngine.sipConferenceState.collect {
-                val current = SipEngine.callSession.value
-                if (current != null && current.state != CallState.DISCONNECTED && current.state != CallState.IDLE) {
-                    syncForegroundNotificationAndType(current)
+                try {
+                    val current = SipEngine.callSession.value
+                    if (current != null && current.state != CallState.DISCONNECTED && current.state != CallState.IDLE) {
+                        syncForegroundNotificationAndType(current)
+                    }
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (t: Throwable) {
+                    Log.e("SipService", "sipConferenceState observer error: ${t.message}", t)
                 }
             }
         }
         scope.launch {
             SipEngine.confirmedAudioRoute.collect {
-                val current = SipEngine.callSession.value
-                if (current != null && current.state != CallState.DISCONNECTED && current.state != CallState.IDLE) {
-                    updateSipProximityWakeLock(current)
+                try {
+                    val current = SipEngine.callSession.value
+                    if (current != null && current.state != CallState.DISCONNECTED && current.state != CallState.IDLE) {
+                        updateSipProximityWakeLock(current)
+                    }
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (t: Throwable) {
+                    Log.e("SipService", "confirmedAudioRoute observer error: ${t.message}", t)
                 }
             }
         }
         scope.launch {
             SipEngine.callSession.collect { session ->
-                if (session == null) {
-                    val sessionToLog = lastSession
-                    if (sessionToLog != null) {
-                        val duration = if (callStartTime > 0) (System.currentTimeMillis() - callStartTime) / 1000 else 0L
-                        // D5: pull the final SIP disconnect code/reason from SipEngine's
-                        // side-channel (StateFlow conflates the DISCONNECTED value for
-                        // slow collectors, so we cannot rely on the session alone).
-                        val pendingDisconnect = SipEngine.consumeDisconnectInfo()
-                        val disconnectCode = sessionToLog.disconnectCode ?: pendingDisconnect?.first
-                        val disconnectReason = sessionToLog.disconnectReason ?: pendingDisconnect?.second
-                        Log.d("SipService", "Call ended: code=$disconnectCode reason=$disconnectReason (via session=${sessionToLog.disconnectCode}/${sessionToLog.disconnectReason}, sideChannel=${pendingDisconnect})")
-                        val entry = com.ipdial.data.model.CallLogEntry(
-                            id = sessionToLog.callLogId,
-                            accountId = sessionToLog.accountId,
-                            remoteUri = sessionToLog.remoteUri,
-                            remoteDisplayName = sessionToLog.remoteDisplayName,
-                            direction = sessionToLog.direction,
-                            timestampMs = sessionToLog.startedAtMs,
-                            durationSeconds = duration,
-                            missed = !lastWasConfirmed && sessionToLog.direction == CallDirection.INCOMING,
-                            disconnectCode = disconnectCode,
-                            disconnectReason = disconnectReason,
-                            isHdAudio = lastWasHdAudio || CallAudioQualityHelper.isSessionHdAudio(sessionToLog)
-                        )
-                        // D5: surface busy/no-answer/rejected as a toast so the user knows why.
-                        if (disconnectCode != null && disconnectCode >= 300) {
-                            val reasonText = buildString {
-                                when (disconnectCode) {
-                                    480 -> append("No Answer")
-                                    486 -> append("Line Busy")
-                                    487 -> append("Request Terminated")
-                                    603 -> append("Call Declined")
-                                    else -> append("Call Failed ($disconnectCode)")
+                try {
+                    if (session == null) {
+                        val sessionToLog = lastSession
+                        if (sessionToLog != null) {
+                            val duration = if (callStartTime > 0) (System.currentTimeMillis() - callStartTime) / 1000 else 0L
+                            // D5: pull the final SIP disconnect code/reason from SipEngine's
+                            // side-channel (StateFlow conflates the DISCONNECTED value for
+                            // slow collectors, so we cannot rely on the session alone).
+                            val pendingDisconnect = SipEngine.consumeDisconnectInfo()
+                            val disconnectCode = sessionToLog.disconnectCode ?: pendingDisconnect?.first
+                            val disconnectReason = sessionToLog.disconnectReason ?: pendingDisconnect?.second
+                            Log.d("SipService", "Call ended: code=$disconnectCode reason=$disconnectReason (via session=${sessionToLog.disconnectCode}/${sessionToLog.disconnectReason}, sideChannel=${pendingDisconnect})")
+                            val entry = com.ipdial.data.model.CallLogEntry(
+                                id = sessionToLog.callLogId,
+                                accountId = sessionToLog.accountId,
+                                remoteUri = sessionToLog.remoteUri,
+                                remoteDisplayName = sessionToLog.remoteDisplayName,
+                                direction = sessionToLog.direction,
+                                timestampMs = sessionToLog.startedAtMs,
+                                durationSeconds = duration,
+                                missed = !lastWasConfirmed && sessionToLog.direction == CallDirection.INCOMING,
+                                disconnectCode = disconnectCode,
+                                disconnectReason = disconnectReason,
+                                isHdAudio = lastWasHdAudio || CallAudioQualityHelper.isSessionHdAudio(sessionToLog)
+                            )
+                            // D5: surface busy/no-answer/rejected as a toast so the user knows why.
+                            if (disconnectCode != null && disconnectCode >= 300) {
+                                val reasonText = buildString {
+                                    when (disconnectCode) {
+                                        480 -> append("No Answer")
+                                        486 -> append("Line Busy")
+                                        487 -> append("Request Terminated")
+                                        603 -> append("Call Declined")
+                                        else -> append("Call Failed ($disconnectCode)")
+                                    }
+                                    if (!disconnectReason.isNullOrBlank() && disconnectCode != 480 && disconnectCode != 487) {
+                                        append(" — ").append(disconnectReason)
+                                    }
                                 }
-                                if (!disconnectReason.isNullOrBlank() && disconnectCode != 480 && disconnectCode != 487) {
-                                    append(" — ").append(disconnectReason)
+                                withContext(Dispatchers.Main) {
+                                    android.widget.Toast.makeText(applicationContext, reasonText, android.widget.Toast.LENGTH_SHORT).show()
                                 }
                             }
-                            withContext(Dispatchers.Main) {
-                                android.widget.Toast.makeText(applicationContext, reasonText, android.widget.Toast.LENGTH_SHORT).show()
+                            if (sessionToLog.callId == SipEngine.mediaFailureToastShownFor) {
+                                SipEngine.mediaFailureToastShownFor = -1
+                                withContext(Dispatchers.Main) {
+                                    android.widget.Toast.makeText(
+                                        applicationContext,
+                                        "Call failed — network issue, please try again",
+                                        android.widget.Toast.LENGTH_LONG
+                                    ).show()
+                                }
+                            }
+                            // Use the service scope so the write is tied to the service lifecycle
+                            scope.launch(Dispatchers.IO) {
+                                try {
+                                    com.ipdial.data.repository.CallLogRepository.getInstance(applicationContext).insert(entry)
+                                } catch (e: Throwable) {
+                                    Log.w("SipService", "CallLog insert failed: ${e.message}")
+                                }
+                            }
+                            if (entry.missed) {
+                                showMissedCallNotification(this@SipService, sessionToLog.remoteDisplayName, sessionToLog.remoteUri)
                             }
                         }
-                        // Task 7 — TURN/media failure graceful degradation: if the call
-                        // was torn down because its media transport errored (ICE/TURN
-                        // allocation failure, relay quota exhausted, UDP blocked), show
-                        // a clear user-visible message rather than letting the call
-                        // screen just vanish / silently fail. Only set for calls that
-                        // actually needed the relay — direct calls never hit this.
-                        if (sessionToLog.callId == SipEngine.mediaFailureToastShownFor) {
-                            SipEngine.mediaFailureToastShownFor = -1
-                            withContext(Dispatchers.Main) {
-                                android.widget.Toast.makeText(
-                                    applicationContext,
-                                    "Call failed — network issue, please try again",
-                                    android.widget.Toast.LENGTH_LONG
-                                ).show()
+                        try { ringtonePlayer.stopRingtone() } catch (_: Throwable) {}
+                        SipEngine.setPreferredAudioRoute(null)
+                        SipEngine.setConfirmedAudioRoute(null)
+                        audioRouter.restoreAudio()
+
+                        stopCallWakeLockRenewal()
+                        wakeLockManager.releaseCallWakeLocks()
+                        cancelSipIncomingNotification(this@SipService)
+                        if (sessionToLog != null) {
+                            CallPresentationTracker.onCallEndedCleanup(CallPresentationTracker.callKeyFor(sessionToLog))
+                            SipConnectionService.disconnectCall(sessionToLog.callId)
+                        }
+                        lastWasConfirmed = false
+                        lastWasHdAudio = false
+                        callStartTime = 0
+                        activeCallStartTime = 0L
+                        lastSession = null
+                        autoRecordedCallIds.clear()
+                        activeRecordingOwnerCallId = -1
+                        vibratedForCallId = -1
+                        silencedCallId = -1
+
+                        syncForegroundNotificationAndType(null, force = true)
+                        val postCallAccounts = runCatching { repo.accounts.first() }.getOrDefault(emptyList())
+                        val hasRecoverableNonReg = postCallAccounts.any {
+                            it.isEnabled && it.id !in authFailedAccounts && it.regStatus != RegStatus.REGISTERED
+                        }
+                        if (SipRegistrationPolicy.shouldRecoverAfterCallEnded(transportDirty, hasRecoverableNonReg)) {
+                            scope.launch(Dispatchers.IO) {
+                                delay(350)
+                                checkAndHealRegistrationsNow("call ended")
                             }
                         }
-                        // Use the service scope so the write is tied to the service lifecycle
-                        scope.launch(Dispatchers.IO) {
-                            com.ipdial.data.repository.CallLogRepository.getInstance(applicationContext).insert(entry)
+                    } else {
+                        val stateChanged = session.state != lastSession?.state
+                        val speakerChanged = session.isSpeaker != lastSession?.isSpeaker
+                        if (session.state == CallState.CALLING ||
+                            session.state == CallState.INCOMING ||
+                            session.state == CallState.DISCONNECTED ||
+                            session.state == CallState.IDLE
+                        ) {
+                            autoRecordedCallIds.remove(session.callId)
+                            if (activeRecordingOwnerCallId == session.callId) {
+                                activeRecordingOwnerCallId = -1
+                            }
                         }
-                        if (entry.missed) {
-                            showMissedCallNotification(this@SipService, sessionToLog.remoteDisplayName, sessionToLog.remoteUri)
-                        }
-                    }
-                    ringtonePlayer.stopRingtone()
-                    SipEngine.setPreferredAudioRoute(null)
-                    SipEngine.setConfirmedAudioRoute(null)
-                    audioRouter.restoreAudio()
-
-                    stopCallWakeLockRenewal()
-                    wakeLockManager.releaseCallWakeLocks()
-                    cancelSipIncomingNotification(this@SipService)
-                    if (sessionToLog != null) {
-                        CallPresentationTracker.onCallEndedCleanup(CallPresentationTracker.callKeyFor(sessionToLog))
-                        SipConnectionService.disconnectCall(sessionToLog.callId)
-                    }
-                    lastWasConfirmed = false
-                    lastWasHdAudio = false
-                    callStartTime = 0
-                    activeCallStartTime = 0L
-                    lastSession = null
-                    autoRecordedCallIds.clear()
-                    activeRecordingOwnerCallId = -1
-                    vibratedForCallId = -1
-                    silencedCallId = -1
-
-                    syncForegroundNotificationAndType(null, force = true)
-                    val postCallAccounts = runCatching { repo.accounts.first() }.getOrDefault(emptyList())
-                    val hasRecoverableNonReg = postCallAccounts.any {
-                        it.isEnabled && it.id !in authFailedAccounts && it.regStatus != RegStatus.REGISTERED
-                    }
-                    if (SipRegistrationPolicy.shouldRecoverAfterCallEnded(transportDirty, hasRecoverableNonReg)) {
-                        scope.launch(Dispatchers.IO) {
-                            delay(350)
-                            checkAndHealRegistrationsNow("call ended")
-                        }
-                    }
-                } else {
-                    val stateChanged = session.state != lastSession?.state
-                    val speakerChanged = session.isSpeaker != lastSession?.isSpeaker
-                    if (session.state == CallState.CALLING ||
-                        session.state == CallState.INCOMING ||
-                        session.state == CallState.DISCONNECTED ||
-                        session.state == CallState.IDLE
-                    ) {
-                        autoRecordedCallIds.remove(session.callId)
-                        if (activeRecordingOwnerCallId == session.callId) {
+                        if (!session.isRecording && !session.isRecordingPending) {
                             activeRecordingOwnerCallId = -1
                         }
-                    }
-                    if (!session.isRecording && !session.isRecordingPending) {
-                        activeRecordingOwnerCallId = -1
-                    }
-                    val liveLegIds = SipEngine.sipConferenceState.value.legs.map { it.callId }.toSet()
-                    if (liveLegIds.isNotEmpty()) {
-                        synchronized(autoRecordedCallIds) {
-                            autoRecordedCallIds.retainAll(liveLegIds + session.callId)
+                        val liveLegIds = SipEngine.sipConferenceState.value.legs.map { it.callId }.toSet()
+                        if (liveLegIds.isNotEmpty()) {
+                            synchronized(autoRecordedCallIds) {
+                                autoRecordedCallIds.retainAll(liveLegIds + session.callId)
+                            }
                         }
-                    }
 
-                    lastSession = session
-                    val hostInMain = SipForegroundPolicy.shouldHostCallInMainActivity(
-                        direction = session.direction,
-                        isMainActivityForeground = com.ipdial.AppState.isMainActivityForeground,
-                        isMainActivityActive = com.ipdial.AppState.isMainActivityActive,
-                        isDeviceLockedOrScreenOff = IncomingCallPresentationHelper.isDeviceLockedOrScreenOff(this@SipService)
-                    )
-                    CallPresentationTracker.onCallStarted(session, hostInMain)
-                    if (CallAudioQualityHelper.isSessionHdAudio(session)) {
-                        lastWasHdAudio = true
-                    }
-
-                    audioManager.isMicrophoneMute = session.isMuted
-
-                    when (session.state) {
-                        // INCOMING fires on the PJSIP worker thread while the session is
-                        // created on the app PjsipThread; if those race, the StateFlow
-                        // collector can skip INCOMING (180 is answered immediately, so the
-                        // value lands on EARLY). Handle both as "ringing" for an incoming
-                        // call so the ringtone/wake locks/notification are never skipped.
-                        CallState.INCOMING,
-                        CallState.EARLY -> if (session.direction == CallDirection.INCOMING) {
-                            if (audioManager.mode != AudioManager.MODE_NORMAL) {
-                                audioManager.mode = AudioManager.MODE_NORMAL
-                            }
-                            if (silencedCallId != session.callId) {
-                                ringtonePlayer.playRingtone()
-                            }
-                            wakeLockManager.acquireWakeLockForIncoming()
-                            wakeLockManager.acquireCallWakeLocks(
-                                acquireWifi = SipForegroundPolicy.shouldAcquireCallWifiLock(session)
-                            )
-                            wakeLockManager.releaseProximityWakeLock()
-                            startCallWakeLockRenewal()
-                            syncForegroundNotificationAndType(session)
-                            if (speakerChanged) {
-                                audioRouter.routeAudioToDefault()
-                            }
-                        } else {
-                            applyActiveCallProgress(session, stateChanged, speakerChanged)
+                        lastSession = session
+                        val hostInMain = SipForegroundPolicy.shouldHostCallInMainActivity(
+                            direction = session.direction,
+                            isMainActivityForeground = com.ipdial.AppState.isMainActivityForeground,
+                            isMainActivityActive = com.ipdial.AppState.isMainActivityActive,
+                            isDeviceLockedOrScreenOff = IncomingCallPresentationHelper.isDeviceLockedOrScreenOff(this@SipService)
+                        )
+                        CallPresentationTracker.onCallStarted(session, hostInMain)
+                        if (CallAudioQualityHelper.isSessionHdAudio(session)) {
+                            lastWasHdAudio = true
                         }
-                        CallState.CONFIRMED -> {
-                            syncForegroundNotificationAndType(session)
-                            cancelSipIncomingNotification(this@SipService)
-                            if (audioManager.mode != AudioManager.MODE_IN_COMMUNICATION) {
-                                audioManager.mode = AudioManager.MODE_IN_COMMUNICATION
-                            }
+
+                        try {
                             audioManager.isMicrophoneMute = session.isMuted
-                            if (silencedCallId == session.callId) {
-                                silencedCallId = -1
-                            }
-                            ringtonePlayer.stopRingtone()
+                        } catch (t: Throwable) {
+                            Log.w("SipService", "Failed setting mic mute: ${t.message}")
+                        }
 
-                            if (vibratedForCallId != session.callId && !SipEngine.isDndActive()) {
-                                vibratedForCallId = session.callId
-                                triggerCallConnectVibration()
-                            }
-
-                            if (stateChanged || speakerChanged) {
-                                scope.launch {
-                                    if (stateChanged) delay(300)
+                        when (session.state) {
+                            CallState.INCOMING,
+                            CallState.EARLY -> if (session.direction == CallDirection.INCOMING) {
+                                try {
+                                    if (audioManager.mode != AudioManager.MODE_NORMAL) {
+                                        audioManager.mode = AudioManager.MODE_NORMAL
+                                    }
+                                } catch (t: Throwable) {
+                                    Log.w("SipService", "Failed setting MODE_NORMAL: ${t.message}")
+                                }
+                                if (silencedCallId != session.callId) {
+                                    try { ringtonePlayer.playRingtone() } catch (_: Throwable) {}
+                                }
+                                wakeLockManager.acquireWakeLockForIncoming()
+                                wakeLockManager.acquireCallWakeLocks(
+                                    acquireWifi = SipForegroundPolicy.shouldAcquireCallWifiLock(session)
+                                )
+                                wakeLockManager.releaseProximityWakeLock()
+                                startCallWakeLockRenewal()
+                                syncForegroundNotificationAndType(session)
+                                if (speakerChanged) {
                                     audioRouter.routeAudioToDefault()
-                                    // Give the OS 150 ms to switch the physical audio
-                                    // device (setCommunicationDevice is asynchronous on
-                                    // many OEMs), then tell PJSIP to re-open its
-                                    // AudioRecord/AudioTrack so it captures from the
-                                    // new device instead of the old one.
-                                    if (speakerChanged) {
-                                        delay(150)
-                                        val callId = SipEngine.callSession.value?.callId ?: -1
-                                        if (callId >= 0) {
-                                            SipEngine.reconnectAudioPathForCall(callId)
+                                }
+                            } else {
+                                applyActiveCallProgress(session, stateChanged, speakerChanged)
+                            }
+                            CallState.CONFIRMED -> {
+                                syncForegroundNotificationAndType(session)
+                                cancelSipIncomingNotification(this@SipService)
+                                try {
+                                    if (audioManager.mode != AudioManager.MODE_IN_COMMUNICATION) {
+                                        audioManager.mode = AudioManager.MODE_IN_COMMUNICATION
+                                    }
+                                    audioManager.isMicrophoneMute = session.isMuted
+                                } catch (t: Throwable) {
+                                    Log.w("SipService", "Failed setting in-comm audio: ${t.message}")
+                                }
+                                if (silencedCallId == session.callId) {
+                                    silencedCallId = -1
+                                }
+                                try { ringtonePlayer.stopRingtone() } catch (_: Throwable) {}
+
+                                if (vibratedForCallId != session.callId && !SipEngine.isDndActive()) {
+                                    vibratedForCallId = session.callId
+                                    triggerCallConnectVibration()
+                                }
+
+                                if (stateChanged || speakerChanged) {
+                                    scope.launch {
+                                        if (stateChanged) delay(300)
+                                        audioRouter.routeAudioToDefault()
+                                        if (speakerChanged) {
+                                            delay(150)
+                                            val callId = SipEngine.callSession.value?.callId ?: -1
+                                            if (callId >= 0) {
+                                                SipEngine.reconnectAudioPathForCall(callId)
+                                            }
                                         }
                                     }
                                 }
-                            }
 
-                            wakeLockManager.acquireCallWakeLocks(
-                                acquireWifi = SipForegroundPolicy.shouldAcquireCallWifiLock(session)
-                            )
-                            startCallWakeLockRenewal()
-                            updateSipProximityWakeLock(session)
-                            lastWasConfirmed = true
-                            if (callStartTime == 0L) {
-                                callStartTime = System.currentTimeMillis()
-                                activeCallStartTime = callStartTime
+                                wakeLockManager.acquireCallWakeLocks(
+                                    acquireWifi = SipForegroundPolicy.shouldAcquireCallWifiLock(session)
+                                )
+                                startCallWakeLockRenewal()
+                                updateSipProximityWakeLock(session)
+                                lastWasConfirmed = true
+                                if (callStartTime == 0L) {
+                                    callStartTime = System.currentTimeMillis()
+                                    activeCallStartTime = callStartTime
+                                }
+                                syncForegroundNotificationAndType(session)
+                                autoStartRecordingIfEnabled(session)
+                                IncomingCallPresentationHelper.launchCallActivityIfPolicyAllows(this@SipService, session)
                             }
-                            syncForegroundNotificationAndType(session)
-                            autoStartRecordingIfEnabled(session)
-                            IncomingCallPresentationHelper.launchCallActivityIfPolicyAllows(this@SipService, session)
-                        }
-                        CallState.CALLING, CallState.CONNECTING -> {
-                            applyActiveCallProgress(session, stateChanged, speakerChanged)
-                            IncomingCallPresentationHelper.launchCallActivityIfPolicyAllows(this@SipService, session)
-                        }
-                        CallState.DISCONNECTED, CallState.IDLE -> {
-                            if (silencedCallId == session.callId) {
-                                silencedCallId = -1
+                            CallState.CALLING, CallState.CONNECTING -> {
+                                applyActiveCallProgress(session, stateChanged, speakerChanged)
+                                IncomingCallPresentationHelper.launchCallActivityIfPolicyAllows(this@SipService, session)
                             }
-                            ringtonePlayer.stopRingtone()
-                            stopCallWakeLockRenewal()
-                            wakeLockManager.releaseCallWakeLocks()
-                            cancelSipIncomingNotification(this@SipService)
-                            syncForegroundNotificationAndType(session, force = true)
+                            CallState.DISCONNECTED, CallState.IDLE -> {
+                                if (silencedCallId == session.callId) {
+                                    silencedCallId = -1
+                                }
+                                try { ringtonePlayer.stopRingtone() } catch (_: Throwable) {}
+                                stopCallWakeLockRenewal()
+                                wakeLockManager.releaseCallWakeLocks()
+                                cancelSipIncomingNotification(this@SipService)
+                                syncForegroundNotificationAndType(session, force = true)
+                            }
                         }
                     }
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (t: Throwable) {
+                    Log.e("SipService", "observeCallState error (recovered safely): ${t.message}", t)
                 }
             }
         }
@@ -2266,8 +2297,12 @@ class SipService : Service() {
         stateChanged: Boolean,
         speakerChanged: Boolean
     ) {
-        if (audioManager.mode != AudioManager.MODE_IN_COMMUNICATION) {
-            audioManager.mode = AudioManager.MODE_IN_COMMUNICATION
+        try {
+            if (audioManager.mode != AudioManager.MODE_IN_COMMUNICATION) {
+                audioManager.mode = AudioManager.MODE_IN_COMMUNICATION
+            }
+        } catch (t: Throwable) {
+            Log.w("SipService", "Failed setting MODE_IN_COMMUNICATION on call progress: ${t.message}")
         }
         if (stateChanged || speakerChanged) {
             if (speakerChanged) {
@@ -2283,11 +2318,15 @@ class SipService : Service() {
                 audioRouter.routeAudioToDefault()
             }
         }
-        wakeLockManager.acquireCallWakeLocks(
-            acquireWifi = SipForegroundPolicy.shouldAcquireCallWifiLock(session)
-        )
-        startCallWakeLockRenewal()
-        updateSipProximityWakeLock(session)
+        try {
+            wakeLockManager.acquireCallWakeLocks(
+                acquireWifi = SipForegroundPolicy.shouldAcquireCallWifiLock(session)
+            )
+            startCallWakeLockRenewal()
+            updateSipProximityWakeLock(session)
+        } catch (t: Throwable) {
+            Log.w("SipService", "WakeLock/proximity update failed on call progress: ${t.message}")
+        }
         syncForegroundNotificationAndType(session)
         cancelSipIncomingNotification(this@SipService)
     }
@@ -2414,10 +2453,19 @@ class SipService : Service() {
         }
         if (!force && signature == lastForegroundSignature) return true
 
-        val notification = if (mode == SipForegroundPolicy.ForegroundMode.ACTIVE_CALL && session != null) {
-            buildOngoingCallNotification(this, session, conferenceState = confState)
-        } else {
-            buildServiceNotification(this, balanceSummary)
+        val notification = try {
+            if (mode == SipForegroundPolicy.ForegroundMode.ACTIVE_CALL && session != null) {
+                buildOngoingCallNotification(this, session, conferenceState = confState)
+            } else {
+                buildServiceNotification(this, balanceSummary)
+            }
+        } catch (t: Throwable) {
+            Log.w("SipService", "Primary notification builder failed, using fallback: ${t.message}")
+            if (mode == SipForegroundPolicy.ForegroundMode.ACTIVE_CALL && session != null) {
+                buildFallbackOngoingCallNotification(this, session, conferenceState = confState)
+            } else {
+                buildServiceNotification(this, null)
+            }
         }
 
         val previousMode = lastForegroundMode

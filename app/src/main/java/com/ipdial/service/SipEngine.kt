@@ -1922,6 +1922,31 @@ object SipEngine {
         }
     }
 
+    internal fun promotePendingOutgoingCallIfNeeded(callId: Int, call: SipCallDelegate): Boolean {
+        if (callId < 0) return false
+        synchronized(stateSyncLock) {
+            if (pendingOutgoingCall !== call) return false
+            val existing = sipLegs[callId]
+            if (existing == null) {
+                val pending = sipLegs.remove(-1)
+                if (pending != null) {
+                    sipLegs[callId] = pending.copy(callId = callId)
+                }
+            } else {
+                sipLegs.remove(-1)
+            }
+            if (focusedSipCallId == -1) {
+                focusedSipCallId = callId
+            }
+            if (!call.hasScheduledNativeDelete()) {
+                callMap[callId] = call
+            }
+            pendingOutgoingCall = null
+            syncSipState()
+            return true
+        }
+    }
+
     internal fun registerIncomingLeg(session: CallSession) {
         sipLegs[session.callId] = session
         if (sipLegs.size == 1) {
@@ -2126,6 +2151,11 @@ object SipEngine {
         allowMultiple: Boolean = false
     ): Boolean {
         return try {
+            val ep = endpoint
+            if (ep == null || isStoppingThread) {
+                log("makeCall blocked: PJSIP endpoint unavailable (endpoint=${ep != null}, stopping=$isStoppingThread)", true)
+                return false
+            }
             val existingSession = _callSession.value
             if (!allowMultiple && existingSession != null && existingSession.state != CallState.DISCONNECTED) {
                 log("makeCall blocked: active session already exists (callId=${existingSession.callId}, state=${existingSession.state})", true)
@@ -2147,11 +2177,22 @@ object SipEngine {
                 log("makeCall failed: accountId $accountId not found in accountMap.", true)
                 return false
             }
-            accountConfigs[accountId]?.let { configureCodecs(it) }
+            synchronized(pjsipLock) {
+                accountConfigs[accountId]?.let { configureCodecs(it) }
+            }
             val destUri = formatSipUri(destination, accountId)
-            val userPart = destUri.removePrefix("sip:").removePrefix("sips:").substringBefore('@').substringBefore(';')
-            if (destUri.isBlank() || userPart.isBlank()) {
+            if (!SipDialPolicy.hasDialableUserPart(destUri)) {
                 log("makeCall aborted: invalid empty destination '$destination' -> '$destUri'", true)
+                return false
+            }
+            val uriValid = try {
+                ep.utilVerifySipUri(destUri) == 0
+            } catch (e: Throwable) {
+                log("makeCall aborted: utilVerifySipUri rejected '$destUri': ${e.message}", true)
+                false
+            }
+            if (!uriValid) {
+                log("makeCall aborted: PJSIP rejected invalid SIP URI '$destUri'", true)
                 return false
             }
             val resolvedAudioManager = if (::audioManager.isInitialized) {
@@ -2185,9 +2226,16 @@ object SipEngine {
                 state = CallState.CALLING,
                 lineLabel = accountLabel
             )
-            onOutgoingCallStarted?.invoke(outgoingSession)
-            sipLegs[-1] = outgoingSession
-            focusedSipCallId = -1
+            try {
+                onOutgoingCallStarted?.invoke(outgoingSession)
+            } catch (e: Throwable) {
+                log("makeCall: onOutgoingCallStarted callback threw: ${e.message}", true)
+            }
+            synchronized(stateSyncLock) {
+                sipLegs[-1] = outgoingSession
+                focusedSipCallId = -1
+                pendingOutgoingCall = call
+            }
             syncSipState()
 
             val prm = CallOpParam(true).apply {
@@ -2195,57 +2243,102 @@ object SipEngine {
                 opt.videoCount = 0
             }
 
-            pendingOutgoingCall = call
             try {
                 call.makeCall(destUri, prm)
+
+                if (call.hasScheduledNativeDelete()) {
+                    log("makeCall: call already disconnected & scheduled for native delete during makeCall()")
+                    synchronized(stateSyncLock) {
+                        sipLegs.remove(-1)
+                        callMap.entries.removeAll { it.value === call }
+                        if (pendingOutgoingCall === call) {
+                            pendingOutgoingCall = null
+                        }
+                    }
+                    syncSipState(preserveDisconnectedHold = true)
+                    return false
+                }
+
                 val realId: Int
                 try {
                     realId = call.getId()
                 } catch (e: Throwable) {
                     log("makeCall: getId() failed after makeCall returned: ${e.message}", true)
-                    callMap.entries.removeAll { it.value === call }
-                    sipLegs.remove(-1)
-                    pendingOutgoingCall = null
-                    syncSipState(preserveDisconnectedHold = false)
+                    cleanupFailedOutgoingCall(call, preserveDisconnectedHold = false)
                     return false
                 }
 
-                pendingOutgoingCall = null
-                callMap[realId] = call
+                if (realId < 0 || call.hasScheduledNativeDelete()) {
+                    log("makeCall: invalid or already-disconnected callId=$realId after makeCall")
+                    cleanupFailedOutgoingCall(call, preserveDisconnectedHold = call.hasScheduledNativeDelete())
+                    return false
+                }
+
+                var shouldReturnSuccess = false
+                synchronized(stateSyncLock) {
+                    if (pendingOutgoingCall === call) {
+                        pendingOutgoingCall = null
+                    }
+                    val promotedLeg = sipLegs.remove(-1) ?: sipLegs[realId]
+                    if (promotedLeg == null || promotedLeg.state == CallState.DISCONNECTED || call.hasScheduledNativeDelete()) {
+                        log("makeCall: user or remote already hung up before makeCall returned — hanging up realId=$realId")
+                        sipLegs.remove(realId)
+                        callMap.remove(realId)
+                    } else {
+                        callMap[realId] = call
+                        sipLegs[realId] = promotedLeg.copy(callId = realId)
+                        focusedSipCallId = realId
+                        shouldReturnSuccess = true
+                    }
+                }
+                if (!shouldReturnSuccess) {
+                    if (!call.hasScheduledNativeDelete()) {
+                        try { call.hangup(CallOpParam()) } catch (_: Throwable) {}
+                        if (!call.hasScheduledNativeDelete()) {
+                            call.scheduleNativeDelete(realId)
+                        }
+                    }
+                    syncSipState(preserveDisconnectedHold = false)
+                    return false
+                }
                 log("call.makeCall returned successfully. assigned call ID = $realId")
-
-                val legSession = sipLegs.remove(-1)
-                if (legSession == null || legSession.state == CallState.DISCONNECTED) {
-                    log("makeCall: user or remote already hung up before makeCall returned — hanging up realId=$realId")
-                    try { call.hangup(CallOpParam()) } catch (_: Throwable) {}
-                    callMap.remove(realId)
-                    syncSipState(preserveDisconnectedHold = false)
-                    return false
-                }
-
-                sipLegs[realId] = legSession.copy(callId = realId)
-                focusedSipCallId = realId
                 syncSipState()
                 true
             } catch (e: Throwable) {
                 log("call.makeCall failed with exception: ${e.message}", true)
-
-                val wasAlreadyCleanedUp = !callMap.entries.any { it.value === call }
-                if (!wasAlreadyCleanedUp) {
-                    callMap.entries.removeAll { it.value === call }
-                    try { call.delete() } catch (_: Throwable) {}
-                } else {
-                    log("makeCall: onCallState already handled cleanup for this call — skipping delete")
-                }
-                sipLegs.remove(-1)
-                pendingOutgoingCall = null
-                syncSipState(preserveDisconnectedHold = false)
+                cleanupFailedOutgoingCall(call, preserveDisconnectedHold = false)
                 false
             }
         } catch (e: Throwable) {
             log("makeCall failed: ${e.message}", true)
             false
         }
+    }
+
+    private fun cleanupFailedOutgoingCall(
+        call: SipCallDelegate,
+        preserveDisconnectedHold: Boolean
+    ) {
+        synchronized(stateSyncLock) {
+            callMap.entries.removeAll { it.value === call }
+            sipLegs.remove(-1)
+            if (pendingOutgoingCall === call) {
+                pendingOutgoingCall = null
+            }
+            if (focusedSipCallId == -1) {
+                focusedSipCallId = sipLegs.keys.firstOrNull()
+            }
+        }
+        if (!call.hasScheduledNativeDelete()) {
+            synchronized(pjsipLock) {
+                try {
+                    call.delete()
+                } catch (_: Throwable) {}
+            }
+        } else {
+            log("makeCall: onCallState already scheduled native delete — skipping immediate delete")
+        }
+        syncSipState(preserveDisconnectedHold = preserveDisconnectedHold)
     }
 
     fun answerCall(callId: Int) {
@@ -2886,11 +2979,27 @@ object SipEngine {
 
             auds.forEach { aud ->
                 if (isAudible) {
-                    playbackMedia?.let { aud.startTransmit(it) }
-                    captureMedia?.let { it.startTransmit(aud) }
-                    aud.adjustTxLevel(if (muted) 0f else baseGain)
-                    aud.adjustRxLevel(SipAudioController.callVolumeToPjsipLevel(rxVol))
-                    recorder?.let { rec -> aud.startTransmit(rec) }
+                    try {
+                        playbackMedia?.let { aud.startTransmit(it) }
+                    } catch (e: Throwable) {
+                        log("rebuildConferenceAudioBridge: playback startTransmit failed for $cid: ${e.message}", true)
+                    }
+                    try {
+                        captureMedia?.let { it.startTransmit(aud) }
+                    } catch (e: Throwable) {
+                        log("rebuildConferenceAudioBridge: capture startTransmit failed for $cid: ${e.message}", true)
+                    }
+                    try {
+                        aud.adjustTxLevel(if (muted) 0f else baseGain)
+                        aud.adjustRxLevel(SipAudioController.callVolumeToPjsipLevel(rxVol))
+                    } catch (e: Throwable) {
+                        log("rebuildConferenceAudioBridge: level adjust failed for $cid: ${e.message}", true)
+                    }
+                    try {
+                        recorder?.let { rec -> aud.startTransmit(rec) }
+                    } catch (e: Throwable) {
+                        log("rebuildConferenceAudioBridge: recorder startTransmit failed for $cid: ${e.message}", true)
+                    }
                     if (confForeground && cid in conferenceCallIds) {
                         activeConferenceAuds.add(cid to aud)
                     }
@@ -3124,61 +3233,8 @@ object SipEngine {
         }
     }
 
-    fun formatDialUri(destination: String, account: SipAccount?): String {
-        val trimmed = destination.trim()
-        val transportSuffix = when (account?.transport) {
-            Transport.TCP -> ";transport=tcp"
-            Transport.TLS -> ";transport=tls"
-            else -> ""
-        }
-        if ((trimmed.startsWith("sip:", ignoreCase = true) || trimmed.startsWith("sips:", ignoreCase = true)) &&
-            trimmed.contains("@")
-        ) {
-            val cleanedFull = trimmed.filter { !it.isWhitespace() }
-            return if (!cleanedFull.contains("transport=", ignoreCase = true) && transportSuffix.isNotEmpty()) {
-                cleanedFull + transportSuffix
-            } else {
-                cleanedFull
-            }
-        }
-        if (trimmed.contains("@") && !trimmed.contains(" ")) {
-            val noPrefix = trimmed.removePrefix("sip:").removePrefix("sips:")
-            val base = "sip:$noPrefix"
-            return if (!base.contains("transport=", ignoreCase = true) && transportSuffix.isNotEmpty()) {
-                base + transportSuffix
-            } else {
-                base
-            }
-        }
-
-        var rawNumber = trimmed
-            .replace("<", "")
-            .replace(">", "")
-        when {
-            rawNumber.startsWith("sip:", ignoreCase = true) -> rawNumber = rawNumber.substring(4)
-            rawNumber.startsWith("sips:", ignoreCase = true) -> rawNumber = rawNumber.substring(5)
-            rawNumber.startsWith("tel:", ignoreCase = true) -> rawNumber = rawNumber.substring(4)
-        }
-        rawNumber = rawNumber.substringBefore("@").substringBefore(";").trim()
-        val number = if (rawNumber.none { it.isLetter() }) {
-            rawNumber.filter { !it.isWhitespace() && it != '-' && it != '(' && it != ')' && it != '.' }
-        } else {
-            rawNumber.filter { !it.isWhitespace() && it != '(' && it != ')' }
-        }
-        if (number.isBlank()) return ""
-
-        val domain = account?.domain?.trim()?.removePrefix("sip:")?.removePrefix("sips:") ?: ""
-        return if (domain.isNotBlank()) {
-            val hostWithPort = if (account?.port != null && account.port > 0 && !domain.contains(":")) {
-                "$domain:${account.port}"
-            } else {
-                domain
-            }
-            "sip:$number@$hostWithPort$transportSuffix"
-        } else {
-            "sip:$number"
-        }
-    }
+    fun formatDialUri(destination: String, account: SipAccount?): String =
+        SipDialPolicy.formatDialUri(destination, account)
 
     private fun formatSipUri(destination: String, accountId: String? = null): String {
         val targetAccountId = accountId ?: _callSession.value?.accountId

@@ -108,20 +108,24 @@ class SipAudioRouter(
     }
 
     fun routeAudioToDefault() {
-        requestAudioFocus()
-        val session = SipEngine.callSession.value ?: return
-        val preferred = SipEngine.preferredAudioRoute
-        when {
-            preferred == com.ipdial.data.model.AudioDeviceMode.SPEAKER -> routeAudioToSpeaker(true)
-            preferred == com.ipdial.data.model.AudioDeviceMode.EARPIECE -> routeAudioToEarpiece()
-            preferred == com.ipdial.data.model.AudioDeviceMode.BLUETOOTH && isBluetoothConnected() -> {
-                if (!routeAudioToBluetooth()) routeAudioToEarpiece()
+        try {
+            requestAudioFocus()
+            val session = SipEngine.callSession.value ?: return
+            val preferred = SipEngine.preferredAudioRoute
+            when {
+                preferred == com.ipdial.data.model.AudioDeviceMode.SPEAKER -> routeAudioToSpeaker(true)
+                preferred == com.ipdial.data.model.AudioDeviceMode.EARPIECE -> routeAudioToEarpiece()
+                preferred == com.ipdial.data.model.AudioDeviceMode.BLUETOOTH && isBluetoothConnected() -> {
+                    if (!routeAudioToBluetooth()) routeAudioToEarpiece()
+                }
+                session.isSpeaker -> routeAudioToSpeaker(true)
+                isBluetoothConnected() -> {
+                    if (!routeAudioToBluetooth()) routeAudioToEarpiece()
+                }
+                else -> routeAudioToEarpiece()
             }
-            session.isSpeaker -> routeAudioToSpeaker(true)
-            isBluetoothConnected() -> {
-                if (!routeAudioToBluetooth()) routeAudioToEarpiece()
-            }
-            else -> routeAudioToEarpiece()
+        } catch (t: Throwable) {
+            Log.e(TAG, "routeAudioToDefault failed: ${t.message}", t)
         }
     }
 
@@ -132,28 +136,41 @@ class SipAudioRouter(
     fun routeAudioToEarpiece(): Boolean {
         val session = SipEngine.callSession.value
         if (session != null && session.callId >= 0) {
-            val connection = SipConnectionService.getConnection(session.callId)
-            @Suppress("DEPRECATION")
-            connection?.setAudioRoute(android.telecom.CallAudioState.ROUTE_WIRED_OR_EARPIECE)
+            try {
+                val connection = SipConnectionService.getConnection(session.callId)
+                @Suppress("DEPRECATION")
+                connection?.setAudioRoute(android.telecom.CallAudioState.ROUTE_WIRED_OR_EARPIECE)
+            } catch (t: Throwable) {
+                Log.w(TAG, "Connection earpiece route failed: ${t.message}")
+            }
         }
         stopBluetoothScoIfNeeded()
-        audioManager.mode = AudioManager.MODE_IN_COMMUNICATION
-        audioManager.isMicrophoneMute = shouldKeepMicMuted()
-        @Suppress("DEPRECATION")
-        audioManager.isSpeakerphoneOn = false
+        try {
+            audioManager.mode = AudioManager.MODE_IN_COMMUNICATION
+            audioManager.isMicrophoneMute = shouldKeepMicMuted()
+            @Suppress("DEPRECATION")
+            audioManager.isSpeakerphoneOn = false
+        } catch (t: Throwable) {
+            Log.w(TAG, "AudioManager earpiece setup failed: ${t.message}")
+        }
         var routed = true
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            val devices = audioManager.availableCommunicationDevices
-            val preferredDevice =
-                devices.find { it.type == android.media.AudioDeviceInfo.TYPE_WIRED_HEADSET }
-                    ?: devices.find { it.type == android.media.AudioDeviceInfo.TYPE_USB_HEADSET }
-                    ?: devices.find { it.type == android.media.AudioDeviceInfo.TYPE_BUILTIN_EARPIECE }
-            if (preferredDevice != null) {
-                routed = audioManager.setCommunicationDevice(preferredDevice)
-                Log.d(TAG, "setCommunicationDevice (${preferredDevice.type}): $routed")
-            } else {
-                audioManager.clearCommunicationDevice()
-                Log.d(TAG, "Earpiece/headset device not found, clearCommunicationDevice")
+            try {
+                val devices = audioManager.availableCommunicationDevices
+                val preferredDevice =
+                    devices.find { it.type == android.media.AudioDeviceInfo.TYPE_WIRED_HEADSET }
+                        ?: devices.find { it.type == android.media.AudioDeviceInfo.TYPE_USB_HEADSET }
+                        ?: devices.find { it.type == android.media.AudioDeviceInfo.TYPE_BUILTIN_EARPIECE }
+                if (preferredDevice != null) {
+                    routed = audioManager.setCommunicationDevice(preferredDevice)
+                    Log.d(TAG, "setCommunicationDevice (${preferredDevice.type}): $routed")
+                } else {
+                    audioManager.clearCommunicationDevice()
+                    Log.d(TAG, "Earpiece/headset device not found, clearCommunicationDevice")
+                }
+            } catch (t: Throwable) {
+                Log.w(TAG, "setCommunicationDevice earpiece failed: ${t.message}")
+                routed = false
             }
         }
         SipEngine.setConfirmedAudioRoute(com.ipdial.data.model.AudioDeviceMode.EARPIECE)
@@ -166,25 +183,33 @@ class SipAudioRouter(
         }
         val session = SipEngine.callSession.value
         if (session != null && session.callId >= 0) {
-            val connection = SipConnectionService.getConnection(session.callId)
-            if (connection != null) {
-                @Suppress("DEPRECATION")
-                connection.setAudioRoute(android.telecom.CallAudioState.ROUTE_SPEAKER)
-                Log.d(TAG, "Routed audio via Telecom Connection to speaker=true")
+            try {
+                val connection = SipConnectionService.getConnection(session.callId)
+                if (connection != null) {
+                    @Suppress("DEPRECATION")
+                    connection.setAudioRoute(android.telecom.CallAudioState.ROUTE_SPEAKER)
+                    Log.d(TAG, "Routed audio via Telecom Connection to speaker=true")
+                }
+            } catch (t: Throwable) {
+                Log.w(TAG, "Connection speaker route failed: ${t.message}")
             }
         }
 
         stopBluetoothScoIfNeeded()
-        audioManager.mode = AudioManager.MODE_IN_COMMUNICATION
-        audioManager.isMicrophoneMute = shouldKeepMicMuted()
-        @Suppress("DEPRECATION")
-        audioManager.isSpeakerphoneOn = true
+        try {
+            audioManager.mode = AudioManager.MODE_IN_COMMUNICATION
+            audioManager.isMicrophoneMute = shouldKeepMicMuted()
+            @Suppress("DEPRECATION")
+            audioManager.isSpeakerphoneOn = true
+        } catch (t: Throwable) {
+            Log.w(TAG, "AudioManager speaker setup failed: ${t.message}")
+        }
 
         // Extend EC tail on speakerphone: the acoustic echo path from speaker to mic
         // is much longer on speakerphone (especially on low-end / Chinese OEM devices
         // with large chassis).
         // Only apply if hardware AEC is NOT available to avoid double-processing.
-        val hasHwAec = try { android.media.audiofx.AcousticEchoCanceler.isAvailable() } catch(e: Exception) { false }
+        val hasHwAec = try { android.media.audiofx.AcousticEchoCanceler.isAvailable() } catch (_: Throwable) { false }
         val isEmulator = com.ipdial.util.DeviceUtil.isEmulator()
 
         if (!hasHwAec || isEmulator) {
@@ -208,13 +233,18 @@ class SipAudioRouter(
 
         var routed = true
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            val devices = audioManager.availableCommunicationDevices
-            val speakerDevice = devices.find { it.type == android.media.AudioDeviceInfo.TYPE_BUILTIN_SPEAKER }
-            if (speakerDevice != null) {
-                routed = audioManager.setCommunicationDevice(speakerDevice)
-                Log.d(TAG, "setCommunicationDevice speaker: $routed")
-            } else {
-                Log.e(TAG, "Built-in speaker device not found")
+            try {
+                val devices = audioManager.availableCommunicationDevices
+                val speakerDevice = devices.find { it.type == android.media.AudioDeviceInfo.TYPE_BUILTIN_SPEAKER }
+                if (speakerDevice != null) {
+                    routed = audioManager.setCommunicationDevice(speakerDevice)
+                    Log.d(TAG, "setCommunicationDevice speaker: $routed")
+                } else {
+                    Log.e(TAG, "Built-in speaker device not found")
+                }
+            } catch (t: Throwable) {
+                Log.w(TAG, "setCommunicationDevice speaker failed: ${t.message}")
+                routed = false
             }
         }
         SipEngine.setConfirmedAudioRoute(com.ipdial.data.model.AudioDeviceMode.SPEAKER)
@@ -224,98 +254,132 @@ class SipAudioRouter(
     fun routeAudioToBluetooth(): Boolean {
         val session = SipEngine.callSession.value
         if (session != null && session.callId >= 0) {
-            val connection = SipConnectionService.getConnection(session.callId)
-            @Suppress("DEPRECATION")
-            connection?.setAudioRoute(android.telecom.CallAudioState.ROUTE_BLUETOOTH)
-            Log.d(TAG, "Routed audio via Telecom Connection to Bluetooth")
+            try {
+                val connection = SipConnectionService.getConnection(session.callId)
+                @Suppress("DEPRECATION")
+                connection?.setAudioRoute(android.telecom.CallAudioState.ROUTE_BLUETOOTH)
+                Log.d(TAG, "Routed audio via Telecom Connection to Bluetooth")
+            } catch (t: Throwable) {
+                Log.w(TAG, "Connection Bluetooth route failed: ${t.message}")
+            }
         }
-        audioManager.mode = AudioManager.MODE_IN_COMMUNICATION
-        audioManager.isMicrophoneMute = shouldKeepMicMuted()
-        @Suppress("DEPRECATION")
-        audioManager.isSpeakerphoneOn = false
+        try {
+            audioManager.mode = AudioManager.MODE_IN_COMMUNICATION
+            audioManager.isMicrophoneMute = shouldKeepMicMuted()
+            @Suppress("DEPRECATION")
+            audioManager.isSpeakerphoneOn = false
+        } catch (t: Throwable) {
+            Log.w(TAG, "AudioManager Bluetooth setup failed: ${t.message}")
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            val devices = audioManager.availableCommunicationDevices
-            // Only SCO / BLE Headset / Hearing Aid support voice call audio.
-            val btDevice = devices.find { isVoiceBluetoothDevice(it.type) }
-            if (btDevice != null) {
-                val res = audioManager.setCommunicationDevice(btDevice)
-                Log.d(TAG, "setCommunicationDevice Bluetooth (${btDevice.type}): $res")
-                if (res) {
-                    SipEngine.setConfirmedAudioRoute(com.ipdial.data.model.AudioDeviceMode.BLUETOOTH)
+            return try {
+                val devices = audioManager.availableCommunicationDevices
+                // Only SCO / BLE Headset / Hearing Aid support voice call audio.
+                val btDevice = devices.find { isVoiceBluetoothDevice(it.type) }
+                if (btDevice != null) {
+                    val res = audioManager.setCommunicationDevice(btDevice)
+                    Log.d(TAG, "setCommunicationDevice Bluetooth (${btDevice.type}): $res")
+                    if (res) {
+                        SipEngine.setConfirmedAudioRoute(com.ipdial.data.model.AudioDeviceMode.BLUETOOTH)
+                    }
+                    res
+                } else {
+                    Log.e(TAG, "Bluetooth SCO/BLE/HearingAid device not found in availableCommunicationDevices")
+                    false
                 }
-                return res
-            } else {
-                Log.e(TAG, "Bluetooth SCO/BLE/HearingAid device not found in availableCommunicationDevices")
-                return false
+            } catch (t: Throwable) {
+                Log.w(TAG, "Bluetooth communication device routing failed: ${t.message}")
+                false
             }
         } else {
-            if (!isBluetoothConnected()) {
-                Log.e(TAG, "Bluetooth SCO unavailable off-call / disconnected")
-                return false
+            return try {
+                if (!isBluetoothConnected()) {
+                    Log.e(TAG, "Bluetooth SCO unavailable off-call / disconnected")
+                    return false
+                }
+                @Suppress("DEPRECATION")
+                audioManager.startBluetoothSco()
+                @Suppress("DEPRECATION")
+                audioManager.isBluetoothScoOn = true
+                SipEngine.setConfirmedAudioRoute(com.ipdial.data.model.AudioDeviceMode.BLUETOOTH)
+                true
+            } catch (t: Throwable) {
+                Log.w(TAG, "Bluetooth SCO start failed: ${t.message}")
+                false
             }
-            @Suppress("DEPRECATION")
-            audioManager.startBluetoothSco()
-            @Suppress("DEPRECATION")
-            audioManager.isBluetoothScoOn = true
-            SipEngine.setConfirmedAudioRoute(com.ipdial.data.model.AudioDeviceMode.BLUETOOTH)
-            return true
         }
     }
 
 
     fun requestAudioFocus() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            if (audioFocusRequest == null) {
-                audioFocusRequest = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE)
-                    .setAudioAttributes(
-                        AudioAttributes.Builder()
-                            .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
-                            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                            .build()
-                    )
-                    // TRANSIENT_EXCLUSIVE: fully silences competing audio (music, podcasts, etc.)
-                    // for the duration of the call. TRANSIENT would only duck them, which
-                    // bleeds audible background media into the microphone on low-end devices.
-                    .setOnAudioFocusChangeListener { }
-                    .build()
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                if (audioFocusRequest == null) {
+                    audioFocusRequest = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE)
+                        .setAudioAttributes(
+                            AudioAttributes.Builder()
+                                .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
+                                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                                .build()
+                        )
+                        // TRANSIENT_EXCLUSIVE: fully silences competing audio (music, podcasts, etc.)
+                        // for the duration of the call. TRANSIENT would only duck them, which
+                        // bleeds audible background media into the microphone on low-end devices.
+                        .setOnAudioFocusChangeListener { }
+                        .build()
+                }
+                audioManager.requestAudioFocus(audioFocusRequest!!)
+            } else {
+                @Suppress("DEPRECATION")
+                audioManager.requestAudioFocus(null, AudioManager.STREAM_VOICE_CALL, AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE)
             }
-            audioManager.requestAudioFocus(audioFocusRequest!!)
-        } else {
-            @Suppress("DEPRECATION")
-            audioManager.requestAudioFocus(null, AudioManager.STREAM_VOICE_CALL, AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE)
+        } catch (t: Throwable) {
+            Log.w(TAG, "requestAudioFocus failed: ${t.message}")
         }
     }
 
 
     fun restoreAudio() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            audioFocusRequest?.let { audioManager.abandonAudioFocusRequest(it) }
-        } else {
-            @Suppress("DEPRECATION")
-            audioManager.abandonAudioFocus(null)
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                audioFocusRequest?.let { audioManager.abandonAudioFocusRequest(it) }
+            } else {
+                @Suppress("DEPRECATION")
+                audioManager.abandonAudioFocus(null)
+            }
+        } catch (t: Throwable) {
+            Log.w(TAG, "abandonAudioFocus failed: ${t.message}")
         }
 
-        if (audioManager.isMicrophoneMute) {
-            audioManager.isMicrophoneMute = false
-        }
-        if (audioManager.mode != AudioManager.MODE_NORMAL) {
-            audioManager.mode = AudioManager.MODE_NORMAL
-        }
-        @Suppress("DEPRECATION")
-        if (audioManager.isSpeakerphoneOn) {
-            audioManager.isSpeakerphoneOn = false
-        }
-        @Suppress("DEPRECATION")
-        if (audioManager.isBluetoothScoOn) {
+        try {
+            if (audioManager.isMicrophoneMute) {
+                audioManager.isMicrophoneMute = false
+            }
+            if (audioManager.mode != AudioManager.MODE_NORMAL) {
+                audioManager.mode = AudioManager.MODE_NORMAL
+            }
             @Suppress("DEPRECATION")
-            audioManager.stopBluetoothSco()
+            if (audioManager.isSpeakerphoneOn) {
+                audioManager.isSpeakerphoneOn = false
+            }
+        } catch (t: Throwable) {
+            Log.w(TAG, "restoreAudio AudioManager reset failed: ${t.message}")
+        }
+        try {
             @Suppress("DEPRECATION")
-            audioManager.isBluetoothScoOn = false
+            if (audioManager.isBluetoothScoOn) {
+                @Suppress("DEPRECATION")
+                audioManager.stopBluetoothSco()
+                @Suppress("DEPRECATION")
+                audioManager.isBluetoothScoOn = false
+            }
+        } catch (t: Throwable) {
+            Log.w(TAG, "restoreAudio Bluetooth SCO reset failed: ${t.message}")
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             try {
                 audioManager.clearCommunicationDevice()
-            } catch (e: Exception) {
+            } catch (e: Throwable) {
                 Log.e(TAG, "Failed to clear communication device", e)
             }
         }

@@ -1938,34 +1938,42 @@ class SipViewModel @JvmOverloads constructor(
     }
 
     private fun placeSipCallInternal(rawInput: String, account: SipAccount) {
+        val app = getApplication<Application>()
         if (UssdHelper.isUssdCode(rawInput)) {
             Toast.makeText(
-                getApplication(),
+                app,
                 "USSD codes only work on a SIM line",
                 Toast.LENGTH_SHORT
             ).show()
             return
         }
         if (SimCallManager.hasActiveCall()) {
-            Toast.makeText(getApplication(), "SIM call in progress — end it before dialing an IP call", Toast.LENGTH_SHORT).show()
+            Toast.makeText(app, "SIM call in progress — end it before dialing an IP call", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val hasMic = ContextCompat.checkSelfPermission(
+            app,
+            android.Manifest.permission.RECORD_AUDIO
+        ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+        if (!hasMic) {
+            Toast.makeText(app, "Microphone permission required for SIP calls", Toast.LENGTH_SHORT).show()
             return
         }
         if (!isNetworkConnected()) {
-            Toast.makeText(getApplication(), "No internet connection", Toast.LENGTH_SHORT).show()
+            Toast.makeText(app, "No internet connection", Toast.LENGTH_SHORT).show()
             return
         }
 
         if (account.regStatus == RegStatus.ERROR &&
             (account.regStatusText.contains("403") || account.regStatusText.contains("401") || account.regStatusText.contains("Ip not allowed", ignoreCase = true))
         ) {
-            Toast.makeText(getApplication(), account.regStatusText, Toast.LENGTH_LONG).show()
+            Toast.makeText(app, account.regStatusText, Toast.LENGTH_LONG).show()
             return
         }
 
         val finalUri = SipEngine.formatDialUri(rawInput, account)
-        val userPart = finalUri.removePrefix("sip:").removePrefix("sips:").substringBefore('@').substringBefore(';')
-        if (finalUri.isBlank() || userPart.isBlank()) {
-            Toast.makeText(getApplication(), "Invalid destination", Toast.LENGTH_SHORT).show()
+        if (!com.ipdial.service.SipDialPolicy.hasDialableUserPart(finalUri)) {
+            Toast.makeText(app, "Invalid destination", Toast.LENGTH_SHORT).show()
             return
         }
 
@@ -1973,44 +1981,67 @@ class SipViewModel @JvmOverloads constructor(
             com.ipdial.service.CallPresentationTracker.prepareOutgoingCallFromMainApp()
         }
         viewModelScope.launch(Dispatchers.IO) {
-            val numberToSave = cleanUri(rawInput).ifBlank { rawInput }
-            repo.setLastDialedNumber(numberToSave)
-            AppWidgetUpdater.refreshQuickActionsWidgets(getApplication())
+            try {
+                val numberToSave = cleanUri(rawInput).ifBlank { rawInput }
+                repo.setLastDialedNumber(numberToSave)
+                AppWidgetUpdater.refreshQuickActionsWidgets(app)
 
-            val matchedContact = try {
-                findContactByNumber(rawInput)
-                    ?: contactsRepo.lookupDeviceContactByNumber(rawInput)
-            } catch (_: Throwable) {
-                null
-            }
-            val resolvedName = matchedContact?.name ?: ""
-            val app = getApplication<Application>()
+                val matchedContact = try {
+                    findContactByNumber(rawInput)
+                        ?: contactsRepo.lookupDeviceContactByNumber(rawInput)
+                } catch (_: Throwable) {
+                    null
+                }
+                val resolvedName = matchedContact?.name ?: ""
 
-            val placedViaTelecom = com.ipdial.service.TelecomHelper.placeOutgoingCall(
-                context = app,
-                number = finalUri,
-                accountId = account.id,
-                callerName = resolvedName
-            )
-            if (placedViaTelecom) {
-                var startedByTelecom = false
-                repeat(24) {
-                    if (SipEngine.callSession.value != null) {
-                        startedByTelecom = true
-                        return@repeat
+                if (!com.ipdial.service.SipService.isForegroundRunning || SipEngine.endpoint == null) {
+                    com.ipdial.service.SipService.start(app)
+                    var waitedMs = 0L
+                    while (waitedMs < 2_500L && !SipEngine.isAccountLive(account.id)) {
+                        delay(100)
+                        waitedMs += 100
                     }
-                    delay(50)
                 }
-                if (startedByTelecom) {
-                    return@launch
-                }
-            }
 
-            val started = SipEngine.makeCall(account.id, finalUri, resolvedName)
-            if (!started) {
-                val msg = account.regStatusText.ifBlank { "Unable to place call — account not ready" }
+                val placedViaTelecom = com.ipdial.service.TelecomHelper.placeOutgoingCall(
+                    context = app,
+                    number = finalUri,
+                    accountId = account.id,
+                    callerName = resolvedName
+                )
+                if (placedViaTelecom) {
+                    var startedByTelecom = false
+                    repeat(24) {
+                        if (SipEngine.callSession.value != null) {
+                            startedByTelecom = true
+                            return@repeat
+                        }
+                        delay(50)
+                    }
+                    if (startedByTelecom) {
+                        return@launch
+                    }
+                }
+
+                val started = SipEngine.makeCall(account.id, finalUri, resolvedName)
+                if (!started) {
+                    if (SipEngine.callSession.value == null) {
+                        com.ipdial.service.CallPresentationTracker.onCallEndedCleanup()
+                    }
+                    val msg = account.regStatusText.ifBlank { "Unable to place call — account not ready" }
+                    withContext(Dispatchers.Main) {
+                        Toast.makeText(app, msg, Toast.LENGTH_SHORT).show()
+                    }
+                }
+            } catch (ce: kotlinx.coroutines.CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                android.util.Log.e("SipViewModel", "placeSipCallInternal failed: ${t.message}", t)
+                if (SipEngine.callSession.value == null) {
+                    com.ipdial.service.CallPresentationTracker.onCallEndedCleanup()
+                }
                 withContext(Dispatchers.Main) {
-                    Toast.makeText(app, msg, Toast.LENGTH_SHORT).show()
+                    Toast.makeText(app, "Unable to place call", Toast.LENGTH_SHORT).show()
                 }
             }
         }
@@ -2095,6 +2126,14 @@ class SipViewModel @JvmOverloads constructor(
             Toast.makeText(app, "USSD codes only work on a SIM line", Toast.LENGTH_SHORT).show()
             return
         }
+        val hasMic = ContextCompat.checkSelfPermission(
+            app,
+            android.Manifest.permission.RECORD_AUDIO
+        ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+        if (!hasMic) {
+            Toast.makeText(app, "Microphone permission required for SIP calls", Toast.LENGTH_SHORT).show()
+            return
+        }
         if (!isNetworkConnected()) {
             Toast.makeText(app, "No internet connection", Toast.LENGTH_SHORT).show()
             return
@@ -2109,26 +2148,34 @@ class SipViewModel @JvmOverloads constructor(
             return
         }
         val finalUri = SipEngine.formatDialUri(trimmed, account)
-        val userPart = finalUri.removePrefix("sip:").removePrefix("sips:").substringBefore('@').substringBefore(';')
-        if (finalUri.isBlank() || userPart.isBlank()) {
+        if (!com.ipdial.service.SipDialPolicy.hasDialableUserPart(finalUri)) {
             Toast.makeText(app, "Invalid destination", Toast.LENGTH_SHORT).show()
             return
         }
 
         viewModelScope.launch(Dispatchers.IO) {
-            val matchedContact = try {
-                findContactByNumber(trimmed) ?: contactsRepo.lookupDeviceContactByNumber(trimmed)
-            } catch (_: Throwable) {
-                null
-            }
-            val resolvedName = matchedContact?.name ?: ""
-            val started = SipEngine.makeCall(
-                accountId = account.id,
-                destination = finalUri,
-                remoteDisplayName = resolvedName,
-                allowMultiple = true
-            )
-            if (!started) {
+            try {
+                val matchedContact = try {
+                    findContactByNumber(trimmed) ?: contactsRepo.lookupDeviceContactByNumber(trimmed)
+                } catch (_: Throwable) {
+                    null
+                }
+                val resolvedName = matchedContact?.name ?: ""
+                val started = SipEngine.makeCall(
+                    accountId = account.id,
+                    destination = finalUri,
+                    remoteDisplayName = resolvedName,
+                    allowMultiple = true
+                )
+                if (!started) {
+                    withContext(Dispatchers.Main) {
+                        Toast.makeText(app, "Unable to add caller on ${account.displayName}", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            } catch (ce: kotlinx.coroutines.CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                android.util.Log.e("SipViewModel", "addParticipantCall failed: ${t.message}", t)
                 withContext(Dispatchers.Main) {
                     Toast.makeText(app, "Unable to add caller on ${account.displayName}", Toast.LENGTH_SHORT).show()
                 }
