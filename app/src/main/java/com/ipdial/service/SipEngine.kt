@@ -15,6 +15,10 @@ import com.ipdial.data.model.SipAccount
 import com.ipdial.data.sip.MizuBalanceEngine
 import com.ipdial.data.sip.MizuParsedBalance
 import com.ipdial.util.DeviceUtil
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -23,6 +27,8 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.pjsip.pjsua2.*
 
 object SipEngine {
@@ -55,25 +61,69 @@ object SipEngine {
     private var pjsipThread: HandlerThread? = null
     private var pjsipHandler: Handler? = null
     private val threadLock = Any()
+    @Volatile private var isStoppingThread: Boolean = false
     @Volatile private var engineGeneration: Long = 0L
+    @Volatile private var activePjsipTaskLabel: String? = null
+    @Volatile private var activePjsipTaskStartedAtMs: Long = 0L
     private val pjsipOps = java.util.concurrent.atomic.AtomicLong(0)
 
+    private class PendingWaitTask(
+        val label: String,
+        val latch: java.util.concurrent.CountDownLatch = java.util.concurrent.CountDownLatch(1),
+        val state: java.util.concurrent.atomic.AtomicInteger = java.util.concurrent.atomic.AtomicInteger(STATE_PENDING)
+    ) {
+        companion object {
+            const val STATE_PENDING = 0
+            const val STATE_RUNNING = 1
+            const val STATE_DONE = 2
+            const val STATE_CANCELLED = 3
+        }
+    }
+
+    private sealed class PjsipDispatchResult<out T> {
+        data class Completed<T>(val value: T) : PjsipDispatchResult<T>()
+        data class Failed(val error: Throwable) : PjsipDispatchResult<Nothing>()
+        data class TimedOut(val wasRunning: Boolean, val activeTask: String?, val activeForMs: Long) : PjsipDispatchResult<Nothing>()
+        data class Unavailable(val reason: String) : PjsipDispatchResult<Nothing>()
+    }
+
+    private val pendingWaitTasks = java.util.Collections.synchronizedSet(mutableSetOf<PendingWaitTask>())
+
     /**
-     * Global monitor that serializes EVERY native pjsua2 call — API calls on the
-     * app threads AND callbacks on the SIP worker thread. PJSIP dialog mutexes are
-     * not safe across threads; holding this lock while touching any pjsua2 object
-     * guarantees no two threads are ever inside native code at the same moment.
+     * Global monitor that serializes Java-side audio/recorder/media bridge state
+     * across PjsipThread and any diagnostic/controller paths. Native worker
+     * callbacks (onRegState, onCallMediaState) do NOT acquire this lock so
+     * Java <-> PJSUA_LOCK AB-BA deadlocks cannot happen.
      */
     internal val pjsipLock = Any()
 
+    internal fun isPjsipBusyError(e: Throwable?): Boolean {
+        val msg = e?.message ?: return false
+        return msg.contains("PJSIP_EBUSY", ignoreCase = true) ||
+            msg.contains("Object is busy", ignoreCase = true)
+    }
+
     /** Queue [block] to run on the single PJSIP thread (serialized). */
     internal fun runOnPjsipThread(block: () -> Unit) {
-        val h = pjsipHandler
-        if (h != null) {
-            h.post(block)
-        } else {
-            // No thread yet (pre-init or after destroy): run inline on a best-effort
-            // basis. During destroy the endpoint is null, so native calls will no-op.
+        val posted = synchronized(threadLock) {
+            val h = pjsipHandler
+            val t = pjsipThread
+            if (h != null && t != null && t.isAlive && !isStoppingThread) {
+                h.post(block)
+            } else {
+                false
+            }
+        }
+        if (posted) return
+
+        // Handler was null or stopping. If an endpoint is still active, spin up a live
+        // thread so active-call or media operations are not dropped; otherwise ignore
+        // best-effort post-destroy calls safely.
+        val h = synchronized(threadLock) {
+            if (endpoint != null && !isStoppingThread) ensurePjsipThread() else pjsipHandler?.takeIf { !isStoppingThread }
+        }
+        if (h != null && h.post(block)) return
+        if (endpoint == null) {
             try {
                 block()
             } catch (e: Throwable) {
@@ -82,77 +132,197 @@ object SipEngine {
         }
     }
 
-    /**
-     * Blocking variant used by callers that need the result (makeCall, addAccount).
-     * Only call from a non-main thread — the callers (Telecom ConnectionService and
-     * SipService coroutines) all run on Dispatchers.IO.
-     */
-    internal fun <T> runOnPjsipThreadAndWait(block: () -> T): T? {
-        val h = pjsipHandler
-        if (h == null) {
-            return try { block() } catch (e: Throwable) {
-                log("runOnPjsipThreadAndWait (no thread): ${e.message}", true)
-                null
+    private fun <T> runOnPjsipThreadDispatch(
+        label: String,
+        timeoutMs: Long = 15_000L,
+        ensureThread: Boolean = false,
+        block: () -> T
+    ): PjsipDispatchResult<T> {
+        val currentThread = Thread.currentThread()
+        val alreadyOnPjsipThread = synchronized(threadLock) { currentThread === pjsipThread }
+        if (alreadyOnPjsipThread) {
+            return try {
+                PjsipDispatchResult.Completed(block())
+            } catch (e: Throwable) {
+                log("runOnPjsipThreadDispatch ($label, inline) error: ${e.message}", true)
+                PjsipDispatchResult.Failed(e)
             }
         }
-        if (Thread.currentThread() === pjsipThread) {
-            return try { block() } catch (e: Throwable) {
-                log("runOnPjsipThreadAndWait (already on thread): ${e.message}", true)
+
+        val h = synchronized(threadLock) {
+            val curH = pjsipHandler
+            val curT = pjsipThread
+            if (curH != null && curT != null && curT.isAlive && !isStoppingThread) {
+                curH
+            } else if (ensureThread) {
+                ensurePjsipThread()
+            } else {
                 null
             }
-        }
-        val latch = java.util.concurrent.CountDownLatch(1)
+        } ?: return PjsipDispatchResult.Unavailable("PJSIP thread not running")
+
+        val task = PendingWaitTask(label)
         var result: T? = null
         var error: Throwable? = null
-        h.post {
+        val runnable = Runnable {
+            if (!task.state.compareAndSet(PendingWaitTask.STATE_PENDING, PendingWaitTask.STATE_RUNNING)) {
+                pendingWaitTasks.remove(task)
+                return@Runnable
+            }
+            activePjsipTaskLabel = label
+            activePjsipTaskStartedAtMs = System.currentTimeMillis()
             try {
                 result = block()
             } catch (e: Throwable) {
                 error = e
             } finally {
-                latch.countDown()
+                if (activePjsipTaskLabel == label) {
+                    activePjsipTaskLabel = null
+                    activePjsipTaskStartedAtMs = 0L
+                }
+                task.state.compareAndSet(PendingWaitTask.STATE_RUNNING, PendingWaitTask.STATE_DONE)
+                pendingWaitTasks.remove(task)
+                task.latch.countDown()
             }
         }
-        try {
-            latch.await(10, java.util.concurrent.TimeUnit.SECONDS)
+
+        pendingWaitTasks.add(task)
+        var posted = h.post(runnable)
+        if (!posted && ensureThread) {
+            val freshH = ensurePjsipThread(forceRestart = true)
+            if (freshH != null) {
+                posted = freshH.post(runnable)
+            }
+        }
+        if (!posted) {
+            task.state.set(PendingWaitTask.STATE_CANCELLED)
+            pendingWaitTasks.remove(task)
+            return PjsipDispatchResult.Unavailable("PJSIP handler rejected post for $label")
+        }
+
+        val completed = try {
+            task.latch.await(timeoutMs, java.util.concurrent.TimeUnit.MILLISECONDS)
         } catch (e: InterruptedException) {
-            log("runOnPjsipThreadAndWait interrupted: ${e.message}", true)
+            pendingWaitTasks.remove(task)
+            if (task.state.compareAndSet(PendingWaitTask.STATE_PENDING, PendingWaitTask.STATE_CANCELLED)) {
+                try { h.removeCallbacks(runnable) } catch (_: Throwable) {}
+            }
+            log("runOnPjsipThreadDispatch ($label) interrupted: ${e.message}", true)
             Thread.currentThread().interrupt()
+            return PjsipDispatchResult.Failed(e)
         }
+
+        pendingWaitTasks.remove(task)
+        if (!completed) {
+            val cancelledBeforeStart = task.state.compareAndSet(
+                PendingWaitTask.STATE_PENDING,
+                PendingWaitTask.STATE_CANCELLED
+            )
+            if (cancelledBeforeStart) {
+                try { h.removeCallbacks(runnable) } catch (_: Throwable) {}
+            }
+            val runningLabel = activePjsipTaskLabel
+            val startedAt = activePjsipTaskStartedAtMs
+            val activeFor = if (startedAt > 0L) (System.currentTimeMillis() - startedAt).coerceAtLeast(0L) else 0L
+            return PjsipDispatchResult.TimedOut(
+                wasRunning = !cancelledBeforeStart,
+                activeTask = runningLabel,
+                activeForMs = activeFor
+            )
+        }
+
+        if (task.state.get() == PendingWaitTask.STATE_CANCELLED) {
+            return PjsipDispatchResult.Unavailable("PJSIP thread stopped while waiting for $label")
+        }
+
         error?.let {
-            log("runOnPjsipThreadAndWait error: ${it.message}", true)
+            log("runOnPjsipThreadDispatch ($label) error: ${it.message}", true)
+            return PjsipDispatchResult.Failed(it)
         }
-        return result
+        @Suppress("UNCHECKED_CAST")
+        return PjsipDispatchResult.Completed(result as T)
     }
 
-    private fun ensurePjsipThread() {
+    /**
+     * Blocking variant used by callers that need the result (makeCall, queries).
+     * Only call from a non-main thread.
+     */
+    internal fun <T> runOnPjsipThreadAndWait(
+        timeoutMs: Long = 15_000L,
+        label: String = "op",
+        ensureThread: Boolean = false,
+        block: () -> T
+    ): T? {
+        return when (val dispatch = runOnPjsipThreadDispatch(label, timeoutMs, ensureThread, block)) {
+            is PjsipDispatchResult.Completed -> dispatch.value
+            is PjsipDispatchResult.TimedOut -> {
+                log(
+                    "runOnPjsipThreadAndWait ($label) timed out after ${timeoutMs}ms " +
+                        "(wasRunning=${dispatch.wasRunning}, activeTask=${dispatch.activeTask}, activeForMs=${dispatch.activeForMs})",
+                    true
+                )
+                null
+            }
+            is PjsipDispatchResult.Unavailable -> {
+                log("runOnPjsipThreadAndWait ($label) unavailable: ${dispatch.reason}", true)
+                null
+            }
+            is PjsipDispatchResult.Failed -> null
+        }
+    }
+
+    private fun ensurePjsipThread(forceRestart: Boolean = false): Handler? {
         synchronized(threadLock) {
-            if (pjsipThread != null && pjsipThread?.isAlive == true && pjsipHandler != null) return
+            val existingThread = pjsipThread
+            val existingHandler = pjsipHandler
+            if (!forceRestart && existingThread != null && existingThread.isAlive && !isStoppingThread && existingHandler != null) {
+                return existingHandler
+            }
+            if (forceRestart) {
+                try { existingHandler?.removeCallbacksAndMessages(null) } catch (_: Throwable) {}
+                try { existingThread?.quitSafely() } catch (_: Throwable) {}
+            }
             val t = HandlerThread("PjsipThread").apply { start() }
+            val h = Handler(t.looper)
+            isStoppingThread = false
             pjsipThread = t
-            pjsipHandler = Handler(t.looper)
+            pjsipHandler = h
             // Post registration so the constant thread the worker sees is this one.
-            Handler(t.looper).post {
+            h.post {
                 registerCurrentThreadEx()
                 log("PJSIP app thread ready: ${Thread.currentThread().name}", false)
             }
+            return h
         }
     }
 
     private fun stopPjsipThread(expectedGeneration: Long? = null) {
+        val pendingToCancel: List<PendingWaitTask>
+        val handlerToStop: Handler?
+        val threadToStop: HandlerThread?
         synchronized(threadLock) {
             if (expectedGeneration != null && expectedGeneration != engineGeneration) {
                 return
             }
-            try {
-                pjsipHandler?.removeCallbacksAndMessages(null)
-            } catch (_: Throwable) {}
-            try {
-                pjsipThread?.quitSafely()
-            } catch (_: Throwable) {}
+            isStoppingThread = true
+            handlerToStop = pjsipHandler
+            threadToStop = pjsipThread
             pjsipThread = null
             pjsipHandler = null
+            pendingToCancel = synchronized(pendingWaitTasks) { pendingWaitTasks.toList() }
         }
+        pendingToCancel.forEach { task ->
+            if (task.state.compareAndSet(PendingWaitTask.STATE_PENDING, PendingWaitTask.STATE_CANCELLED)) {
+                pendingWaitTasks.remove(task)
+                task.latch.countDown()
+            }
+        }
+        try {
+            handlerToStop?.removeCallbacksAndMessages(null)
+        } catch (_: Throwable) {}
+        try {
+            threadToStop?.quitSafely()
+        } catch (_: Throwable) {}
     }
 
     @Volatile
@@ -231,6 +401,69 @@ object SipEngine {
     )
     val registrationEvents: SharedFlow<RegistrationEvent> = _registrationEvents.asSharedFlow()
 
+    private val _transportDisconnectedEvents = MutableSharedFlow<String>(
+        replay = 0,
+        extraBufferCapacity = 8,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST
+    )
+    val transportDisconnectedEvents: SharedFlow<String> = _transportDisconnectedEvents.asSharedFlow()
+
+    @Volatile
+    private var isManagingTransports: Boolean = false
+
+    internal fun getNativeErrorText(errCode: Int): String {
+        if (errCode == 0) return ""
+        return try {
+            endpoint?.utilStrError(errCode)?.trim().orEmpty()
+        } catch (_: Throwable) {
+            ""
+        }
+    }
+
+    /**
+     * Pre-warms Android netd DNS cache on Dispatchers.IO with a bounded timeout before
+     * calling PJSIP account creation so bionic getaddrinfo() does not block PjsipThread
+     * during Wi-Fi <-> Mobile Data transitions or DNS outages.
+     */
+    suspend fun prewarmDnsHosts(accounts: List<SipAccount>, timeoutMs: Long = 2_500L) {
+        val hosts = accounts
+            .filter { it.isEnabled }
+            .flatMap { acc ->
+                val (domainHost, _) = SipRegistrationPolicy.sanitizeDomainAndPort(acc.domain, acc.port)
+                val proxyHost = SipRegistrationPolicy.sanitizeProxyHost(acc.proxy)
+                    .substringBefore(';')
+                    .substringBefore(':')
+                listOf(domainHost, proxyHost)
+            }
+            .map { it.trim().removePrefix("[").removeSuffix("]") }
+            .filter { it.isNotBlank() && !isIpAddressLiteral(it) }
+            .distinct()
+        if (hosts.isEmpty()) return
+
+        withTimeoutOrNull(timeoutMs) {
+            withContext(Dispatchers.IO) {
+                coroutineScope {
+                    hosts.map { host ->
+                        async {
+                            try {
+                                java.net.InetAddress.getAllByName(host)
+                            } catch (_: Throwable) {
+                            }
+                        }
+                    }.awaitAll()
+                }
+            }
+        }
+    }
+
+    private fun isIpAddressLiteral(host: String): Boolean {
+        val ipv4 = host.split('.')
+        if (ipv4.size == 4 && ipv4.all { part -> part.toIntOrNull()?.let { it in 0..255 } == true }) {
+            return true
+        }
+        return host.contains(':')
+    }
+
     private val _sipDetectedBalances = MutableStateFlow<Map<String, MizuParsedBalance>>(emptyMap())
     val sipDetectedBalances: StateFlow<Map<String, MizuParsedBalance>> = _sipDetectedBalances.asStateFlow()
 
@@ -256,11 +489,9 @@ object SipEngine {
         lastProbeAtMs[accountId] = now
         runOnPjsipThread {
             registerCurrentThreadEx()
-            synchronized(pjsipLock) {
-                try {
-                    accountMap[accountId]?.setRegistration(true)
-                } catch (_: Throwable) {}
-            }
+            try {
+                accountMap[accountId]?.setRegistration(true)
+            } catch (_: Throwable) {}
         }
     }
 
@@ -469,12 +700,11 @@ object SipEngine {
         }
     }
 
-    /** Serialize native account destruction with callbacks that inspect Account.info. */
+    /** Safely dispose and delete a native account without holding pjsipLock across PJSUA_LOCK. */
     private fun deleteAccountNative(account: SipAccountDelegate?) {
         if (account == null) return
-        synchronized(pjsipLock) {
-            account.delete()
-        }
+        account.markDisposed()
+        account.delete()
     }
 
     private fun log(message: String, isError: Boolean = false) = logEx(message, isError)
@@ -499,8 +729,7 @@ object SipEngine {
         // The whole PJSIP endpoint lifecycle belongs on the dedicated PJSIP thread:
         // create + libCreate + libInit + libStart all run there so no other thread
         // can race the native init.
-        ensurePjsipThread()
-        val h = pjsipHandler ?: return gen
+        val h = ensurePjsipThread() ?: return gen
         h.post {
             doInitLocked(context, callId)
         }
@@ -521,7 +750,7 @@ object SipEngine {
         // Always serialize onto PjsipThread even if endpoint appears non-null so we cannot
         // return while an in-flight destroy() on PjsipThread is tearing down the old endpoint.
         ensurePjsipThread()
-        runOnPjsipThreadAndWait {
+        runOnPjsipThreadAndWait(timeoutMs = 20_000L, label = "init#$callId", ensureThread = true) {
             doInitLocked(context, callId)
         }
         return gen
@@ -536,33 +765,30 @@ object SipEngine {
      */
     fun queryLiveRegistrationState(accountId: String): RegistrationEvent? {
         if (endpoint == null) return null
-        ensurePjsipThread()
-        return runOnPjsipThreadAndWait {
+        return runOnPjsipThreadAndWait(timeoutMs = 3_000L, label = "queryLiveReg:$accountId", ensureThread = false) {
             registerCurrentThreadEx()
-            synchronized(pjsipLock) {
-                val acc = accountMap[accountId] ?: return@synchronized null
-                val ai = try { acc.info } catch (_: Throwable) { null } ?: return@synchronized null
-                val rawCode = try {
-                    SipRegistrationPolicy.extractSipStatusCode(ai.regStatus?.swigValue(), null)
-                } catch (e: Throwable) {
-                    SipRegistrationPolicy.extractSipStatusCode(null, e.message)
-                }
-                val regLastErr = try { ai.regLastErr } catch (_: Throwable) { 0 }
-                val reason = try { ai.regStatusText?.trim().orEmpty() } catch (_: Throwable) { "" }
-                val status = SipAccountDelegate.classifyRegStatus(
-                    statusCode = rawCode,
-                    isActive = ai.regIsActive,
-                    regLastErr = regLastErr,
-                    reason = reason
-                )
-                RegistrationEvent(
-                    accountId = accountId,
-                    status = status,
-                    statusCode = rawCode,
-                    reason = reason,
-                    regLastErr = regLastErr
-                )
+            val acc = accountMap[accountId] ?: return@runOnPjsipThreadAndWait null
+            val ai = try { acc.info } catch (_: Throwable) { null } ?: return@runOnPjsipThreadAndWait null
+            val rawCode = try {
+                SipRegistrationPolicy.extractSipStatusCode(ai.regStatus?.swigValue(), null)
+            } catch (e: Throwable) {
+                SipRegistrationPolicy.extractSipStatusCode(null, e.message)
             }
+            val regLastErr = try { ai.regLastErr } catch (_: Throwable) { 0 }
+            val reason = try { ai.regStatusText?.trim().orEmpty() } catch (_: Throwable) { "" }
+            val status = SipAccountDelegate.classifyRegStatus(
+                statusCode = rawCode,
+                isActive = ai.regIsActive,
+                regLastErr = regLastErr,
+                reason = reason
+            )
+            RegistrationEvent(
+                accountId = accountId,
+                status = status,
+                statusCode = rawCode,
+                reason = reason,
+                regLastErr = regLastErr
+            )
         }
     }
 
@@ -579,9 +805,7 @@ object SipEngine {
             try {
                 acc.setRegistration(true)
             } catch (e: Throwable) {
-                val isBusy = e.message?.contains("PJSIP_EBUSY", ignoreCase = true) == true ||
-                    e.message?.contains("Object is busy", ignoreCase = true) == true
-                if (!isBusy) {
+                if (!isPjsipBusyError(e)) {
                     log("refreshExistingAccountIfIdle failed for $accountId: ${e.message}", true)
                     _registrationEvents.tryEmit(
                         RegistrationEvent(accountId, RegStatus.ERROR, 0, e.message ?: "Refresh failed")
@@ -616,7 +840,18 @@ object SipEngine {
                 log("#$callId: Creating PJSIP Endpoint...")
 
                 val ep = try {
-                    Endpoint()
+                    object : Endpoint() {
+                        override fun onTransportState(prm: OnTransportStateParam) {
+                            try {
+                                val st = prm.state
+                                val err = prm.lastError
+                                if (!isManagingTransports && st == pjsip_transport_state.PJSIP_TP_STATE_DISCONNECTED) {
+                                    log("onTransportState: transport disconnected (lastError=$err)", true)
+                                    _transportDisconnectedEvents.tryEmit("tp_disconnected:$err")
+                                }
+                            } catch (_: Throwable) {}
+                        }
+                    }
                 } catch (e: Throwable) {
                     log("#$callId: CRITICAL: Failed to create Endpoint instance: ${e.message}", true)
                     return
@@ -748,17 +983,52 @@ object SipEngine {
     fun addAccount(account: SipAccount, forceRecreate: Boolean = false): Boolean {
         logEx("addAccount requested: id=${account.id} user=${account.username} forceRecreate=$forceRecreate")
         ensurePjsipThread()
-        val result = runOnPjsipThreadAndWait {
+        var dispatch = runOnPjsipThreadDispatch(
+            label = "addAccount:${account.id}",
+            timeoutMs = 20_000L,
+            ensureThread = true
+        ) {
             addAccountOnPjsipThread(account, forceRecreate = forceRecreate)
         }
-        if (result == null) {
-            log("addAccount timed out waiting for PJSIP thread for ${account.id}", true)
-            _registrationEvents.tryEmit(
-                RegistrationEvent(account.id, RegStatus.ERROR, 0, "SIP engine busy — timed out")
-            )
-            return false
+        if (dispatch is PjsipDispatchResult.Unavailable) {
+            log("addAccount thread was restarting (${dispatch.reason}); retrying once for ${account.id}", false)
+            ensurePjsipThread(forceRestart = true)
+            dispatch = runOnPjsipThreadDispatch(
+                label = "addAccountRetry:${account.id}",
+                timeoutMs = 20_000L,
+                ensureThread = true
+            ) {
+                addAccountOnPjsipThread(account, forceRecreate = forceRecreate)
+            }
         }
-        return result
+        return when (dispatch) {
+            is PjsipDispatchResult.Completed -> dispatch.value
+            is PjsipDispatchResult.TimedOut -> {
+                log(
+                    "addAccount timed out waiting for PJSIP thread for ${account.id} " +
+                        "(wasRunning=${dispatch.wasRunning}, activeTask=${dispatch.activeTask}, activeForMs=${dispatch.activeForMs})",
+                    true
+                )
+                _registrationEvents.tryEmit(
+                    RegistrationEvent(account.id, RegStatus.ERROR, 0, "Retrying SIP registration...")
+                )
+                false
+            }
+            is PjsipDispatchResult.Unavailable -> {
+                log("addAccount unavailable for ${account.id}: ${dispatch.reason}", true)
+                _registrationEvents.tryEmit(
+                    RegistrationEvent(account.id, RegStatus.ERROR, 0, "Retrying SIP registration...")
+                )
+                false
+            }
+            is PjsipDispatchResult.Failed -> {
+                log("addAccount failed with exception for ${account.id}: ${dispatch.error.message}", true)
+                _registrationEvents.tryEmit(
+                    RegistrationEvent(account.id, RegStatus.ERROR, 0, dispatch.error.message ?: "Account setup failed")
+                )
+                false
+            }
+        }
     }
 
     fun reregisterAccount(account: SipAccount, forceRecreate: Boolean = false) {
@@ -773,9 +1043,7 @@ object SipEngine {
                     _registrationEvents.tryEmit(RegistrationEvent(account.id, RegStatus.REGISTERING, 0, "Registering..."))
                     return@runOnPjsipThread
                 } catch (e: Throwable) {
-                    val isBusy = e.message?.contains("PJSIP_EBUSY", ignoreCase = true) == true ||
-                            e.message?.contains("Object is busy", ignoreCase = true) == true
-                    if (isBusy) {
+                    if (isPjsipBusyError(e)) {
                         log("Account ${account.id} registration already in flight")
                         return@runOnPjsipThread
                     }
@@ -808,9 +1076,7 @@ object SipEngine {
                 try {
                     acc.setRegistration(true)
                 } catch (e: Throwable) {
-                    val isBusy = e.message?.contains("PJSIP_EBUSY", ignoreCase = true) == true ||
-                        e.message?.contains("Object is busy", ignoreCase = true) == true
-                    if (!isBusy) {
+                    if (!isPjsipBusyError(e)) {
                         log("ensureKeepAliveRefresh ($accId): setRegistration failed: ${e.message}", true)
                     }
                 }
@@ -853,9 +1119,7 @@ object SipEngine {
                             // PJSIP_EBUSY (171001) means a REGISTER transaction is already
                             // in flight, so the account is registering on its own. Destroying
                             // and re-adding it here only churns the transport/transaction.
-                            val isBusy = e.message?.contains("PJSIP_EBUSY", ignoreCase = true) == true ||
-                                    e.message?.contains("Object is busy", ignoreCase = true) == true
-                            if (isBusy) {
+                            if (isPjsipBusyError(e)) {
                                 log("Account ${account.id} already has a registration in flight, skipping re-registration")
                                 return true
                             }
@@ -906,11 +1170,12 @@ object SipEngine {
                     "sip:$cleanDomain$transportSuffix"
                 }
 
-                regConfig.timeoutSec = 90
-                regConfig.retryIntervalSec = 30
-                regConfig.firstRetryIntervalSec = 10
-                regConfig.randomRetryIntervalSec = 5
+                regConfig.timeoutSec = 180
+                regConfig.retryIntervalSec = 0
+                regConfig.firstRetryIntervalSec = 0
+                regConfig.randomRetryIntervalSec = 0
                 regConfig.delayBeforeRefreshSec = 15
+                regConfig.unregWaitMsec = 500
 
                 val authUser = account.authUsername?.trim()?.ifBlank { cleanUsername } ?: cleanUsername
                 val cred = AuthCredInfo("digest", "*", authUser, 0, account.password)
@@ -1094,7 +1359,9 @@ object SipEngine {
             try {
                 accountMap[accountId]?.setRegistration(true)
             } catch (e: Throwable) {
-                log("reconnectAccount failed: ${e.message}", true)
+                if (!isPjsipBusyError(e)) {
+                    log("reconnectAccount failed: ${e.message}", true)
+                }
             }
         }
     }
@@ -1123,27 +1390,54 @@ object SipEngine {
         }
     }
 
-    fun reconnectOnNetworkChange(network: Network?, context: Context) {
-        runOnPjsipThreadAndWait {
-            registerCurrentThreadEx()
-            reconnectOnNetworkChangeOnThread(network, context)
+    fun reconnectOnNetworkChange(
+        network: Network?,
+        context: Context,
+        skipAccountIds: Set<String> = emptySet()
+    ): Boolean {
+        ensurePjsipThread()
+        return when (
+            val dispatch = runOnPjsipThreadDispatch(
+                label = "reconnectNetwork",
+                timeoutMs = 25_000L,
+                ensureThread = true
+            ) {
+                registerCurrentThreadEx()
+                reconnectOnNetworkChangeOnThread(network, context, skipAccountIds)
+                true
+            }
+        ) {
+            is PjsipDispatchResult.Completed -> dispatch.value
+            is PjsipDispatchResult.TimedOut -> {
+                log(
+                    "reconnectOnNetworkChange timed out (wasRunning=${dispatch.wasRunning}, activeTask=${dispatch.activeTask}, activeForMs=${dispatch.activeForMs})",
+                    true
+                )
+                false
+            }
+            is PjsipDispatchResult.Unavailable -> {
+                log("reconnectOnNetworkChange unavailable: ${dispatch.reason}", true)
+                false
+            }
+            is PjsipDispatchResult.Failed -> false
         }
     }
 
-    private fun reconnectOnNetworkChangeOnThread(network: Network?, context: Context) {
+    private fun reconnectOnNetworkChangeOnThread(
+        network: Network?,
+        context: Context,
+        skipAccountIds: Set<String> = emptySet()
+    ) {
         if (endpoint == null) {
             doInitLocked(context, ++initCallCount)
         }
         val ep = endpoint ?: return
 
-        log("reconnectOnNetworkChange: network=$network")
+        log("reconnectOnNetworkChange: network=$network skip=${skipAccountIds.size}")
 
-        val savedConfigs = accountConfigs.values.toList()
-        accountMap.keys.toList().forEach { accId ->
-            removeAccountOnPjsipThread(accId)
-        }
-        accountMap.clear()
-
+        val savedConfigs = accountConfigs.values
+            .filter { it.isEnabled && it.id !in skipAccountIds }
+        isManagingTransports = true
         val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
         val currentDefault = try { cm?.activeNetwork } catch (_: Throwable) { null }
         val boundToNetwork = if (cm != null && network != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && currentDefault != network) {
@@ -1160,6 +1454,11 @@ object SipEngine {
         }
 
         try {
+            accountMap.keys.toList().forEach { accId ->
+                removeAccountOnPjsipThread(accId)
+            }
+            accountMap.clear()
+
             transportManager.closeTransports(ep, ::log)
             transportManager.recreateTransports(ep, ::log)
 
@@ -1171,6 +1470,7 @@ object SipEngine {
                 }
             }
         } finally {
+            isManagingTransports = false
             if (boundToNetwork) {
                 try {
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
@@ -1192,7 +1492,9 @@ object SipEngine {
                     try {
                         acc.setRegistration(true)
                     } catch (e: Throwable) {
-                        log("handleIpChange: re-register failed: ${e.message}", true)
+                        if (!isPjsipBusyError(e)) {
+                            log("handleIpChange: re-register failed: ${e.message}", true)
+                        }
                     }
                 }
 
@@ -1344,6 +1646,18 @@ object SipEngine {
                 }
                 _callSession.value = _callSession.value?.copy(isRecording = false, isRecordingPending = false)
                 syncSipState()
+            }
+        }
+    }
+
+    /** Non-blocking recorder teardown safe to invoke from native worker callbacks. */
+    fun stopRecordingAsync() {
+        recordingEpoch.incrementAndGet()
+        pendingRecordingFilePath = null
+        runOnPjsipThread {
+            registerCurrentThreadEx()
+            synchronized(pjsipLock) {
+                stopRecordingLocked()
             }
         }
     }
@@ -1799,7 +2113,7 @@ object SipEngine {
         remoteDisplayName: String = "",
         allowMultiple: Boolean = false
     ): Boolean {
-        return runOnPjsipThreadAndWait {
+        return runOnPjsipThreadAndWait(timeoutMs = 15_000L, label = "makeCall:$accountId", ensureThread = true) {
             registerCurrentThreadEx()
             makeCallOnThread(accountId, destination, remoteDisplayName, allowMultiple)
         } ?: false
@@ -2306,6 +2620,9 @@ object SipEngine {
         PreferredCodec.ILBC  -> "ilbc"
     }
 
+    @Volatile
+    private var lastCodecConfigSignature: String? = null
+
     private fun configureCodecs(account: SipAccount) {
         val ep = endpoint ?: return
         val cleanAccount = account.withSanitizedCodecs()
@@ -2313,6 +2630,10 @@ object SipEngine {
         val targetCodecId = explicitPreferred?.toCodecId()
         val controllableIds = PreferredCodec.entries.map { it.toCodecId() }.toSet()
         val enabled = cleanAccount.enabledCodecs.ifEmpty { DEFAULT_ENABLED_CODECS }
+        val signature = "${targetCodecId ?: "auto"}|${enabled.map { it.name }.sorted().joinToString(",")}"
+        if (signature == lastCodecConfigSignature) {
+            return
+        }
 
         try {
             val codecs = ep.codecEnum()
@@ -2415,8 +2736,10 @@ object SipEngine {
                 log("Note on EC settings: ${e.message}")
             }
 
+            lastCodecConfigSignature = signature
             log("Codec & Audio configuration complete. Preferred=${targetCodecId ?: "auto(HD-first)"}")
         } catch (e: Throwable) {
+            lastCodecConfigSignature = null
             log("Error configuring codecs: ${e.message}", true)
         }
     }
@@ -2640,15 +2963,14 @@ object SipEngine {
     }
 
     fun getAvailableCodecs(): List<com.ipdial.data.model.CodecInfo> {
-        val ep = endpoint ?: return emptyList()
-        // May be called from UI/IO threads (ViewModel). The native pjsua2 call
-        // requires the calling thread to be registered with PJSIP — otherwise
-        // pj_mutex assertions can abort the process.
-        registerCurrentThreadEx()
-        return synchronized(pjsipLock) {
-            try {
-                val codecs = ep.codecEnum()
-                val result = mutableListOf<com.ipdial.data.model.CodecInfo>()
+        if (endpoint == null) return emptyList()
+        return runOnPjsipThreadAndWait(timeoutMs = 5_000L, label = "getAvailableCodecs", ensureThread = false) {
+            registerCurrentThreadEx()
+            val ep = endpoint ?: return@runOnPjsipThreadAndWait emptyList()
+            synchronized(pjsipLock) {
+                try {
+                    val codecs = ep.codecEnum()
+                    val result = mutableListOf<com.ipdial.data.model.CodecInfo>()
                 for (i in 0 until codecs.size.toInt()) {
                     val codec = codecs.get(i)
                     val codecId = codec.codecId
@@ -2711,7 +3033,8 @@ object SipEngine {
                 log("Error enumerating codecs: ${e.message}", true)
                 emptyList()
             }
-        }
+            }
+        } ?: emptyList()
     }
 
     /**
@@ -2729,16 +3052,17 @@ object SipEngine {
     }
 
     fun setCodecPriority(codecId: String, priority: Short) {
-        // May be called from UI/IO threads (ViewModel). Register the calling
-        // thread with PJSIP before touching native endpoint objects.
-        registerCurrentThreadEx()
-        synchronized(pjsipLock) {
-            val ep = endpoint ?: return
-            try {
-                ep.codecSetPriority(codecId, priority)
-                log("Codec priority set: $codecId -> $priority")
-            } catch (e: Exception) {
-                log("Error setting codec priority: ${e.message}", true)
+        lastCodecConfigSignature = null
+        runOnPjsipThread {
+            registerCurrentThreadEx()
+            synchronized(pjsipLock) {
+                val ep = endpoint ?: return@runOnPjsipThread
+                try {
+                    ep.codecSetPriority(codecId, priority)
+                    log("Codec priority set: $codecId -> $priority")
+                } catch (e: Exception) {
+                    log("Error setting codec priority: ${e.message}", true)
+                }
             }
         }
     }
@@ -2759,12 +3083,14 @@ object SipEngine {
             }
             registerCurrentThreadEx()
             try {
+                isManagingTransports = true
                 callMap.values.forEach { it.delete() }
                 callMap.clear()
                 accountMap.values.forEach { deleteAccountNative(it) }
                 accountMap.clear()
                 accountConfigs.clear()
                 accountPushConfigs.clear()
+                lastCodecConfigSignature = null
 
                 stopAnnouncementPlayerLocked()
                 recorder?.delete()
@@ -2792,6 +3118,7 @@ object SipEngine {
             } catch (e: Throwable) {
                 log("destroy failed: ${e.message}", true)
             } finally {
+                isManagingTransports = false
                 stopPjsipThread(expectedGeneration)
             }
         }
@@ -2867,7 +3194,7 @@ object SipEngine {
      * Returns a triple of (codecName, clockRateHz, dumpText) or null if no active call.
      */
     fun snapshotCallQuality(): Triple<String, Int, String>? {
-        return runOnPjsipThreadAndWait {
+        return runOnPjsipThreadAndWait(timeoutMs = 5_000L, label = "snapshotCallQuality", ensureThread = false) {
             registerCurrentThreadEx()
             synchronized(pjsipLock) {
                 val session = _callSession.value ?: return@synchronized null
@@ -2902,7 +3229,7 @@ object SipEngine {
      * but returns a diagnostic result (method used, success/failure).
      */
     fun probeDtmf(digit: Char): Pair<String, Boolean> {
-        return runOnPjsipThreadAndWait {
+        return runOnPjsipThreadAndWait(timeoutMs = 5_000L, label = "probeDtmf", ensureThread = false) {
             registerCurrentThreadEx()
             val session = _callSession.value
                 ?: return@runOnPjsipThreadAndWait "NO_SESSION" to false

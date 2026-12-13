@@ -101,9 +101,46 @@ object SipRegistrationPolicy {
             lower.contains("reset") ||
             lower.contains("refused") ||
             lower.contains("unreachable") ||
+            lower.contains("unavailable") ||
             lower.contains("resolve") ||
             lower.contains("dns") ||
-            lower.contains("tls")
+            lower.contains("tls") ||
+            lower.contains("network") ||
+            lower.contains("connection") ||
+            lower.contains("host not found")
+    }
+
+    fun formatRegistrationErrorReason(
+        statusCode: Int,
+        regLastErr: Int,
+        rawReason: String,
+        nativeErrText: String = ""
+    ): String {
+        val cleanRaw = rawReason.trim()
+        val cleanNative = nativeErrText.trim()
+        val combinedLower = "$cleanRaw $cleanNative".lowercase()
+
+        return when {
+            statusCode == 408 -> "Server not responding (408 timeout)"
+            statusCode == 502 || statusCode == 503 || statusCode == 504 ->
+                if (cleanRaw.isNotBlank() && !cleanRaw.equals("Service Unavailable", ignoreCase = true)) {
+                    "Server unavailable ($statusCode: $cleanRaw)"
+                } else {
+                    "Server unavailable ($statusCode)"
+                }
+            regLastErr == 70018 || combinedLower.contains("resolve") || combinedLower.contains("host not found") || combinedLower.contains("dns") ->
+                "Server DNS unreachable — retrying"
+            regLastErr == 120111 || combinedLower.contains("refused") ->
+                "Server unavailable (connection refused)"
+            regLastErr == 120101 || regLastErr == 120113 || combinedLower.contains("unreachable") ->
+                "Server unreachable — retrying"
+            combinedLower.contains("timed out") || combinedLower.contains("timeout") ->
+                "Connection timed out — server may be down"
+            cleanRaw.isNotBlank() -> cleanRaw
+            cleanNative.isNotBlank() -> cleanNative
+            regLastErr != 0 -> "Server/network error ($regLastErr)"
+            else -> ""
+        }
     }
 
     fun computeRetryDelayMs(attempt: Int): Long = when {
@@ -112,6 +149,50 @@ object SipRegistrationPolicy {
         attempt == 3 -> 20_000L
         else -> 30_000L
     }
+
+    /**
+     * Avoid tearing down PJSIP sockets/transports on every server-down retry when the
+     * device's network interface has not changed. Rebuild immediately only if transports
+     * are actually marked dirty, or periodically (every 3rd failure when no other account
+     * is healthy) to escape silent carrier NAT port blackholes.
+     */
+    fun shouldRebuildTransportsOnRetry(
+        attempt: Int,
+        transportDirty: Boolean,
+        hasActiveCall: Boolean,
+        otherHealthyRegistered: Boolean,
+        isTransientTransportFailure: Boolean
+    ): Boolean {
+        if (hasActiveCall) return false
+        if (transportDirty) return true
+        if (otherHealthyRegistered || !isTransientTransportFailure) return false
+        return attempt >= 3 && attempt % 3 == 0
+    }
+
+    fun shouldForceRecreateOnRetry(
+        attempt: Int,
+        isLiveInEngine: Boolean,
+        isTransientTransportFailure: Boolean
+    ): Boolean {
+        if (!isLiveInEngine) return true
+        return isTransientTransportFailure && attempt >= 2 && attempt % 2 == 0
+    }
+
+    fun shouldWakeRetryOnResumeOrPush(
+        source: String,
+        regStatus: RegStatus,
+        isAuthFailed: Boolean
+    ): Boolean {
+        if (isAuthFailed || regStatus != RegStatus.ERROR) return false
+        return source == "resume check" ||
+            source == "fcm push wake" ||
+            source == "transport disconnected"
+    }
+
+    fun shouldRecoverAfterCallEnded(
+        transportDirty: Boolean,
+        hasRecoverableNonRegisteredAccount: Boolean
+    ): Boolean = transportDirty || hasRecoverableNonRegisteredAccount
 
     fun isRegisteringStuck(
         startedAtMs: Long?,

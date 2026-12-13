@@ -247,11 +247,9 @@ class SipCallDelegate(
                     }, resetDelayMs)
 
                     try {
-                        synchronized(SipEngine.pjsipLock) {
-                            SipEngine.stopRecordingLocked()
-                        }
+                        SipEngine.stopRecordingAsync()
                     } catch (e: Throwable) {
-                        log("Failed to delete recorder on disconnect: ${e.message}", true)
+                        log("Failed to schedule recorder stop on disconnect: ${e.message}", true)
                     }
                 } else {
                     log("ONCALLSTATE DISCONNECT: other SIP leg(s) remain active — keeping audio & conference alive", false)
@@ -450,11 +448,9 @@ class SipCallDelegate(
                             stopAudioWatchdog()
                             SipAudioController.clearPendingDtmf()
                             try {
-                                synchronized(SipEngine.pjsipLock) {
-                                    SipEngine.stopRecordingLocked()
-                                }
+                                SipEngine.stopRecordingAsync()
                             } catch (e: Throwable) {
-                                log("ONCALLTSXSTATE: failed to delete recorder: ${e.message}", true)
+                                log("ONCALLTSXSTATE: failed to schedule recorder stop: ${e.message}", true)
                             }
                             if (statusCode > 0 || !statusReason.isNullOrBlank()) {
                                 SipEngine.pendingDisconnectInfo = Pair(if (statusCode > 0) statusCode else null, statusReason)
@@ -475,16 +471,35 @@ class SipCallDelegate(
     }
 
     override fun onCallMediaState(prm: OnCallMediaStateParam) {
-        // This callback runs on the PJSIP worker thread. It touches native call
-        // media objects, so it must be serialized against any concurrent API calls
-        // (mute/volume/DTMF on the PJSIP thread, speaker EC on the main thread).
-        synchronized(SipEngine.pjsipLock) {
-            onCallMediaStateLocked(prm)
+        // Apply Android AudioManager state immediately without holding pjsipLock,
+        // then run native pjsua2 media queries and conference-bridge wiring on the
+        // single PjsipThread so the native SIP worker thread never deadlocks with
+        // app-side pjsua2 operations.
+        val currentCallId = try { getId() } catch (_: Throwable) { -1 }
+        try {
+            if (audioManager.mode != AudioManager.MODE_IN_COMMUNICATION) {
+                audioManager.mode = AudioManager.MODE_IN_COMMUNICATION
+            }
+            val legMuted = (currentCallId >= 0 && SipEngine.sipLegs[currentCallId]?.isMuted == true) ||
+                SipEngine.callSession.value?.isMuted == true
+            audioManager.isMicrophoneMute = legMuted
+            SipEngine.audioRouter?.requestAudioFocus()
+        } catch (e: Throwable) {
+            log("Audio setup failed in onCallMediaState: ${e.message}", true)
+        }
+
+        SipEngine.runOnPjsipThread {
+            if (_isDeleteScheduled || SipEngine.endpoint == null) return@runOnPjsipThread
+            SipEngine.registerCurrentThreadEx()
+            synchronized(SipEngine.pjsipLock) {
+                onCallMediaStateLocked(currentCallId)
+            }
         }
     }
 
-    private fun onCallMediaStateLocked(prm: OnCallMediaStateParam) {
+    private fun onCallMediaStateLocked(capturedCallId: Int) {
         try {
+            if (_isDeleteScheduled || SipEngine.endpoint == null) return
             val ci = try { info } catch (e: Throwable) {
                 log("Failed to get call info in onCallMediaState: ${e.message}", true)
                 return
@@ -495,19 +510,7 @@ class SipCallDelegate(
                 return
             }
 
-            val currentCallId = try { getId() } catch (_: Throwable) { -1 }
-            try {
-                if (audioManager.mode != AudioManager.MODE_IN_COMMUNICATION) {
-                    audioManager.mode = AudioManager.MODE_IN_COMMUNICATION
-                }
-                val legMuted = (currentCallId >= 0 && SipEngine.sipLegs[currentCallId]?.isMuted == true) ||
-                    SipEngine.callSession.value?.isMuted == true
-                audioManager.isMicrophoneMute = legMuted
-                SipEngine.audioRouter?.requestAudioFocus()
-            } catch (e: Throwable) {
-                log("Audio setup failed in onCallMediaState: ${e.message}", true)
-            }
-
+            val currentCallId = if (capturedCallId >= 0) capturedCallId else try { getId() } catch (_: Throwable) { -1 }
             log("onCallMediaState: callId=$currentCallId state=${ci.stateText} mediaCount=${ci.media.size}", false)
 
             val adm = endpoint()?.audDevManager()
@@ -570,20 +573,6 @@ class SipCallDelegate(
             SipAudioController.flushPendingDtmf()
 
             // Task 7 — graceful degradation on media/turn failures.
-            //
-            // When ICE is enabled and a call NEEDS the TURN relay (symmetric NAT,
-            // CGNAT, UDP blocked), media carries its own error state:
-            // PJSUA_CALL_MEDIA_ERROR fires when ICE/TURN allocation or negotiation
-            // fails (e.g. the 20 GB/month quota is exhausted, or TURN is
-            // unreachable). That is exactly the scenario the task calls "silently
-            // hang or stuck call screen" — the call is up in the signaling sense,
-            // but NO media can ever flow.
-            //
-            // Note: we only act on media ERROR (native, tie-lifetime) — we never
-            // touch the established call-disconnect handling in onCallState /
-            // onCallTsxState, and we do NOT treat "capture/playback device null"
-            // as a network error (that is a separate local-audio failure, logged
-            // as WARNING above).
             if (ci.media.size > 0) {
                 val anyMediaError = (0 until ci.media.size.toInt()).any { idx ->
                     try {

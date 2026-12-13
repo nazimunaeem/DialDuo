@@ -306,4 +306,187 @@ class SipRegistrationPolicyTest {
         assertEquals(0, policy.sipOutboundUse)
         assertEquals(15, policy.udpKeepAliveIntervalSec)
     }
+
+    @Test
+    fun classifyRegistrationOutcome_flagsServerUnavailableAndConnectionResetReasons() {
+        assertEquals(
+            RegStatus.ERROR,
+            SipRegistrationPolicy.classifyRegistrationOutcome(
+                statusCode = 0,
+                isActive = false,
+                regLastErr = 0,
+                reason = "Server unavailable"
+            )
+        )
+        assertEquals(
+            RegStatus.ERROR,
+            SipRegistrationPolicy.classifyRegistrationOutcome(
+                statusCode = 0,
+                isActive = false,
+                regLastErr = 0,
+                reason = "Connection reset by peer"
+            )
+        )
+    }
+
+    @Test
+    fun formatRegistrationErrorReason_producesClearMessagesForServerAndTransportFailures() {
+        assertEquals(
+            "Server not responding (408 timeout)",
+            SipRegistrationPolicy.formatRegistrationErrorReason(
+                statusCode = 408,
+                regLastErr = 0,
+                rawReason = "Request Timeout"
+            )
+        )
+        assertEquals(
+            "Server unavailable (503)",
+            SipRegistrationPolicy.formatRegistrationErrorReason(
+                statusCode = 503,
+                regLastErr = 0,
+                rawReason = "Service Unavailable"
+            )
+        )
+        assertEquals(
+            "Server unavailable (502: Bad Gateway)",
+            SipRegistrationPolicy.formatRegistrationErrorReason(
+                statusCode = 502,
+                regLastErr = 0,
+                rawReason = "Bad Gateway"
+            )
+        )
+        assertEquals(
+            "Server DNS unreachable — retrying",
+            SipRegistrationPolicy.formatRegistrationErrorReason(
+                statusCode = 0,
+                regLastErr = 70018,
+                rawReason = ""
+            )
+        )
+        assertEquals(
+            "Server unavailable (connection refused)",
+            SipRegistrationPolicy.formatRegistrationErrorReason(
+                statusCode = 0,
+                regLastErr = 120111,
+                rawReason = ""
+            )
+        )
+        assertEquals(
+            "Server unreachable — retrying",
+            SipRegistrationPolicy.formatRegistrationErrorReason(
+                statusCode = 0,
+                regLastErr = 120101,
+                rawReason = ""
+            )
+        )
+        assertEquals(
+            "Custom gateway down",
+            SipRegistrationPolicy.formatRegistrationErrorReason(
+                statusCode = 0,
+                regLastErr = 171060,
+                rawReason = "",
+                nativeErrText = "Custom gateway down"
+            )
+        )
+    }
+
+    @Test
+    fun shouldRebuildTransportsOnRetry_avoidsTearingDownCleanSocketsOnEveryServerDownRetry() {
+        assertFalse(
+            SipRegistrationPolicy.shouldRebuildTransportsOnRetry(
+                attempt = 1,
+                transportDirty = true,
+                hasActiveCall = true,
+                otherHealthyRegistered = false,
+                isTransientTransportFailure = true
+            )
+        )
+        assertTrue(
+            SipRegistrationPolicy.shouldRebuildTransportsOnRetry(
+                attempt = 1,
+                transportDirty = true,
+                hasActiveCall = false,
+                otherHealthyRegistered = true,
+                isTransientTransportFailure = true
+            )
+        )
+        assertFalse(
+            SipRegistrationPolicy.shouldRebuildTransportsOnRetry(
+                attempt = 1,
+                transportDirty = false,
+                hasActiveCall = false,
+                otherHealthyRegistered = false,
+                isTransientTransportFailure = true
+            )
+        )
+        assertFalse(
+            SipRegistrationPolicy.shouldRebuildTransportsOnRetry(
+                attempt = 2,
+                transportDirty = false,
+                hasActiveCall = false,
+                otherHealthyRegistered = false,
+                isTransientTransportFailure = true
+            )
+        )
+        assertTrue(
+            SipRegistrationPolicy.shouldRebuildTransportsOnRetry(
+                attempt = 3,
+                transportDirty = false,
+                hasActiveCall = false,
+                otherHealthyRegistered = false,
+                isTransientTransportFailure = true
+            )
+        )
+        assertFalse(
+            SipRegistrationPolicy.shouldRebuildTransportsOnRetry(
+                attempt = 3,
+                transportDirty = false,
+                hasActiveCall = false,
+                otherHealthyRegistered = true,
+                isTransientTransportFailure = true
+            )
+        )
+    }
+
+    @Test
+    fun shouldForceRecreateOnRetry_recreatesMissingOrPeriodicTransientAccounts() {
+        assertTrue(
+            SipRegistrationPolicy.shouldForceRecreateOnRetry(
+                attempt = 1,
+                isLiveInEngine = false,
+                isTransientTransportFailure = false
+            )
+        )
+        assertFalse(
+            SipRegistrationPolicy.shouldForceRecreateOnRetry(
+                attempt = 1,
+                isLiveInEngine = true,
+                isTransientTransportFailure = true
+            )
+        )
+        assertTrue(
+            SipRegistrationPolicy.shouldForceRecreateOnRetry(
+                attempt = 2,
+                isLiveInEngine = true,
+                isTransientTransportFailure = true
+            )
+        )
+    }
+
+    @Test
+    fun shouldWakeRetryOnResumeOrPush_respectsSourceStatusAndAuthFailure() {
+        assertTrue(SipRegistrationPolicy.shouldWakeRetryOnResumeOrPush("resume check", RegStatus.ERROR, false))
+        assertTrue(SipRegistrationPolicy.shouldWakeRetryOnResumeOrPush("fcm push wake", RegStatus.ERROR, false))
+        assertTrue(SipRegistrationPolicy.shouldWakeRetryOnResumeOrPush("transport disconnected", RegStatus.ERROR, false))
+        assertFalse(SipRegistrationPolicy.shouldWakeRetryOnResumeOrPush("resume check", RegStatus.ERROR, true))
+        assertFalse(SipRegistrationPolicy.shouldWakeRetryOnResumeOrPush("resume check", RegStatus.REGISTERED, false))
+        assertFalse(SipRegistrationPolicy.shouldWakeRetryOnResumeOrPush("periodic check", RegStatus.ERROR, false))
+    }
+
+    @Test
+    fun shouldRecoverAfterCallEnded_detectsDirtyTransportOrNonRegisteredAccount() {
+        assertFalse(SipRegistrationPolicy.shouldRecoverAfterCallEnded(false, false))
+        assertTrue(SipRegistrationPolicy.shouldRecoverAfterCallEnded(true, false))
+        assertTrue(SipRegistrationPolicy.shouldRecoverAfterCallEnded(false, true))
+    }
 }

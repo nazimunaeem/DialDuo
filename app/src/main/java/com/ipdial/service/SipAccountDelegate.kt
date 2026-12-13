@@ -29,15 +29,20 @@ class SipAccountDelegate(
     private val onBalanceDetected: (String, MizuParsedBalance) -> Unit = { _, _ -> }
 ) : Account() {
 
+    @Volatile
+    private var isDisposed = false
+
+    fun markDisposed() {
+        isDisposed = true
+    }
+
     override fun onRegState(prm: OnRegStateParam) {
-        // Account.info() crosses into the native PJSIP object. Serialize the
-        // callback's native reads with SipEngine's account destruction.
-        synchronized(SipEngine.pjsipLock) {
-            try {
-                val ai = try { info } catch (e: Throwable) {
-                    log("CRITICAL: Account $accountId info retrieval failed: ${e.message}", true)
-                    return
-                }
+        if (isDisposed) return
+        try {
+            val ai = try { info } catch (e: Throwable) {
+                log("CRITICAL: Account $accountId info retrieval failed: ${e.message}", true)
+                return
+            }
 
                 if (ai == null) {
                     log("CRITICAL: Account $accountId info is null", true)
@@ -69,12 +74,18 @@ class SipAccountDelegate(
                 } catch (_: Throwable) {
                     ""
                 }
-                val reasonText = when {
+                val rawReasonText = when {
                     aiReason.isNotBlank() -> aiReason
                     prmReason.isNotBlank() -> prmReason
-                    regLastErr != 0 -> "Transport/network error ($regLastErr)"
                     else -> ""
                 }
+                val nativeErrText = if (regLastErr != 0) SipEngine.getNativeErrorText(regLastErr) else ""
+                val reasonText = SipRegistrationPolicy.formatRegistrationErrorReason(
+                    statusCode = statusCode,
+                    regLastErr = regLastErr,
+                    rawReason = rawReasonText,
+                    nativeErrText = nativeErrText
+                )
                 log("onRegState: Account $accountId code=$statusCode err=$regLastErr reason=$reasonText active=${ai.regIsActive}", false)
 
                 val status = classifyRegStatus(statusCode, ai.regIsActive, regLastErr, reasonText)
@@ -105,52 +116,49 @@ class SipAccountDelegate(
                                 MizuBalanceEngine.parseLabeledBalanceText(text, MizuBalanceSource.SIP_REGISTER)
                             } else null
                     }
-                if (parsedFromReason != null) {
-                    onBalanceDetected(accountId, parsedFromReason)
-                }
-            } catch (e: Throwable) {
-                log("onRegState failed for account $accountId: ${e.message}", true)
+            if (parsedFromReason != null) {
+                onBalanceDetected(accountId, parsedFromReason)
             }
+        } catch (e: Throwable) {
+            log("onRegState failed for account $accountId: ${e.message}", true)
         }
     }
 
     override fun onMwiInfo(prm: OnMwiInfoParam) {
-        synchronized(SipEngine.pjsipLock) {
-            try {
-                val wholeMsg = try { prm.rdata?.wholeMsg } catch (_: Throwable) { null }
-                val infoLine = try { prm.rdata?.info } catch (_: Throwable) { null }
-                val parsed = wholeMsg?.takeIf { it.isNotBlank() }?.let {
-                    MizuBalanceEngine.extractFromRawSipMessage(it, MizuBalanceSource.SIP_SUBSCRIBE_NOTIFY)
-                } ?: infoLine?.takeIf { it.isNotBlank() }?.let {
-                    MizuBalanceEngine.parseKeyValueSoftswitchBalance(it, MizuBalanceSource.SIP_SUBSCRIBE_NOTIFY)
-                }
-                if (parsed != null) {
-                    onBalanceDetected(accountId, parsed)
-                }
-            } catch (e: Throwable) {
-                log("onMwiInfo balance check failed for $accountId: ${e.message}", false)
+        if (isDisposed) return
+        try {
+            val wholeMsg = try { prm.rdata?.wholeMsg } catch (_: Throwable) { null }
+            val infoLine = try { prm.rdata?.info } catch (_: Throwable) { null }
+            val parsed = wholeMsg?.takeIf { it.isNotBlank() }?.let {
+                MizuBalanceEngine.extractFromRawSipMessage(it, MizuBalanceSource.SIP_SUBSCRIBE_NOTIFY)
+            } ?: infoLine?.takeIf { it.isNotBlank() }?.let {
+                MizuBalanceEngine.parseKeyValueSoftswitchBalance(it, MizuBalanceSource.SIP_SUBSCRIBE_NOTIFY)
             }
+            if (parsed != null) {
+                onBalanceDetected(accountId, parsed)
+            }
+        } catch (e: Throwable) {
+            log("onMwiInfo balance check failed for $accountId: ${e.message}", false)
         }
     }
 
     override fun onInstantMessage(prm: OnInstantMessageParam) {
-        synchronized(SipEngine.pjsipLock) {
-            try {
-                val fromUri = try { prm.fromUri.orEmpty() } catch (_: Throwable) { "" }
-                val body = try { prm.msgBody.orEmpty() } catch (_: Throwable) { "" }
-                val wholeMsg = try { prm.rdata?.wholeMsg } catch (_: Throwable) { null }
-                val parsed = wholeMsg?.takeIf { it.isNotBlank() }?.let {
-                    MizuBalanceEngine.extractFromRawSipMessage(it, MizuBalanceSource.SIP_MESSAGE)
-                } ?: body.takeIf { it.isNotBlank() }?.let {
-                    MizuBalanceEngine.parseSystemSipMessageBody(it, fromUri, MizuBalanceSource.SIP_MESSAGE)
-                }
-                if (parsed != null) {
-                    log("SIP MESSAGE balance captured for $accountId from $fromUri: ${parsed.displayText}", false)
-                    onBalanceDetected(accountId, parsed)
-                }
-            } catch (e: Throwable) {
-                log("onInstantMessage balance check failed for $accountId: ${e.message}", false)
+        if (isDisposed) return
+        try {
+            val fromUri = try { prm.fromUri.orEmpty() } catch (_: Throwable) { "" }
+            val body = try { prm.msgBody.orEmpty() } catch (_: Throwable) { "" }
+            val wholeMsg = try { prm.rdata?.wholeMsg } catch (_: Throwable) { null }
+            val parsed = wholeMsg?.takeIf { it.isNotBlank() }?.let {
+                MizuBalanceEngine.extractFromRawSipMessage(it, MizuBalanceSource.SIP_MESSAGE)
+            } ?: body.takeIf { it.isNotBlank() }?.let {
+                MizuBalanceEngine.parseSystemSipMessageBody(it, fromUri, MizuBalanceSource.SIP_MESSAGE)
             }
+            if (parsed != null) {
+                log("SIP MESSAGE balance captured for $accountId from $fromUri: ${parsed.displayText}", false)
+                onBalanceDetected(accountId, parsed)
+            }
+        } catch (e: Throwable) {
+            log("onInstantMessage balance check failed for $accountId: ${e.message}", false)
         }
     }
 

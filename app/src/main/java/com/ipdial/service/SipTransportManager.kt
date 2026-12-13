@@ -42,6 +42,7 @@ class SipTransportManager {
                     hadTls = true
                     if (tlsTransportId != -1) return
                     val tlsTpCfg = TransportConfig().apply {
+                        port = 0
                         // Disable strict TLS verification by default for better compatibility
                         // with common IP-based SIP providers.
                         tlsConfig.verifyServer = false

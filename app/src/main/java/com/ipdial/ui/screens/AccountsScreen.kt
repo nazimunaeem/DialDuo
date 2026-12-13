@@ -724,10 +724,16 @@ private fun registrationTroubleshootingHint(statusText: String): String? = when 
     statusText.contains("401") ->
         "Authentication failed — double-check your SIP username, Auth ID, password, and domain."
     statusText.contains("503") ||
+        statusText.contains("502") ||
+        statusText.contains("504") ||
         statusText.contains("408") ||
         statusText.contains("Offline", ignoreCase = true) ||
         statusText.contains("network", ignoreCase = true) ||
-        statusText.contains("timeout", ignoreCase = true) ->
-        "Server unreachable — check your internet connection, server host/port, or try TCP transport."
+        statusText.contains("timeout", ignoreCase = true) ||
+        statusText.contains("unavailable", ignoreCase = true) ||
+        statusText.contains("unreachable", ignoreCase = true) ||
+        statusText.contains("dns", ignoreCase = true) ||
+        statusText.contains("refused", ignoreCase = true) ->
+        "Server unreachable — check your internet connection, server host/port, or wait for the server to recover."
     else -> null
 }
