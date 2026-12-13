@@ -42,13 +42,26 @@ object UpdateChecker {
         @SerializedName("prerelease") val prerelease: Boolean = false,
         @SerializedName("assets") val assets: List<GitHubAsset> = emptyList()
     ) {
-        fun findApkAsset(): GitHubAsset? {
+        fun findApkAsset(preferNoGms: Boolean = !BuildConfig.FCM_ENABLED): GitHubAsset? {
             val apkAssets = assets.filter {
                 it.name.endsWith(".apk", ignoreCase = true) &&
                     it.browserDownloadUrl.startsWith("https://", ignoreCase = true)
             }
-            return apkAssets.firstOrNull { it.name.contains("DialDuo", ignoreCase = true) }
-                ?: apkAssets.firstOrNull()
+            fun isNoGmsAsset(asset: GitHubAsset): Boolean =
+                asset.name.contains("no-gms", ignoreCase = true) ||
+                    asset.name.contains("nogms", ignoreCase = true)
+
+            return if (preferNoGms) {
+                apkAssets.firstOrNull { isNoGmsAsset(it) && it.name.contains("DialDuo", ignoreCase = true) }
+                    ?: apkAssets.firstOrNull { isNoGmsAsset(it) }
+                    ?: apkAssets.firstOrNull { it.name.contains("DialDuo", ignoreCase = true) }
+                    ?: apkAssets.firstOrNull()
+            } else {
+                apkAssets.firstOrNull { !isNoGmsAsset(it) && it.name.contains("DialDuo", ignoreCase = true) }
+                    ?: apkAssets.firstOrNull { !isNoGmsAsset(it) }
+                    ?: apkAssets.firstOrNull { it.name.contains("DialDuo", ignoreCase = true) }
+                    ?: apkAssets.firstOrNull()
+            }
         }
     }
 
