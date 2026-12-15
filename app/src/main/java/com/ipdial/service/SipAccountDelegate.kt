@@ -273,7 +273,7 @@ class SipAccountDelegate(
                     if (isDisposed || SipEngine.endpoint == null || !SipEngine.isAccountLive(accountId)) {
                         log("Dropping incoming call #$callId — account $accountId disposed/reconnecting or endpoint destroyed", false)
                         removeCallMappingIfOwned(callId, call)
-                        if (SipEngine.endpoint != null && !isDisposed) {
+                        if (SipEngine.endpoint != null) {
                             call.deleteNowIfNotScheduled(callId, "onIncomingCall:account_disposed")
                         }
                         return@runOnPjsipThread

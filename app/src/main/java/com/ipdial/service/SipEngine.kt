@@ -861,145 +861,161 @@ object SipEngine {
 
                 log("#$callId: Creating PJSIP Endpoint...")
 
-                val ep = try {
-                    object : Endpoint() {
-                        override fun onTransportState(prm: OnTransportStateParam) {
+                var createdEp: Endpoint? = null
+                var createdWriter: LogWriter? = null
+                try {
+                    val ep = try {
+                        object : Endpoint() {
+                            override fun onTransportState(prm: OnTransportStateParam) {
+                                try {
+                                    val st = prm.state
+                                    val err = prm.lastError
+                                    if (!isManagingTransports && st == pjsip_transport_state.PJSIP_TP_STATE_DISCONNECTED) {
+                                        log("onTransportState: transport disconnected (lastError=$err)", true)
+                                        _transportDisconnectedEvents.tryEmit("tp_disconnected:$err")
+                                    }
+                                } catch (_: Throwable) {}
+                            }
+                        }
+                    } catch (e: Throwable) {
+                        log("#$callId: CRITICAL: Failed to create Endpoint instance: ${e.message}", true)
+                        return
+                    }
+                    createdEp = ep
+
+                    try {
+                        ep.libCreate()
+                        @Suppress("DEPRECATION")
+                        registeredThreads.add(Thread.currentThread().id)
+                        log("#$callId: PJSIP libCreate() successful")
+                    } catch (e: Throwable) {
+                        log("#$callId: CRITICAL: PJSIP libCreate() failed: ${e.message}", true)
+                        runCatching { ep.delete() }
+                        return
+                    }
+
+                    log("#$callId: Thread already registered (pj_init in Endpoint constructor)")
+
+                    val writer = object : LogWriter() {
+                        override fun write(entry: LogEntry) {
                             try {
-                                val st = prm.state
-                                val err = prm.lastError
-                                if (!isManagingTransports && st == pjsip_transport_state.PJSIP_TP_STATE_DISCONNECTED) {
-                                    log("onTransportState: transport disconnected (lastError=$err)", true)
-                                    _transportDisconnectedEvents.tryEmit("tp_disconnected:$err")
+                                val msg = entry.msg
+                                if (!msg.isNullOrBlank()) {
+                                    val trimmed = msg.trim()
+                                    com.ipdial.util.SipLogger.log("PJSIP", trimmed)
+                                    Log.d("PJSIP", trimmed)
+                                    if (trimmed.contains("RX ", ignoreCase = false) ||
+                                        trimmed.contains("Balance", ignoreCase = true) ||
+                                        trimmed.contains("Credit", ignoreCase = true) ||
+                                        trimmed.contains("iTelSwitch", ignoreCase = true)
+                                    ) {
+                                        val parsed = MizuBalanceEngine.extractFromRawSipLogMessage(trimmed)
+                                        if (parsed != null) {
+                                            val matchedId = MizuBalanceEngine.matchAccountIdForRawSipPacket(
+                                                trimmed,
+                                                accountConfigs.values
+                                            )
+                                            if (matchedId != null) {
+                                                reportSipDetectedBalance(matchedId, parsed)
+                                            }
+                                        }
+                                    }
                                 }
                             } catch (_: Throwable) {}
                         }
                     }
-                } catch (e: Throwable) {
-                    log("#$callId: CRITICAL: Failed to create Endpoint instance: ${e.message}", true)
-                    return
-                }
+                    createdWriter = writer
+                    this.logWriter = writer
 
-                try {
-                    ep.libCreate()
-                    @Suppress("DEPRECATION")
-                    registeredThreads.add(Thread.currentThread().id)
-                    log("#$callId: PJSIP libCreate() successful")
-                } catch (e: Throwable) {
-                    log("#$callId: CRITICAL: PJSIP libCreate() failed: ${e.message}", true)
-                    return
-                }
+                    ep.apply {
+                        val isEmulator = DeviceUtil.isEmulator()
+                        val epCfg = EpConfig().apply {
+                            logConfig.level = 4
+                            logConfig.consoleLevel = 4
+                            logConfig.writer = writer
 
-                log("#$callId: Thread already registered (pj_init in Endpoint constructor)")
+                            medConfig.apply {
+                                clockRate = 16000
+                                // BlueStacks' virtual HAL only advertises 48 kHz; a 16 kHz OpenSL
+                                // capture stream returns digital silence there. Force 48 kHz so the
+                                // OpenSL input is served a supported rate (48 kHz is universally
+                                // supported on real devices too, so this is safe everywhere).
+                                sndClockRate = 48000
+                                val hasHwAec = try { android.media.audiofx.AcousticEchoCanceler.isAvailable() } catch(e: Exception) { false }
+                                
+                                // The bundled software EC crashes in pjmedia_echo_capture
+                                // on some Android AudioRecord implementations. Rely only on
+                                // the device audio processing path and keep PJSIP processing off.
+                                ecOptions = 0
+                                ecTailLen = 0
+                                log("PJSIP software audio processing disabled; using device audio processing only.")
 
-                val writer = object : LogWriter() {
-                    override fun write(entry: LogEntry) {
-                        try {
-                            val msg = entry.msg
-                            if (!msg.isNullOrBlank()) {
-                                val trimmed = msg.trim()
-                                com.ipdial.util.SipLogger.log("PJSIP", trimmed)
-                                Log.d("PJSIP", trimmed)
-                                if (trimmed.contains("RX ", ignoreCase = false) ||
-                                    trimmed.contains("Balance", ignoreCase = true) ||
-                                    trimmed.contains("Credit", ignoreCase = true) ||
-                                    trimmed.contains("iTelSwitch", ignoreCase = true)
-                                ) {
-                                    val parsed = MizuBalanceEngine.extractFromRawSipLogMessage(trimmed)
-                                    if (parsed != null) {
-                                        val matchedId = MizuBalanceEngine.matchAccountIdForRawSipPacket(
-                                            trimmed,
-                                            accountConfigs.values
-                                        )
-                                        if (matchedId != null) {
-                                            reportSipDetectedBalance(matchedId, parsed)
-                                        }
-                                    }
-                                }
+                                // Stream VAD off. With VAD on, a quiet/low-gain microphone was
+                                // classified as silence and the far end received no speech at all.
+                                noVad = true
+                                // DSP quality 8 for cleaner 48 kHz <-> 16 kHz / 8 kHz resampling on ARM64.
+                                quality = 8
+                                channelCount = 1
+                                audioFramePtime = 20
+
+                                // Jitter buffer tuned for bursty mobile-network RTP delivery while
+                                // capping pre-buffer growth so conversational latency stays responsive.
+                                jbInit = 60
+                                jbMinPre = 60
+                                jbMaxPre = 200
+                                jbMax = 400
                             }
-                        } catch (_: Throwable) {}
-                    }
-                }
-                this.logWriter = writer
-
-                ep.apply {
-                    val isEmulator = DeviceUtil.isEmulator()
-                    val epCfg = EpConfig().apply {
-                        logConfig.level = 4
-                        logConfig.consoleLevel = 4
-                        logConfig.writer = writer
-
-                        medConfig.apply {
-                            clockRate = 16000
-                            // BlueStacks' virtual HAL only advertises 48 kHz; a 16 kHz OpenSL
-                            // capture stream returns digital silence there. Force 48 kHz so the
-                            // OpenSL input is served a supported rate (48 kHz is universally
-                            // supported on real devices too, so this is safe everywhere).
-                            sndClockRate = 48000
-                            val hasHwAec = try { android.media.audiofx.AcousticEchoCanceler.isAvailable() } catch(e: Exception) { false }
-                            
-                            // The bundled software EC crashes in pjmedia_echo_capture
-                            // on some Android AudioRecord implementations. Rely only on
-                            // the device audio processing path and keep PJSIP processing off.
-                            ecOptions = 0
-                            ecTailLen = 0
-                            log("PJSIP software audio processing disabled; using device audio processing only.")
-
-                            // Stream VAD off. With VAD on, a quiet/low-gain microphone was
-                            // classified as silence and the far end received no speech at all.
-                            noVad = true
-                            // DSP quality 8 for cleaner 48 kHz <-> 16 kHz / 8 kHz resampling on ARM64.
-                            quality = 8
-                            channelCount = 1
-                            audioFramePtime = 20
-
-                            // Jitter buffer tuned for bursty mobile-network RTP delivery while
-                            // capping pre-buffer growth so conversational latency stays responsive.
-                            jbInit = 60
-                            jbMinPre = 60
-                            jbMaxPre = 200
-                            jbMax = 400
+                            uaConfig.apply {
+                                userAgent = "IPDial/1.1 (Android)"
+                                maxCalls = 8
+                                stunIgnoreFailure = true
+                                // Do not populate uaConfig.stunServer at libInit() time: PJSIP
+                                // probes endpoint STUN servers synchronously during libInit(), which
+                                // stalls PjsipThread for 10-16+ seconds on carrier/firewall networks
+                                // that drop UDP STUN and times out engine init / account setup.
+                            }
                         }
-                        uaConfig.apply {
-                            userAgent = "IPDial/1.1 (Android)"
-                            maxCalls = 8
-                            stunIgnoreFailure = true
-                            // Do not populate uaConfig.stunServer at libInit() time: PJSIP
-                            // probes endpoint STUN servers synchronously during libInit(), which
-                            // stalls PjsipThread for 10-16+ seconds on carrier/firewall networks
-                            // that drop UDP STUN and times out engine init / account setup.
-                        }
-                    }
-                    libInit(epCfg)
+                        libInit(epCfg)
 
-                    libStart()
-                    log("#$callId: PJSIP started successfully")
+                        libStart()
+                        log("#$callId: PJSIP started successfully")
 
-                    try {
-                        val adm = ep.audDevManager()
-                        val devs = adm.enumDev()
-                        // Log available audio drivers for diagnostics. We intentionally
-                        // do NOT force the Java Audio driver here: forcing it breaks mic
-                        // capture on platforms where OpenSL ES is the working driver
-                        // (e.g. emulators where Linphone works). Let PJSIP auto-select
-                        // the device the platform actually supports.
-                        for (i in 0 until devs.size.toInt()) {
-                            val info = try { devs.get(i) } catch (_: Throwable) { null }
-                            log("Audio Device [$i]: ${info?.name} (Driver: ${info?.driver})")
-                        }
-                        adm.setCaptureDev(-1)
-                        adm.setPlaybackDev(-1)
                         try {
-                            adm.setEcOptions(0, 0)
-                        } catch (_: Throwable) {}
-                    } catch (e: Exception) {
-                        log("Failed to configure audio devices: ${e.message}", true)
-                    }
+                            val adm = ep.audDevManager()
+                            val devs = adm.enumDev()
+                            // Log available audio drivers for diagnostics. We intentionally
+                            // do NOT force the Java Audio driver here: forcing it breaks mic
+                            // capture on platforms where OpenSL ES is the working driver
+                            // (e.g. emulators where Linphone works). Let PJSIP auto-select
+                            // the device the platform actually supports.
+                            for (i in 0 until devs.size.toInt()) {
+                                val info = try { devs.get(i) } catch (_: Throwable) { null }
+                                log("Audio Device [$i]: ${info?.name} (Driver: ${info?.driver})")
+                            }
+                            adm.setCaptureDev(-1)
+                            adm.setPlaybackDev(-1)
+                            try {
+                                adm.setEcOptions(0, 0)
+                            } catch (_: Throwable) {}
+                        } catch (e: Exception) {
+                            log("Failed to configure audio devices: ${e.message}", true)
+                        }
 
-                    endpoint = ep
+                        endpoint = ep
+                    }
+                } catch (e: Throwable) {
+                    endpoint = null
+                    log("#$callId: PJSIP init failed: ${e.message}", true)
+                    runCatching { createdEp?.libDestroy() }
+                    runCatching { createdEp?.delete() }
+                    runCatching { createdWriter?.delete() }
+                    if (this.logWriter === createdWriter) {
+                        this.logWriter = null
+                    }
                 }
-            } catch (e: Throwable) {
+            } catch (outer: Throwable) {
                 endpoint = null
-                log("#$callId: PJSIP init failed: ${e.message}", true)
+                log("#$callId: PJSIP init outer failed: ${outer.message}", true)
             }
         }
     }
@@ -1558,8 +1574,10 @@ object SipEngine {
             stopRecordingLocked()
         }
 
+        var createdRecorder: AudioMediaRecorder? = null
         try {
             val rec = AudioMediaRecorder()
+            createdRecorder = rec
             rec.createRecorder(filePath)
             recorder = rec
             log("startRecording: recorder created for $filePath")
@@ -1577,7 +1595,10 @@ object SipEngine {
             }
         } catch (e: Throwable) {
             log("startRecording failed: ${e.message}", true)
-            recorder = null
+            if (recorder !== createdRecorder) {
+                runCatching { createdRecorder?.delete() }
+            }
+            stopRecordingLocked()
             sipLegs.keys.toList().forEach { cid ->
                 sipLegs[cid]?.let { sipLegs[cid] = it.copy(isRecordingPending = false, isRecording = false) }
             }
@@ -1739,6 +1760,7 @@ object SipEngine {
 
         stopAnnouncementPlayerLocked()
         val token = announcementToken.incrementAndGet()
+        var createdPlayer: org.pjsip.pjsua2.AudioMediaPlayer? = null
         try {
             val player = object : org.pjsip.pjsua2.AudioMediaPlayer() {
                 override fun onEof(): Boolean {
@@ -1755,6 +1777,7 @@ object SipEngine {
                     return false
                 }
             }
+            createdPlayer = player
             player.createPlayer(
                 file.absolutePath,
                 org.pjsip.pjsua2.pjmedia_file_player_option.PJMEDIA_FILE_NO_LOOP.swigValue().toLong()
@@ -1784,6 +1807,9 @@ object SipEngine {
             }, safetyDelayMs)
         } catch (e: Throwable) {
             log("playRecordingAnnouncementLocked failed (endpoint=${ep != null}): ${e.message}", true)
+            if (announcementPlayer !== createdPlayer) {
+                runCatching { createdPlayer?.delete() }
+            }
             stopAnnouncementPlayerLocked()
         }
     }
@@ -3285,19 +3311,23 @@ object SipEngine {
                 lastCodecConfigSignature = null
 
                 stopAnnouncementPlayerLocked()
-                recorder?.delete()
+                recorder?.let { runCatching { it.delete() } }
                 recorder = null
 
                 transportManager.udpTransportId = -1
                 transportManager.tcpTransportId = -1
                 transportManager.tlsTransportId = -1
 
-                endpoint?.libDestroy()
-                endpoint?.delete()
+                val epToDestroy = endpoint
                 endpoint = null
+                epToDestroy?.let { ep ->
+                    runCatching { ep.libDestroy() }
+                    runCatching { ep.delete() }
+                }
 
-                logWriter?.delete()
+                val writerToDelete = logWriter
                 logWriter = null
+                writerToDelete?.let { w -> runCatching { w.delete() } }
 
                 registeredThreads.clear()
 

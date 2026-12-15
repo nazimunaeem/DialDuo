@@ -124,4 +124,59 @@ class SipEngineCrashGuardsTest {
             assertTrue(end.x.isFinite() && end.y.isFinite())
         }
     }
+
+    @Test
+    fun buildConfigTruecallerClientSecret_isAccessibleWithoutCompileError() {
+        val secret = com.ipdial.BuildConfig.TRUECALLER_CLIENT_SECRET
+        assertTrue(secret.isNotBlank())
+    }
+
+    @Test
+    fun sipAccountDelegate_shouldAcceptIncomingCallback_rejectsDisposedOrMissingState() {
+        assertFalse(
+            SipAccountDelegate.shouldAcceptIncomingCallback(
+                isDisposed = true,
+                endpointReady = true,
+                audioReady = true,
+                callId = 1,
+                hasAccountConfig = true
+            )
+        )
+        assertFalse(
+            SipAccountDelegate.shouldAcceptIncomingCallback(
+                isDisposed = false,
+                endpointReady = false,
+                audioReady = true,
+                callId = 1,
+                hasAccountConfig = true
+            )
+        )
+        assertFalse(
+            SipAccountDelegate.shouldAcceptIncomingCallback(
+                isDisposed = false,
+                endpointReady = true,
+                audioReady = false,
+                callId = 1,
+                hasAccountConfig = true
+            )
+        )
+        assertFalse(
+            SipAccountDelegate.shouldAcceptIncomingCallback(
+                isDisposed = false,
+                endpointReady = true,
+                audioReady = true,
+                callId = -1,
+                hasAccountConfig = true
+            )
+        )
+        assertTrue(
+            SipAccountDelegate.shouldAcceptIncomingCallback(
+                isDisposed = false,
+                endpointReady = true,
+                audioReady = true,
+                callId = 0,
+                hasAccountConfig = true
+            )
+        )
+    }
 }

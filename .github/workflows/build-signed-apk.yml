@@ -181,16 +181,19 @@ jobs:
         run: |
           VERSION="${{ steps.version.outputs.version }}"
           CODE="${{ steps.version.outputs.code }}"
-          if [ -n "$TRUECALLER_CLIENT_SECRET" ]; then
-            printf 'TRUECALLER_CLIENT_SECRET=%s\n' "$TRUECALLER_CLIENT_SECRET" > .env
+          CLEAN_TRUECALLER_SECRET="$(printf '%s' "$TRUECALLER_CLIENT_SECRET" | tr -d '\r\n' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+          rm -f .env
+          if [ -n "$CLEAN_TRUECALLER_SECRET" ]; then
+            printf 'TRUECALLER_CLIENT_SECRET=%s\n' "$CLEAN_TRUECALLER_SECRET" > .env
           fi
           mkdir -p dist
-          APKSIGNER=$(find "${ANDROID_HOME}/build-tools" -name apksigner -type f | sort -V | tail -1)
           APK=app/build/outputs/apk/release/app-release.apk
 
           APK_FCM="DialDuo-v${VERSION}-b${CODE}-signed.apk"
           ./gradlew :app:assembleRelease --stacktrace
           test -f "$APK" || { echo "::error::$APK (FCM) was not generated"; exit 1; }
+          APKSIGNER=$(find "${ANDROID_HOME}/build-tools" -name apksigner \( -type f -o -type l \) | sort -V | tail -1)
+          test -n "$APKSIGNER" || { echo "::error::apksigner not found under ${ANDROID_HOME}/build-tools"; exit 1; }
           "$APKSIGNER" verify --verbose --print-certs "$APK"
           cp "$APK" "dist/${APK_FCM}"
 
