@@ -131,6 +131,7 @@ object TelecomHelper {
                     }
                     putBundle(TelecomManager.EXTRA_OUTGOING_CALL_EXTRAS, subExtras)
                 }
+                SipConnectionService.markOutgoingTelecomRequested()
                 telecomManager.placeCall(uri, extras)
                 true
             } else {
@@ -138,6 +139,7 @@ object TelecomHelper {
                 false
             }
         } catch (e: Throwable) {
+            SipConnectionService.clearOutgoingTelecomPending()
             android.util.Log.e("TelecomHelper", "Error placing call via Telecom", e)
             false
         }

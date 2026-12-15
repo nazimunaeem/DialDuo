@@ -2,36 +2,27 @@
 -keep class com.ipdial.util.UpdateChecker** { *; }
 -keep class com.ipdial.util.UpdateChecker$GitHubRelease { *; }
 
-# Keep PJSIP JNI bridge and SWIG director subclasses (including anonymous callbacks)
+# Keep PJSIP JNI bridge and SWIG director subclasses (Endpoint, Account, Call, LogWriter, AudioMediaPlayer)
 -keep class org.pjsip.** { *; }
 -keep class * extends org.pjsip.pjsua2.** { *; }
--dontwarn org.pjsip.**
+-keepclassmembers class * extends org.pjsip.pjsua2.** { *; }
 -keepclasseswithmembernames class * {
     native <methods>;
 }
 
-# Keep targeted SIP & Telecom components and their inner/anonymous callbacks
--keep class com.ipdial.service.SipEngine { *; }
--keep class com.ipdial.service.SipEngine$** { *; }
--keep class com.ipdial.service.SipAccountDelegate { *; }
--keep class com.ipdial.service.SipAccountDelegate$** { *; }
--keep class com.ipdial.service.SipCallDelegate { *; }
--keep class com.ipdial.service.SipCallDelegate$** { *; }
--keep class com.ipdial.service.SipService { *; }
--keep class com.ipdial.service.SipService$** { *; }
--keep class com.ipdial.service.SipConnectionService { *; }
--keep class com.ipdial.service.SipConnectionService$** { *; }
--keep class com.ipdial.service.SipConnection { *; }
--keep class com.ipdial.service.SipConnection$** { *; }
--keep class * extends android.telecom.Connection { *; }
--keep class * extends android.telecom.ConnectionService { *; }
--keep class * extends android.telecom.InCallService { *; }
+# Keep targeted SIP components, delegates, inner classes, & callbacks
+-keep class com.ipdial.service.SipEngine** { *; }
+-keep class com.ipdial.service.SipAccountDelegate** { *; }
+-keep class com.ipdial.service.SipCallDelegate** { *; }
+-keep class com.ipdial.service.SipService** { *; }
+-keep class com.ipdial.service.SipConnectionService** { *; }
+-keep class com.ipdial.service.SipConnection** { *; }
+-keep class com.ipdial.service.SipIncomingCallHandler** { *; }
+-keep class com.ipdial.service.SipAudioController** { *; }
+-keep class com.ipdial.service.SipAudioRouter** { *; }
 -keep class com.ipdial.service.BootReceiver { *; }
--keep class com.ipdial.service.SipPushMessagingService { *; }
+-keep class com.ipdial.service.SipPushMessagingService** { *; }
 -keep class com.ipdial.service.sim.** { *; }
--keep class com.ipdial.util.DeviceUtil { *; }
--keep class com.ipdial.util.SipLogger { *; }
--keep class com.ipdial.util.SipLogger$** { *; }
 
 # Keep data models & Room entities for Gson / Room
 -keep class com.ipdial.data.model.** { *; }

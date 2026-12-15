@@ -195,13 +195,22 @@ class TrueNameRepository private constructor(
                     TrueNameLookupResult.Error(apiRes.message)
                 }
             }
+        } catch (ce: kotlinx.coroutines.CancellationException) {
+            if (!deferred.isCompleted) {
+                deferred.complete(TrueNameLookupResult.Error("Lookup cancelled."))
+            }
+            throw ce
+        } catch (t: Throwable) {
+            TrueNameLookupResult.Error(t.message ?: "Lookup failed.")
         } finally {
             inFlightMutex.withLock {
                 inFlightLookups.remove(primaryKey)
             }
         }
 
-        deferred.complete(result)
+        if (!deferred.isCompleted) {
+            deferred.complete(result)
+        }
         return result
     }
 

@@ -1804,8 +1804,10 @@ object SipEngine {
                     if (mi.type == pjmedia_type.PJMEDIA_TYPE_AUDIO &&
                         mi.status == pjsua_call_media_status.PJSUA_CALL_MEDIA_ACTIVE) {
                         val aud = AudioMedia.typecastFromMedia(call.getMedia(mi.index.toLong()))
-                        aud.startTransmit(rec)
-                        log("startRecording: connected active call ${ci.id} media to recorder")
+                        if (aud != null) {
+                            aud.startTransmit(rec)
+                            log("startRecording: connected active call ${ci.id} media to recorder")
+                        }
                     }
                 }
             } catch (e: Throwable) {
@@ -2848,6 +2850,7 @@ object SipEngine {
             conferenceCallIds.clear()
             sipConferenceMuted = false
             focusedSipCallId = null
+            pendingOutgoingCall = null
             _callSession.value = null
             _sipConferenceState.value = ConferenceUiState()
         }
@@ -3147,7 +3150,7 @@ object SipEngine {
                 mi.status == pjsua_call_media_status.PJSUA_CALL_MEDIA_ACTIVE
             ) {
                 try {
-                    result.add(AudioMedia.typecastFromMedia(call.getMedia(mi.index.toLong())))
+                    AudioMedia.typecastFromMedia(call.getMedia(mi.index.toLong()))?.let { result.add(it) }
                 } catch (_: Throwable) {}
             }
         }

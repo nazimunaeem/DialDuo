@@ -126,57 +126,44 @@ class SipEngineCrashGuardsTest {
     }
 
     @Test
-    fun buildConfigTruecallerClientSecret_isAccessibleWithoutCompileError() {
-        val secret = com.ipdial.BuildConfig.TRUECALLER_CLIENT_SECRET
-        assertTrue(secret.isNotBlank())
+    fun sipLogger_handlesConcurrentMultiThreadLoggingWithoutThrowingAndCapsAt500() {
+        com.ipdial.util.SipLogger.clear()
+        val threads = 8
+        val iterationsPerThread = 100
+        val latch = java.util.concurrent.CountDownLatch(threads)
+        val errors = java.util.concurrent.ConcurrentLinkedQueue<Throwable>()
+
+        repeat(threads) { threadIdx ->
+            Thread {
+                try {
+                    repeat(iterationsPerThread) { iter ->
+                        com.ipdial.util.SipLogger.log("StressTest", "t=$threadIdx i=$iter")
+                    }
+                } catch (t: Throwable) {
+                    errors.add(t)
+                } finally {
+                    latch.countDown()
+                }
+            }.start()
+        }
+
+        assertTrue(latch.await(10, java.util.concurrent.TimeUnit.SECONDS))
+        assertTrue("Expected zero logging exceptions, got: $errors", errors.isEmpty())
+        val logged = com.ipdial.util.SipLogger.logs.value
+        assertEquals(500, logged.size)
+        com.ipdial.util.SipLogger.clear()
     }
 
     @Test
-    fun sipAccountDelegate_shouldAcceptIncomingCallback_rejectsDisposedOrMissingState() {
-        assertFalse(
-            SipAccountDelegate.shouldAcceptIncomingCallback(
-                isDisposed = true,
-                endpointReady = true,
-                audioReady = true,
-                callId = 1,
-                hasAccountConfig = true
-            )
-        )
-        assertFalse(
-            SipAccountDelegate.shouldAcceptIncomingCallback(
-                isDisposed = false,
-                endpointReady = false,
-                audioReady = true,
-                callId = 1,
-                hasAccountConfig = true
-            )
-        )
-        assertFalse(
-            SipAccountDelegate.shouldAcceptIncomingCallback(
-                isDisposed = false,
-                endpointReady = true,
-                audioReady = false,
-                callId = 1,
-                hasAccountConfig = true
-            )
-        )
-        assertFalse(
-            SipAccountDelegate.shouldAcceptIncomingCallback(
-                isDisposed = false,
-                endpointReady = true,
-                audioReady = true,
-                callId = -1,
-                hasAccountConfig = true
-            )
-        )
-        assertTrue(
-            SipAccountDelegate.shouldAcceptIncomingCallback(
-                isDisposed = false,
-                endpointReady = true,
-                audioReady = true,
-                callId = 0,
-                hasAccountConfig = true
-            )
-        )
+    fun sipConnectionService_outgoingTelecomHandoffTracksWindowSafely() {
+        SipConnectionService.clearOutgoingTelecomPending()
+        assertFalse(SipConnectionService.isOutgoingTelecomInFlight(10_000L))
+
+        SipConnectionService.markOutgoingTelecomRequested(nowMs = 10_000L)
+        assertTrue(SipConnectionService.isOutgoingTelecomInFlight(nowMs = 10_500L))
+        assertFalse(SipConnectionService.isOutgoingTelecomInFlight(nowMs = 20_000L))
+
+        SipConnectionService.clearOutgoingTelecomPending()
+        assertFalse(SipConnectionService.isOutgoingTelecomInFlight(nowMs = 10_500L))
     }
 }

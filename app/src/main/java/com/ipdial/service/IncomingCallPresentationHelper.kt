@@ -145,22 +145,50 @@ object IncomingCallPresentationHelper {
             !it.isFinishing && !it.isDestroyed
         }
         if (foregroundActivity != null) {
-            try {
-                val activityIntent = Intent(intent).apply {
-                    flags = Intent.FLAG_ACTIVITY_NEW_TASK or
-                        Intent.FLAG_ACTIVITY_CLEAR_TOP or
-                        Intent.FLAG_ACTIVITY_SINGLE_TOP
+            val activityIntent = Intent(intent).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+                    Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                    Intent.FLAG_ACTIVITY_SINGLE_TOP
+            }
+            if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
+                try {
+                    val animOpts = android.app.ActivityOptions.makeCustomAnimation(
+                        foregroundActivity,
+                        R.anim.call_fade_in,
+                        R.anim.call_fade_out
+                    ).toBundle()
+                    foregroundActivity.startActivity(activityIntent, animOpts)
+                    Log.d(TAG, "Started CallActivity from foreground Activity with fade (callId=$callId, incoming=$isIncomingRinging)")
+                    return true
+                } catch (e: Throwable) {
+                    Log.w(TAG, "Foreground Activity launch of CallActivity failed, falling back: ${e.message}")
                 }
-                val animOpts = android.app.ActivityOptions.makeCustomAnimation(
-                    foregroundActivity,
-                    R.anim.call_fade_in,
-                    R.anim.call_fade_out
-                ).toBundle()
-                foregroundActivity.startActivity(activityIntent, animOpts)
-                Log.d(TAG, "Started CallActivity from foreground Activity with fade (callId=$callId, incoming=$isIncomingRinging)")
-                return true
-            } catch (e: Throwable) {
-                Log.w(TAG, "Foreground Activity launch of CallActivity failed, falling back: ${e.message}")
+            } else {
+                try {
+                    android.os.Handler(android.os.Looper.getMainLooper()).post {
+                        try {
+                            if (!foregroundActivity.isFinishing && !foregroundActivity.isDestroyed) {
+                                val animOpts = android.app.ActivityOptions.makeCustomAnimation(
+                                    foregroundActivity,
+                                    R.anim.call_fade_in,
+                                    R.anim.call_fade_out
+                                ).toBundle()
+                                foregroundActivity.startActivity(activityIntent, animOpts)
+                            } else {
+                                context.startActivity(intent)
+                            }
+                        } catch (e: Throwable) {
+                            Log.w(TAG, "Deferred main-thread launch of CallActivity failed: ${e.message}")
+                            try {
+                                context.startActivity(intent)
+                            } catch (_: Throwable) {}
+                        }
+                    }
+                    Log.d(TAG, "Dispatched CallActivity start onto main looper (callId=$callId, incoming=$isIncomingRinging)")
+                    return true
+                } catch (e: Throwable) {
+                    Log.w(TAG, "Failed to post foreground CallActivity launch: ${e.message}")
+                }
             }
         }
 

@@ -2011,9 +2011,13 @@ class SipViewModel @JvmOverloads constructor(
                 )
                 if (placedViaTelecom) {
                     var startedByTelecom = false
-                    repeat(24) {
-                        if (SipEngine.callSession.value != null) {
+                    repeat(50) { attempt ->
+                        val curSession = SipEngine.callSession.value
+                        if (curSession != null && curSession.state != CallState.DISCONNECTED) {
                             startedByTelecom = true
+                            return@repeat
+                        }
+                        if (attempt >= 8 && !com.ipdial.service.SipConnectionService.isOutgoingTelecomInFlight()) {
                             return@repeat
                         }
                         delay(50)
@@ -2023,7 +2027,12 @@ class SipViewModel @JvmOverloads constructor(
                     }
                 }
 
-                val started = SipEngine.makeCall(account.id, finalUri, resolvedName)
+                val sessionBeforeFallback = SipEngine.callSession.value
+                val started = if (sessionBeforeFallback != null && sessionBeforeFallback.state != CallState.DISCONNECTED) {
+                    true
+                } else {
+                    SipEngine.makeCall(account.id, finalUri, resolvedName)
+                }
                 if (!started) {
                     val activeAfter = SipEngine.callSession.value
                     val liveSessionExists = activeAfter != null &&

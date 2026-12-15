@@ -72,7 +72,7 @@ object SipAudioController {
                                     mi.status == pjsua_call_media_status.PJSUA_CALL_MEDIA_ACTIVE
                                 ) {
                                     val aud = AudioMedia.typecastFromMedia(call.getMedia(mi.index.toLong()))
-                                    aud.adjustTxLevel(txLevel)
+                                    aud?.adjustTxLevel(txLevel)
                                 }
                             }
                         } catch (e: Throwable) {
@@ -111,7 +111,7 @@ object SipAudioController {
                                 mi.status == pjsua_call_media_status.PJSUA_CALL_MEDIA_ACTIVE
                             ) {
                                 val aud = AudioMedia.typecastFromMedia(call.getMedia(mi.index.toLong()))
-                                aud.adjustRxLevel(level)
+                                aud?.adjustRxLevel(level)
                             }
                         }
                     } catch (e: Throwable) {

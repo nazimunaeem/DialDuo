@@ -18,12 +18,13 @@ class SipIncomingCallHandler(
     private val TAG = "SipService"
 
     fun handle(session: CallSession) {
-        Log.d(TAG, "onIncomingCall lambda triggered for callId=${session.callId}")
-        val isActive = SipEngine.callSession.value != null && SipEngine.hasActiveCall(session.callId)
-        if (!isActive) {
-            Log.d(TAG, "onIncomingCall: ignoring ghost delivery for callId=${session.callId} (session=${SipEngine.callSession.value?.state}, hasActive=${SipEngine.hasActiveCall(session.callId)})")
-        }
-        if (isActive) {
+        try {
+            Log.d(TAG, "onIncomingCall lambda triggered for callId=${session.callId}")
+            val isActive = SipEngine.callSession.value != null && SipEngine.hasActiveCall(session.callId)
+            if (!isActive) {
+                Log.d(TAG, "onIncomingCall: ignoring ghost delivery for callId=${session.callId} (session=${SipEngine.callSession.value?.state}, hasActive=${SipEngine.hasActiveCall(session.callId)})")
+                return
+            }
             // Wake up CPU and screen immediately so the incoming call appears over the lock screen
             wakeLockManager?.acquireWakeLockForIncoming()
             val hostInMain = SipForegroundPolicy.shouldHostCallInMainActivity(
@@ -34,7 +35,11 @@ class SipIncomingCallHandler(
             )
             CallPresentationTracker.onCallStarted(session, hostInMain)
             com.ipdial.util.SipLogger.log("SipService", "Incoming call received: ${session.remoteUri}")
-            scope.launch {
+        } catch (t: Throwable) {
+            Log.e(TAG, "Unhandled error initializing incoming call ${session.callId}: ${t.message}", t)
+            return
+        }
+        scope.launch {
                 try {
                     val accountsNow = runCatching { repo.accounts.first() }.getOrNull()
                     if (accountsNow != null && accountsNow.isNotEmpty()) {
@@ -130,7 +135,6 @@ class SipIncomingCallHandler(
                     Log.e(TAG, "Unhandled error handling incoming call ${session.callId}: ${t.message}", t)
                 }
             }
-        }
     }
 
     fun handleCallWaiting(session: CallSession, onResolved: () -> Unit = {}) {
