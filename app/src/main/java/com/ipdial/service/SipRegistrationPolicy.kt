@@ -166,7 +166,7 @@ object SipRegistrationPolicy {
         if (hasActiveCall) return false
         if (transportDirty) return true
         if (otherHealthyRegistered || !isTransientTransportFailure) return false
-        return attempt >= 3 && attempt % 3 == 0
+        return attempt >= 2 && attempt % 2 == 0
     }
 
     fun shouldForceRecreateOnRetry(
@@ -337,6 +337,8 @@ object SipRegistrationPolicy {
             } else {
                 host = cleaned
             }
+        } else if (cleaned.count { it == ':' } > 1) {
+            host = "[$cleaned]"
         } else if (cleaned.contains(':')) {
             val firstColon = cleaned.indexOf(':')
             host = cleaned.substring(0, firstColon)
@@ -347,6 +349,34 @@ object SipRegistrationPolicy {
 
         val resolvedPort = explicitPort?.takeIf { it in 1..65535 } ?: parsedPort
         return host to resolvedPort
+    }
+
+    fun isIpv4Literal(host: String): Boolean {
+        val clean = host.trim().removePrefix("[").removeSuffix("]")
+        if (clean.isEmpty()) return false
+        val parts = clean.split('.')
+        return parts.size == 4 && parts.all { part ->
+            part.isNotEmpty() && part.length <= 3 && part.all { it.isDigit() } &&
+                (part.toIntOrNull()?.let { it in 0..255 } == true)
+        }
+    }
+
+    fun isIpv6Literal(host: String): Boolean {
+        val clean = host.trim().removePrefix("[").removeSuffix("]").substringBefore('%')
+        if (clean.count { it == ':' } < 2) return false
+        return clean.all { ch -> ch in '0'..'9' || ch in 'a'..'f' || ch in 'A'..'F' || ch == ':' || ch == '.' }
+    }
+
+    fun isIpAddressLiteral(host: String): Boolean = isIpv4Literal(host) || isIpv6Literal(host)
+
+    fun formatHostForUri(host: String): String {
+        val clean = host.trim()
+        if (clean.isEmpty()) return ""
+        return if (isIpv6Literal(clean) && !clean.startsWith("[")) {
+            "[$clean]"
+        } else {
+            clean
+        }
     }
 
     /**

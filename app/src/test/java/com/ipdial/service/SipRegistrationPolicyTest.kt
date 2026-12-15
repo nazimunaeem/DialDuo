@@ -279,9 +279,28 @@ class SipRegistrationPolicyTest {
             SipRegistrationPolicy.sanitizeDomainAndPort("sip:[2001:db8::1]:5061;transport=tls", null)
         )
         assertEquals(
+            "[2001:db8::1]" to null,
+            SipRegistrationPolicy.sanitizeDomainAndPort("2001:db8::1", null)
+        )
+        assertEquals(
             "sip.amarip.net" to null,
             SipRegistrationPolicy.sanitizeDomainAndPort("sip.amarip.net:99999", null)
         )
+    }
+
+    @Test
+    fun ipLiteralHelpers_distinguishIpv4Ipv6AndHostnames() {
+        assertTrue(SipRegistrationPolicy.isIpv4Literal("103.129.202.202"))
+        assertFalse(SipRegistrationPolicy.isIpv4Literal("sip.example.com"))
+        assertTrue(SipRegistrationPolicy.isIpv6Literal("2001:db8::1"))
+        assertTrue(SipRegistrationPolicy.isIpv6Literal("[2001:db8::1]"))
+        assertFalse(SipRegistrationPolicy.isIpv6Literal("sip.example.com:5060"))
+        assertTrue(SipRegistrationPolicy.isIpAddressLiteral("2001:db8::1"))
+        assertFalse(SipRegistrationPolicy.isIpAddressLiteral("pbx.example.com"))
+
+        assertEquals("[2001:db8::1]", SipRegistrationPolicy.formatHostForUri("2001:db8::1"))
+        assertEquals("[2001:db8::1]", SipRegistrationPolicy.formatHostForUri("[2001:db8::1]"))
+        assertEquals("pbx.example.com", SipRegistrationPolicy.formatHostForUri("pbx.example.com"))
     }
 
     @Test
@@ -419,7 +438,7 @@ class SipRegistrationPolicyTest {
                 isTransientTransportFailure = true
             )
         )
-        assertFalse(
+        assertTrue(
             SipRegistrationPolicy.shouldRebuildTransportsOnRetry(
                 attempt = 2,
                 transportDirty = false,
@@ -428,7 +447,7 @@ class SipRegistrationPolicyTest {
                 isTransientTransportFailure = true
             )
         )
-        assertTrue(
+        assertFalse(
             SipRegistrationPolicy.shouldRebuildTransportsOnRetry(
                 attempt = 3,
                 transportDirty = false,
@@ -437,9 +456,18 @@ class SipRegistrationPolicyTest {
                 isTransientTransportFailure = true
             )
         )
+        assertTrue(
+            SipRegistrationPolicy.shouldRebuildTransportsOnRetry(
+                attempt = 4,
+                transportDirty = false,
+                hasActiveCall = false,
+                otherHealthyRegistered = false,
+                isTransientTransportFailure = true
+            )
+        )
         assertFalse(
             SipRegistrationPolicy.shouldRebuildTransportsOnRetry(
-                attempt = 3,
+                attempt = 2,
                 transportDirty = false,
                 hasActiveCall = false,
                 otherHealthyRegistered = true,

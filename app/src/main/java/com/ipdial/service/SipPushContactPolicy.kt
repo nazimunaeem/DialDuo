@@ -83,4 +83,20 @@ object SipPushContactPolicy {
         }
         return false
     }
+
+    /**
+     * When a SIP server, carrier SIP ALG, or >1300-byte UDP MTU path drops/rejects
+     * REGISTER packets carrying RFC 8599 `pn-*` Contact URI params or push headers,
+     * the registration times out with 408 (or fails with 400/414/501) while `regLastErr == 0`.
+     * Falling back to a clean standard RFC 3261 Contact URI lets those registrars register.
+     */
+    fun shouldFallbackToCleanContact(
+        statusCode: Int,
+        regLastErr: Int,
+        usedPushInLastAttempt: Boolean
+    ): Boolean {
+        if (!usedPushInLastAttempt) return false
+        if (regLastErr != 0) return false
+        return statusCode == 408 || statusCode == 400 || statusCode == 414 || statusCode == 501
+    }
 }

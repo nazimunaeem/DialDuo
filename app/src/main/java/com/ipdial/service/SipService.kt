@@ -629,6 +629,7 @@ class SipService : Service() {
                 } catch (e: Throwable) {
                     Log.w("SipService", "Initial account reconcile warning: ${e.message}")
                 }
+                lastKeepAliveRefreshAtMs = System.currentTimeMillis()
                 registerDefaultNetworkCallback()
                 registerAccountsFromDataStore()
             } finally {
@@ -1243,8 +1244,14 @@ class SipService : Service() {
                     engineReady.await()
                     val now = System.currentTimeMillis()
                     if (SipKeepAlivePolicy.shouldTriggerProactiveRefresh(lastKeepAliveRefreshAtMs, now)) {
+                        val registeredIds = repo.accounts.first()
+                            .filter { it.isEnabled && it.regStatus == RegStatus.REGISTERED && it.id !in authFailedAccounts }
+                            .map { it.id }
+                            .toSet()
                         lastKeepAliveRefreshAtMs = now
-                        SipEngine.ensureKeepAliveRefresh("doze keepalive")
+                        if (registeredIds.isNotEmpty()) {
+                            SipEngine.ensureKeepAliveRefresh("doze keepalive", registeredIds)
+                        }
                     }
                     checkAndHealRegistrationsNow("doze keepalive")
                     syncKeepAliveScheduleFromState()
@@ -1417,8 +1424,59 @@ class SipService : Service() {
                 val accounts = repo.accounts.first()
                 val targetAcc = accounts.firstOrNull { it.id == accountId }
                 if (targetAcc != null && targetAcc.isEnabled) {
-                    scheduleRetryForAccount(accountId, effectiveStatus, statusCode, reason, regLastErr, cm)
+                    if (effectiveStatus == RegStatus.ERROR &&
+                        SipEngine.consumeCleanContactFallbackTrigger(accountId, statusCode, regLastErr)
+                    ) {
+                        scheduleCleanContactFallbackRetry(accountId, statusCode, regLastErr, cm)
+                    } else {
+                        scheduleRetryForAccount(accountId, effectiveStatus, statusCode, reason, regLastErr, cm)
+                    }
                 }
+            }
+        }
+    }
+
+    private fun scheduleCleanContactFallbackRetry(
+        accountId: String,
+        statusCode: Int,
+        regLastErr: Int,
+        cm: ConnectivityManager?
+    ) {
+        retryJobs[accountId]?.cancel()
+        retryJobs[accountId] = scope.launch retry@{
+            delay(250L)
+            if (!isNetworkAvailable(cm)) {
+                repo.updateRegStatus(accountId, RegStatus.ERROR, "Offline (no internet)")
+                return@retry
+            }
+            var fallbackFailed = false
+            registrationMutex.withLock {
+                val freshAcc = repo.accounts.first().firstOrNull { it.id == accountId }
+                if (freshAcc != null && freshAcc.isEnabled &&
+                    freshAcc.regStatus != RegStatus.REGISTERED &&
+                    accountId !in authFailedAccounts
+                ) {
+                    wakeLockManager.acquireRegistrationWakeLock()
+                    registeringSinceMs[accountId] = System.currentTimeMillis()
+                    activeConfigs[accountId] = freshAcc
+                    repo.updateRegStatus(accountId, RegStatus.REGISTERING, "Registering...")
+                    val added = SipEngine.addAccount(freshAcc, forceRecreate = true)
+                    if (!added) {
+                        registeringSinceMs.remove(accountId)
+                        repo.updateRegStatus(accountId, RegStatus.ERROR, "Retrying SIP registration...")
+                        fallbackFailed = true
+                    }
+                }
+            }
+            if (fallbackFailed && isNetworkAvailable(cm)) {
+                scheduleRetryForAccount(
+                    accountId = accountId,
+                    effectiveStatus = RegStatus.ERROR,
+                    statusCode = statusCode,
+                    reason = "Retrying SIP registration...",
+                    regLastErr = regLastErr,
+                    cm = cm
+                )
             }
         }
     }
@@ -1575,6 +1633,9 @@ class SipService : Service() {
                             account.regStatus != RegStatus.ERROR
 
                     if (configChanged || needsInitialOrRecoveredAdd) {
+                        if (configChanged) {
+                            SipEngine.clearCleanContactFallback(account.id)
+                        }
                         authFailedAccounts.remove(account.id)
                         retryAttempts.remove(account.id)
                         retryJobs.remove(account.id)?.cancel()
@@ -1700,12 +1761,16 @@ class SipService : Service() {
                 delay(pollDelayMs)
                 try {
                     val now = System.currentTimeMillis()
+                    val registeredIds = activeConfigs.values
+                        .filter { it.isEnabled && it.regStatus == RegStatus.REGISTERED && it.id !in authFailedAccounts }
+                        .map { it.id }
+                        .toSet()
                     if (isConnected &&
-                        activeConfigs.values.any { it.isEnabled } &&
+                        registeredIds.isNotEmpty() &&
                         SipKeepAlivePolicy.shouldTriggerProactiveRefresh(lastKeepAliveRefreshAtMs, now)
                     ) {
                         lastKeepAliveRefreshAtMs = now
-                        SipEngine.ensureKeepAliveRefresh("periodic keep-alive")
+                        SipEngine.ensureKeepAliveRefresh("periodic keep-alive", registeredIds)
                     }
                     checkAndHealRegistrationsNow("keep-alive")
                 } catch (e: Exception) {
@@ -1773,6 +1838,7 @@ class SipService : Service() {
             return
         }
         registrationMutex.withLock {
+            SipEngine.clearCleanContactFallback(accountId)
             authFailedAccounts.remove(accountId)
             retryAttempts.remove(accountId)
             retryJobs.remove(accountId)?.cancel()

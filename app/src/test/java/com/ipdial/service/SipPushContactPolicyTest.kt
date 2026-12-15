@@ -119,4 +119,17 @@ class SipPushContactPolicyTest {
             )
         )
     }
+
+    @Test
+    fun `shouldFallbackToCleanContact triggers on 408 400 414 501 only when push was sent without native err`() {
+        assertTrue(SipPushContactPolicy.shouldFallbackToCleanContact(statusCode = 408, regLastErr = 0, usedPushInLastAttempt = true))
+        assertTrue(SipPushContactPolicy.shouldFallbackToCleanContact(statusCode = 400, regLastErr = 0, usedPushInLastAttempt = true))
+        assertTrue(SipPushContactPolicy.shouldFallbackToCleanContact(statusCode = 414, regLastErr = 0, usedPushInLastAttempt = true))
+        assertTrue(SipPushContactPolicy.shouldFallbackToCleanContact(statusCode = 501, regLastErr = 0, usedPushInLastAttempt = true))
+
+        assertFalse(SipPushContactPolicy.shouldFallbackToCleanContact(statusCode = 408, regLastErr = 0, usedPushInLastAttempt = false))
+        assertFalse(SipPushContactPolicy.shouldFallbackToCleanContact(statusCode = 408, regLastErr = 70018, usedPushInLastAttempt = true))
+        assertFalse(SipPushContactPolicy.shouldFallbackToCleanContact(statusCode = 401, regLastErr = 0, usedPushInLastAttempt = true))
+        assertFalse(SipPushContactPolicy.shouldFallbackToCleanContact(statusCode = 503, regLastErr = 0, usedPushInLastAttempt = true))
+    }
 }

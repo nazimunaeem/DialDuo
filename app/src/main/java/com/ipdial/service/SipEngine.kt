@@ -413,6 +413,41 @@ object SipEngine {
 
     @Volatile
     private var isManagingTransports: Boolean = false
+    @Volatile
+    private var transportManageGraceUntilMs: Long = 0L
+
+    private val cleanContactFallbackAccounts = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    private val accountAttemptedWithPush = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
+
+    fun consumeCleanContactFallbackTrigger(
+        accountId: String,
+        statusCode: Int,
+        regLastErr: Int
+    ): Boolean {
+        val usedPush = accountAttemptedWithPush[accountId] == true
+        val shouldFallback = SipPushContactPolicy.shouldFallbackToCleanContact(
+            statusCode = statusCode,
+            regLastErr = regLastErr,
+            usedPushInLastAttempt = usedPush
+        )
+        if (!shouldFallback) return false
+        if (cleanContactFallbackAccounts.add(accountId)) {
+            log(
+                "Registration $statusCode with push Contact/headers for $accountId — falling back to clean RFC 3261 Contact URI",
+                false
+            )
+            return true
+        }
+        return false
+    }
+
+    fun clearCleanContactFallback(accountId: String? = null) {
+        if (accountId == null) {
+            cleanContactFallbackAccounts.clear()
+        } else {
+            cleanContactFallbackAccounts.remove(accountId)
+        }
+    }
 
     internal fun getNativeErrorText(errCode: Int): String {
         if (errCode == 0) return ""
@@ -424,47 +459,95 @@ object SipEngine {
     }
 
     /**
-     * Pre-warms Android netd DNS cache on Dispatchers.IO with a bounded timeout before
-     * calling PJSIP account creation so bionic getaddrinfo() does not block PjsipThread
-     * during Wi-Fi <-> Mobile Data transitions or DNS outages.
+     * Pre-warms Android netd DNS cache and SIP SRV records on Dispatchers.IO with a bounded
+     * timeout before calling PJSIP account creation so bionic getaddrinfo() does not block
+     * PjsipThread during Wi-Fi <-> Mobile Data transitions or DNS outages.
      */
-    suspend fun prewarmDnsHosts(accounts: List<SipAccount>, timeoutMs: Long = 2_500L) {
-        val hosts = accounts
-            .filter { it.isEnabled }
+    suspend fun prewarmDnsHosts(
+        accounts: List<SipAccount>,
+        timeoutMs: Long = 2_500L,
+        context: Context? = null,
+        network: Network? = null
+    ) {
+        val enabled = accounts.filter { it.isEnabled }
+        if (enabled.isEmpty()) return
+
+        val cm = (context ?: appContext)?.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+        val activeNet = network ?: try { cm?.activeNetwork } catch (_: Throwable) { null }
+
+        val hosts = enabled
             .flatMap { acc ->
                 val (domainHost, _) = SipRegistrationPolicy.sanitizeDomainAndPort(acc.domain, acc.port)
-                val proxyHost = SipRegistrationPolicy.sanitizeProxyHost(acc.proxy)
-                    .substringBefore(';')
-                    .substringBefore(':')
+                val cleanProxy = SipRegistrationPolicy.sanitizeProxyHost(acc.proxy)
+                val proxyHost = extractProxyHostname(cleanProxy)
                 listOf(domainHost, proxyHost)
             }
             .map { it.trim().removePrefix("[").removeSuffix("]") }
-            .filter { it.isNotBlank() && !isIpAddressLiteral(it) }
+            .filter { it.isNotBlank() && !SipRegistrationPolicy.isIpAddressLiteral(it) }
             .distinct()
-        if (hosts.isEmpty()) return
+
+        val srvLookups = enabled
+            .mapNotNull { acc ->
+                val (domainHost, resolvedPort) = SipRegistrationPolicy.sanitizeDomainAndPort(acc.domain, acc.port)
+                val cleanProxy = SipRegistrationPolicy.sanitizeProxyHost(acc.proxy)
+                val bareDomain = domainHost.trim().removePrefix("[").removeSuffix("]")
+                if (resolvedPort == null && cleanProxy.isBlank() &&
+                    bareDomain.isNotBlank() && !SipRegistrationPolicy.isIpAddressLiteral(bareDomain)
+                ) {
+                    bareDomain to acc.transport
+                } else {
+                    null
+                }
+            }
+            .distinct()
+
+        if (hosts.isEmpty() && srvLookups.isEmpty()) return
 
         withTimeoutOrNull(timeoutMs) {
             withContext(Dispatchers.IO) {
                 coroutineScope {
-                    hosts.map { host ->
+                    val aJobs = hosts.map { host ->
                         async {
                             try {
-                                java.net.InetAddress.getAllByName(host)
+                                val addrs = if (activeNet != null) {
+                                    activeNet.getAllByName(host)
+                                } else {
+                                    java.net.InetAddress.getAllByName(host)
+                                }
+                                SipDnsResolver.recordAddressFamilyResult(host, addrs)
                             } catch (_: Throwable) {
                             }
                         }
-                    }.awaitAll()
+                    }
+                    val srvJobs = srvLookups.map { (domain, transport) ->
+                        async {
+                            try {
+                                SipDnsResolver.resolveAndCacheSrv(
+                                    domain = domain,
+                                    transport = transport,
+                                    cm = cm,
+                                    network = activeNet
+                                )
+                            } catch (_: Throwable) {
+                            }
+                        }
+                    }
+                    (aJobs + srvJobs).awaitAll()
                 }
             }
         }
     }
 
-    private fun isIpAddressLiteral(host: String): Boolean {
-        val ipv4 = host.split('.')
-        if (ipv4.size == 4 && ipv4.all { part -> part.toIntOrNull()?.let { it in 0..255 } == true }) {
-            return true
+    private fun extractProxyHostname(cleanProxy: String): String {
+        val withoutParams = cleanProxy.substringBefore(';').trim()
+        if (withoutParams.isEmpty()) return ""
+        return if (withoutParams.startsWith("[")) {
+            withoutParams.substringBefore(']').removePrefix("[")
+        } else if (withoutParams.count { it == ':' } > 1) {
+            withoutParams
+        } else {
+            withoutParams.substringBefore(':')
         }
-        return host.contains(':')
     }
 
     private val _sipDetectedBalances = MutableStateFlow<Map<String, MizuParsedBalance>>(emptyMap())
@@ -626,6 +709,7 @@ object SipEngine {
         val changed = SipPushContactPolicy.hasEffectiveConfigChanged(globalPushConfig, next)
         globalPushConfig = next
         if (changed) {
+            cleanContactFallbackAccounts.clear()
             log(
                 "Push registration config updated: active=${next.isActive} hasToken=${next.sanitizedToken.isNotEmpty()}",
                 false
@@ -870,7 +954,8 @@ object SipEngine {
                                 try {
                                     val st = prm.state
                                     val err = prm.lastError
-                                    if (!isManagingTransports && st == pjsip_transport_state.PJSIP_TP_STATE_DISCONNECTED) {
+                                    val inGrace = err == 0 && System.currentTimeMillis() < transportManageGraceUntilMs
+                                    if (!isManagingTransports && !inGrace && st == pjsip_transport_state.PJSIP_TP_STATE_DISCONNECTED) {
                                         log("onTransportState: transport disconnected (lastError=$err)", true)
                                         _transportDisconnectedEvents.tryEmit("tp_disconnected:$err")
                                     }
@@ -1103,12 +1188,17 @@ object SipEngine {
      * Nudge all active SIP accounts on background Doze wakeup alarms so NAT pinhole
      * bindings and registrar state stay alive even if the OS paused native timers.
      */
-    fun ensureKeepAliveRefresh(reason: String = "keepalive") {
+    fun ensureKeepAliveRefresh(
+        reason: String = "keepalive",
+        targetAccountIds: Set<String>? = null
+    ) {
         ensurePjsipThread()
         runOnPjsipThread {
             registerCurrentThreadEx()
             if (endpoint == null) return@runOnPjsipThread
-            val activeIds = accountMap.keys.toList()
+            val activeIds = accountMap.keys.filter { accId ->
+                targetAccountIds == null || accId in targetAccountIds
+            }
             if (activeIds.isEmpty()) return@runOnPjsipThread
             log("ensureKeepAliveRefresh ($reason): refreshing ${activeIds.size} SIP account(s)")
             activeIds.forEach { accId ->
@@ -1142,11 +1232,15 @@ object SipEngine {
         }
         try {
             val pushConfigSnapshot = globalPushConfig
+            val useCleanContactFallback = account.id in cleanContactFallbackAccounts
+            val shouldUsePushThisAttempt = !useCleanContactFallback && pushConfigSnapshot.isActive
             val existingConfig = accountConfigs[account.id]
             val existingPushConfig = accountPushConfigs[account.id]
             if (!forceRecreate && existingConfig != null) {
+                val pushModeChanged = (accountAttemptedWithPush[account.id] == true) != shouldUsePushThisAttempt
                 val hasChanged = SipRegistrationPolicy.hasAccountRegistrationConfigChanged(existingConfig, account) ||
-                    SipPushContactPolicy.hasEffectiveConfigChanged(existingPushConfig, pushConfigSnapshot)
+                    SipPushContactPolicy.hasEffectiveConfigChanged(existingPushConfig, pushConfigSnapshot) ||
+                    pushModeChanged
 
                 if (!hasChanged) {
                     log("Account ${account.id} configuration unchanged, triggering re-registration")
@@ -1195,8 +1289,32 @@ object SipEngine {
                 return false
             }
 
+            val cm = appContext?.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            val activeNetHandle = try { cm?.activeNetwork?.networkHandle ?: 0L } catch (_: Throwable) { 0L }
+            val cachedSrv = if (explicitPort == null && cleanProxy.isBlank() &&
+                !SipRegistrationPolicy.isIpAddressLiteral(cleanDomain)
+            ) {
+                SipDnsResolver.getCachedSrvTarget(cleanDomain, account.transport, activeNetHandle)
+                    ?: if (activeNetHandle != 0L) {
+                        SipDnsResolver.getCachedSrvTarget(cleanDomain, account.transport, 0L)
+                    } else {
+                        null
+                    }
+            } else {
+                null
+            }
+            val uriDomain = SipRegistrationPolicy.formatHostForUri(cleanDomain)
+            val effectiveTargetHost = when {
+                cleanProxy.isNotBlank() -> extractProxyHostname(cleanProxy)
+                cachedSrv != null -> cachedSrv.target
+                else -> cleanDomain.removePrefix("[").removeSuffix("]")
+            }
+            val preferIpv6 = SipRegistrationPolicy.isIpv6Literal(effectiveTargetHost) ||
+                SipDnsResolver.isHostIpv6Only(effectiveTargetHost)
+            var usedPushParamsInAttempt = false
+
             val acfg = AccountConfig().apply {
-                idUri = "sip:$cleanUsername@$cleanDomain"
+                idUri = "sip:$cleanUsername@$uriDomain"
 
                 val transportSuffix = when (account.transport) {
                     Transport.TCP -> ";transport=tcp"
@@ -1205,9 +1323,9 @@ object SipEngine {
                 }
 
                 regConfig.registrarUri = if (explicitPort != null && explicitPort > 0) {
-                    "sip:$cleanDomain:$explicitPort$transportSuffix"
+                    "sip:$uriDomain:$explicitPort$transportSuffix"
                 } else {
-                    "sip:$cleanDomain$transportSuffix"
+                    "sip:$uriDomain$transportSuffix"
                 }
 
                 regConfig.timeoutSec = 180
@@ -1221,9 +1339,12 @@ object SipEngine {
                 val cred = AuthCredInfo("digest", "*", authUser, 0, account.password)
                 sipConfig.authCreds.add(cred)
 
-                val pushContactUriParams = SipPushContactPolicy.buildContactUriParams(pushConfigSnapshot)
-                if (pushContactUriParams.isNotEmpty()) {
-                    sipConfig.contactUriParams = pushContactUriParams
+                if (shouldUsePushThisAttempt) {
+                    val pushContactUriParams = SipPushContactPolicy.buildContactUriParams(pushConfigSnapshot)
+                    if (pushContactUriParams.isNotEmpty()) {
+                        sipConfig.contactUriParams = pushContactUriParams
+                        usedPushParamsInAttempt = true
+                    }
                 }
 
                 if (cleanProxy.isNotBlank()) {
@@ -1235,14 +1356,18 @@ object SipEngine {
                         "sip:$cleanProxy$proxyTransportSuffix;lr"
                     }
                     sipConfig.proxies.add(proxyUri)
+                } else if (cachedSrv != null) {
+                    val srvHost = SipRegistrationPolicy.formatHostForUri(cachedSrv.target)
+                    val srvProxyUri = "sip:$srvHost:${cachedSrv.port}$transportSuffix;lr"
+                    sipConfig.proxies.add(srvProxyUri)
+                    log("Routing ${account.id} via DNS SRV target $srvProxyUri", false)
                 }
 
-                transportManager.createTransport(ep, account.transport, ::log)
-
-                val chosenTpId = when (account.transport) {
-                    Transport.TCP -> transportManager.tcpTransportId
-                    Transport.TLS -> transportManager.tlsTransportId
-                    else -> transportManager.udpTransportId
+                transportManager.createTransport(ep, account.transport, ::log, ipv6 = preferIpv6)
+                var chosenTpId = transportManager.getTransportId(account.transport, ipv6 = preferIpv6)
+                if (chosenTpId == -1 && preferIpv6) {
+                    transportManager.createTransport(ep, account.transport, ::log, ipv6 = false)
+                    chosenTpId = transportManager.getTransportId(account.transport, ipv6 = false)
                 }
                 if (chosenTpId != -1) {
                     sipConfig.transportId = chosenTpId
@@ -1319,7 +1444,7 @@ object SipEngine {
                     pjAcc.create(acfg)
                 } catch (createErr: Throwable) {
                     val usedPushUriParams = acfg.sipConfig.contactUriParams.orEmpty().isNotEmpty()
-                    if (usedPushUriParams && SipPushContactPolicy.isContactUriTooLongError(createErr)) {
+                    if (shouldUsePushThisAttempt && usedPushUriParams && SipPushContactPolicy.isContactUriTooLongError(createErr)) {
                         log(
                             "Contact URI exceeded PJSIP length limit with RFC 8599 params for ${account.id}; retrying with SIP REGISTER push headers",
                             false
@@ -1334,6 +1459,7 @@ object SipEngine {
                                 }
                             )
                         }
+                        usedPushParamsInAttempt = true
                         pjAcc = SipAccountDelegate(
                             accountId = account.id,
                             callMap = callMap,
@@ -1351,7 +1477,8 @@ object SipEngine {
                 }
                 accountMap[account.id] = pjAcc
                 accountPushConfigs[account.id] = pushConfigSnapshot
-                log("Account added successfully: ${account.id} (${account.username}, pushActive=${pushConfigSnapshot.isActive})")
+                accountAttemptedWithPush[account.id] = usedPushParamsInAttempt
+                log("Account added successfully: ${account.id} (${account.username}, pushUsed=$usedPushParamsInAttempt, ipv6=$preferIpv6)")
 
                 currentEcEnabled = account.ecEnabled
                 currentNsEnabled = account.nsEnabled
@@ -1360,6 +1487,7 @@ object SipEngine {
             } catch (e: Throwable) {
                 accountConfigs.remove(account.id)
                 accountPushConfigs.remove(account.id)
+                accountAttemptedWithPush.remove(account.id)
                 accountMap.remove(account.id)
                 deleteAccountNative(pjAcc)
                 throw e
@@ -1375,6 +1503,7 @@ object SipEngine {
     }
 
     fun removeAccount(accountId: String) {
+        clearCleanContactFallback(accountId)
         runOnPjsipThread {
             registerCurrentThreadEx()
             removeAccountOnPjsipThread(accountId)
@@ -1386,6 +1515,7 @@ object SipEngine {
             val existing = accountMap.remove(accountId)
             accountConfigs.remove(accountId)
             accountPushConfigs.remove(accountId)
+            accountAttemptedWithPush.remove(accountId)
             deleteAccountNative(existing)
             log("Account removed: $accountId")
         } catch (e: Throwable) {
@@ -1510,6 +1640,7 @@ object SipEngine {
                 }
             }
         } finally {
+            transportManageGraceUntilMs = System.currentTimeMillis() + 2_000L
             isManagingTransports = false
             if (boundToNetwork) {
                 try {
@@ -3308,15 +3439,15 @@ object SipEngine {
                 accountMap.clear()
                 accountConfigs.clear()
                 accountPushConfigs.clear()
+                accountAttemptedWithPush.clear()
+                cleanContactFallbackAccounts.clear()
                 lastCodecConfigSignature = null
 
                 stopAnnouncementPlayerLocked()
                 recorder?.let { runCatching { it.delete() } }
                 recorder = null
 
-                transportManager.udpTransportId = -1
-                transportManager.tcpTransportId = -1
-                transportManager.tlsTransportId = -1
+                transportManager.resetIds()
 
                 val epToDestroy = endpoint
                 endpoint = null
