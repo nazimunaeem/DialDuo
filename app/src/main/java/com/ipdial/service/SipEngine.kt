@@ -419,6 +419,42 @@ object SipEngine {
     private val cleanContactFallbackAccounts = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
     private val accountAttemptedWithPush = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
 
+    fun restoreCleanContactFallbackAccounts(accountIds: Set<String>) {
+        if (accountIds.isEmpty()) return
+        cleanContactFallbackAccounts.addAll(accountIds)
+        log("Restored clean Contact fallback for ${accountIds.size} account(s)", false)
+    }
+
+    fun isUsingCleanContactFallback(accountId: String): Boolean =
+        accountId in cleanContactFallbackAccounts
+
+    fun consumeStalledPushContactFallback(
+        accountId: String,
+        startedAtMs: Long?,
+        nowMs: Long = System.currentTimeMillis()
+    ): Boolean {
+        val usedPush = accountAttemptedWithPush[accountId] == true
+        val alreadyClean = accountId in cleanContactFallbackAccounts
+        if (!SipPushContactPolicy.shouldFallbackStalledPushRegistration(
+                usedPushInLastAttempt = usedPush,
+                alreadyInCleanFallback = alreadyClean,
+                startedAtMs = startedAtMs,
+                nowMs = nowMs
+            )
+        ) {
+            return false
+        }
+        if (cleanContactFallbackAccounts.add(accountId)) {
+            accountAttemptedWithPush[accountId] = false
+            log(
+                "No reply to push-Contact REGISTER for $accountId after ${(nowMs - (startedAtMs ?: nowMs))}ms — switching to clean RFC 3261 Contact URI",
+                false
+            )
+            return true
+        }
+        return false
+    }
+
     fun consumeCleanContactFallbackTrigger(
         accountId: String,
         statusCode: Int,
@@ -432,6 +468,7 @@ object SipEngine {
         )
         if (!shouldFallback) return false
         if (cleanContactFallbackAccounts.add(accountId)) {
+            accountAttemptedWithPush[accountId] = false
             log(
                 "Registration $statusCode with push Contact/headers for $accountId — falling back to clean RFC 3261 Contact URI",
                 false
@@ -675,14 +712,14 @@ object SipEngine {
         globalTurnUsername = username
         globalTurnPassword = password
         globalTurnTransport = transport
-        log(
-            "Global NAT settings updated: TURN server=${server ?: "(none)"} transport=$transport " +
-                "→ re-adding enabled accounts",
-            false
-        )
         if (!changed) return
         val accounts = accountMap.keys.toList()
         val fresh = accountConfigs.values.toList()
+        log(
+            "Global NAT settings updated: TURN server=${server ?: "(none)"} transport=$transport" +
+                if (accounts.isNotEmpty()) " → re-adding enabled accounts" else "",
+            false
+        )
         // Re-add every account currently configured so ICE/TURN negotiation picks
         // up the new global values.
         if (accounts.isNotEmpty()) {
@@ -701,6 +738,7 @@ object SipEngine {
         fcmToken: String,
         senderId: String
     ): Boolean {
+        val prevEnabled = globalPushConfig.enabled
         val next = SipPushContactPolicy.PushRegistrationConfig(
             enabled = enabled,
             fcmToken = fcmToken,
@@ -709,7 +747,9 @@ object SipEngine {
         val changed = SipPushContactPolicy.hasEffectiveConfigChanged(globalPushConfig, next)
         globalPushConfig = next
         if (changed) {
-            cleanContactFallbackAccounts.clear()
+            if (!prevEnabled && next.enabled) {
+                cleanContactFallbackAccounts.clear()
+            }
             log(
                 "Push registration config updated: active=${next.isActive} hasToken=${next.sanitizedToken.isNotEmpty()}",
                 false

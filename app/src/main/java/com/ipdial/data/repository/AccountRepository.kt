@@ -343,6 +343,40 @@ class AccountRepository(private val context: Context) {
     fun isPushCallEnabledSync(): Boolean = syncPrefs.getBoolean("push_call_enabled", true)
     fun getFcmPushTokenSync(): String = syncPrefs.getString("fcm_push_token", "") ?: ""
 
+    fun getCleanContactFallbackAccountIds(accounts: List<SipAccount>): Set<String> {
+        val saved = syncPrefs.getStringSet("clean_contact_fallback_keys", null).orEmpty()
+        if (saved.isEmpty()) return emptySet()
+        return accounts
+            .filter { acc ->
+                com.ipdial.service.SipPushContactPolicy.cleanContactAccountKey(acc) in saved
+            }
+            .mapTo(mutableSetOf()) { it.id }
+    }
+
+    fun markCleanContactFallback(account: SipAccount) {
+        val key = com.ipdial.service.SipPushContactPolicy.cleanContactAccountKey(account)
+        val updated = (syncPrefs.getStringSet("clean_contact_fallback_keys", null)?.toMutableSet() ?: mutableSetOf())
+        if (updated.add(key)) {
+            syncPrefs.edit().putStringSet("clean_contact_fallback_keys", updated).apply()
+        }
+    }
+
+    fun clearCleanContactFallback(accountId: String? = null) {
+        if (accountId == null) {
+            if (syncPrefs.contains("clean_contact_fallback_keys")) {
+                syncPrefs.edit().remove("clean_contact_fallback_keys").apply()
+            }
+            return
+        }
+        val existing = syncPrefs.getStringSet("clean_contact_fallback_keys", null).orEmpty()
+        if (existing.isEmpty()) return
+        val prefix = "$accountId|"
+        val updated = existing.filterTo(mutableSetOf()) { !it.startsWith(prefix) }
+        if (updated.size != existing.size) {
+            syncPrefs.edit().putStringSet("clean_contact_fallback_keys", updated).apply()
+        }
+    }
+
     val backupSettings: Flow<BackupSettings> = context.dataStore.data.map { prefs ->
         BackupSettings(
             options = BackupOptions(
@@ -904,6 +938,10 @@ class AccountRepository(private val context: Context) {
     suspend fun setDisableProximitySensor(disabled: Boolean) = context.dataStore.edit { it[disableProximityKey] = disabled }
     suspend fun setNotifyBackOnlineEnabled(enabled: Boolean) = context.dataStore.edit { it[notifyBackOnlineKey] = enabled }
     suspend fun setPushCallEnabled(enabled: Boolean) {
+        val wasEnabled = isPushCallEnabledSync()
+        if (!wasEnabled && enabled) {
+            clearCleanContactFallback(null)
+        }
         mirrorBooleanSync("push_call_enabled", enabled)
         context.dataStore.edit { it[pushCallEnabledKey] = enabled }
     }
@@ -966,6 +1004,7 @@ class AccountRepository(private val context: Context) {
     suspend fun deleteAccount(id: String) {
         val current = accounts.first().filter { it.id != id }
         _liveRegStatus.update { it - id }
+        clearCleanContactFallback(id)
         saveAccounts(current)
     }
 

@@ -121,15 +121,92 @@ class SipPushContactPolicyTest {
     }
 
     @Test
-    fun `shouldFallbackToCleanContact triggers on 408 400 414 501 only when push was sent without native err`() {
+    fun `shouldFallbackToCleanContact triggers on 408 400 414 501 only when push was sent without non-timeout native err`() {
         assertTrue(SipPushContactPolicy.shouldFallbackToCleanContact(statusCode = 408, regLastErr = 0, usedPushInLastAttempt = true))
+        assertTrue(SipPushContactPolicy.shouldFallbackToCleanContact(statusCode = 408, regLastErr = 70009, usedPushInLastAttempt = true))
+        assertTrue(SipPushContactPolicy.shouldFallbackToCleanContact(statusCode = 408, regLastErr = 171040, usedPushInLastAttempt = true))
         assertTrue(SipPushContactPolicy.shouldFallbackToCleanContact(statusCode = 400, regLastErr = 0, usedPushInLastAttempt = true))
         assertTrue(SipPushContactPolicy.shouldFallbackToCleanContact(statusCode = 414, regLastErr = 0, usedPushInLastAttempt = true))
         assertTrue(SipPushContactPolicy.shouldFallbackToCleanContact(statusCode = 501, regLastErr = 0, usedPushInLastAttempt = true))
 
         assertFalse(SipPushContactPolicy.shouldFallbackToCleanContact(statusCode = 408, regLastErr = 0, usedPushInLastAttempt = false))
         assertFalse(SipPushContactPolicy.shouldFallbackToCleanContact(statusCode = 408, regLastErr = 70018, usedPushInLastAttempt = true))
+        assertFalse(SipPushContactPolicy.shouldFallbackToCleanContact(statusCode = 400, regLastErr = 70009, usedPushInLastAttempt = true))
         assertFalse(SipPushContactPolicy.shouldFallbackToCleanContact(statusCode = 401, regLastErr = 0, usedPushInLastAttempt = true))
         assertFalse(SipPushContactPolicy.shouldFallbackToCleanContact(statusCode = 503, regLastErr = 0, usedPushInLastAttempt = true))
+    }
+
+    @Test
+    fun `shouldFallbackStalledPushRegistration triggers at threshold only for active push attempt`() {
+        val start = 100_000L
+        assertFalse(
+            SipPushContactPolicy.shouldFallbackStalledPushRegistration(
+                usedPushInLastAttempt = true,
+                alreadyInCleanFallback = false,
+                startedAtMs = start,
+                nowMs = start + SipPushContactPolicy.PUSH_REGISTER_STALL_FALLBACK_MS - 1L
+            )
+        )
+        assertTrue(
+            SipPushContactPolicy.shouldFallbackStalledPushRegistration(
+                usedPushInLastAttempt = true,
+                alreadyInCleanFallback = false,
+                startedAtMs = start,
+                nowMs = start + SipPushContactPolicy.PUSH_REGISTER_STALL_FALLBACK_MS
+            )
+        )
+        assertFalse(
+            SipPushContactPolicy.shouldFallbackStalledPushRegistration(
+                usedPushInLastAttempt = false,
+                alreadyInCleanFallback = false,
+                startedAtMs = start,
+                nowMs = start + 20_000L
+            )
+        )
+        assertFalse(
+            SipPushContactPolicy.shouldFallbackStalledPushRegistration(
+                usedPushInLastAttempt = true,
+                alreadyInCleanFallback = true,
+                startedAtMs = start,
+                nowMs = start + 20_000L
+            )
+        )
+        assertFalse(
+            SipPushContactPolicy.shouldFallbackStalledPushRegistration(
+                usedPushInLastAttempt = true,
+                alreadyInCleanFallback = false,
+                startedAtMs = null,
+                nowMs = start + 20_000L
+            )
+        )
+    }
+
+    @Test
+    fun `cleanContactAccountKey changes on server or transport edits and ignores label or codec edits`() {
+        val base = com.ipdial.data.model.SipAccount(
+            id = "acc-amarip",
+            label = "AmarIP",
+            username = "09649375465",
+            domain = "sip.amarip.net",
+            proxy = "",
+            port = null,
+            transport = com.ipdial.data.model.Transport.UDP
+        )
+        val sameServerDifferentLabel = base.copy(
+            label = "AmarIP HD",
+            domain = " SIP.AMARIP.NET ",
+            codec = com.ipdial.data.model.PreferredCodec.G729
+        )
+        assertEquals(
+            SipPushContactPolicy.cleanContactAccountKey(base),
+            SipPushContactPolicy.cleanContactAccountKey(sameServerDifferentLabel)
+        )
+
+        val changedTransport = base.copy(transport = com.ipdial.data.model.Transport.TCP)
+        val changedPort = base.copy(port = 5080)
+        val changedDomain = base.copy(domain = "103.129.202.202")
+        assertFalse(SipPushContactPolicy.cleanContactAccountKey(base) == SipPushContactPolicy.cleanContactAccountKey(changedTransport))
+        assertFalse(SipPushContactPolicy.cleanContactAccountKey(base) == SipPushContactPolicy.cleanContactAccountKey(changedPort))
+        assertFalse(SipPushContactPolicy.cleanContactAccountKey(base) == SipPushContactPolicy.cleanContactAccountKey(changedDomain))
     }
 }

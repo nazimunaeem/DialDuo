@@ -625,7 +625,11 @@ class SipService : Service() {
                 // Synchronously reconcile initial accounts before registering network callbacks and
                 // completing engineReady so initial account setup cannot race immediate callback churn.
                 try {
-                    reconcileAccountsFromList(repo.accounts.first())
+                    val initialAccounts = repo.accounts.first()
+                    SipEngine.restoreCleanContactFallbackAccounts(
+                        repo.getCleanContactFallbackAccountIds(initialAccounts)
+                    )
+                    reconcileAccountsFromList(initialAccounts)
                 } catch (e: Throwable) {
                     Log.w("SipService", "Initial account reconcile warning: ${e.message}")
                 }
@@ -1427,6 +1431,7 @@ class SipService : Service() {
                     if (effectiveStatus == RegStatus.ERROR &&
                         SipEngine.consumeCleanContactFallbackTrigger(accountId, statusCode, regLastErr)
                     ) {
+                        repo.markCleanContactFallback(targetAcc)
                         scheduleCleanContactFallbackRetry(accountId, statusCode, regLastErr, cm)
                     } else {
                         scheduleRetryForAccount(accountId, effectiveStatus, statusCode, reason, regLastErr, cm)
@@ -1633,8 +1638,12 @@ class SipService : Service() {
                             account.regStatus != RegStatus.ERROR
 
                     if (configChanged || needsInitialOrRecoveredAdd) {
-                        if (configChanged) {
+                        if (configChanged && active != null &&
+                            SipPushContactPolicy.cleanContactAccountKey(active) !=
+                            SipPushContactPolicy.cleanContactAccountKey(account)
+                        ) {
                             SipEngine.clearCleanContactFallback(account.id)
+                            repo.clearCleanContactFallback(account.id)
                         }
                         authFailedAccounts.remove(account.id)
                         retryAttempts.remove(account.id)
@@ -1734,6 +1743,7 @@ class SipService : Service() {
         // whenever the push alert toggle changes or Firebase obtains/rotates the token.
         scope.launch {
             val senderId = SipPushTokenManager.resolveFcmSenderId(applicationContext)
+            var previousPushEnabled: Boolean? = null
             combine(
                 repo.pushCallEnabled,
                 repo.fcmPushToken
@@ -1743,25 +1753,32 @@ class SipService : Service() {
                 .distinctUntilChanged()
                 .conflate()
                 .collect { (enabled, token) ->
+                    val reEnablingPush = previousPushEnabled == false && enabled
+                    previousPushEnabled = enabled
+                    if (reEnablingPush) {
+                        repo.clearCleanContactFallback(null)
+                        SipEngine.clearCleanContactFallback(null)
+                    }
                     val resolvedToken = token.ifBlank { repo.getFcmPushTokenSync() }
                     val changed = SipEngine.updatePushRegistrationConfig(
                         enabled = enabled,
                         fcmToken = resolvedToken,
                         senderId = senderId
                     )
-                    if (changed) {
-                        reRegisterAccountsForPushUpdate()
+                    if (changed || reEnablingPush) {
+                        reRegisterAccountsForPushUpdate(reEnablingPush = reEnablingPush)
                     }
                 }
         }
 
         scope.launch {
             while (true) {
-                val pollDelayMs = if (registeringSinceMs.isNotEmpty()) 5_000L else 25_000L
+                val pollDelayMs = if (registeringSinceMs.isNotEmpty()) 2_500L else 25_000L
                 delay(pollDelayMs)
                 try {
                     val now = System.currentTimeMillis()
-                    val registeredIds = activeConfigs.values
+                    val currentAccounts = runCatching { repo.accounts.first() }.getOrDefault(emptyList())
+                    val registeredIds = currentAccounts
                         .filter { it.isEnabled && it.regStatus == RegStatus.REGISTERED && it.id !in authFailedAccounts }
                         .map { it.id }
                         .toSet()
@@ -1780,7 +1797,7 @@ class SipService : Service() {
         }
     }
 
-    private suspend fun reRegisterAccountsForPushUpdate() {
+    private suspend fun reRegisterAccountsForPushUpdate(reEnablingPush: Boolean = false) {
         val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
         val hasNet = isNetworkAvailable(cm)
         isConnected = hasNet
@@ -1792,6 +1809,12 @@ class SipService : Service() {
                 return@withLock
             }
             accounts.filter { it.isEnabled && it.id !in authFailedAccounts }.forEach { account ->
+                if (!reEnablingPush &&
+                    SipEngine.isUsingCleanContactFallback(account.id) &&
+                    account.regStatus == RegStatus.REGISTERED
+                ) {
+                    return@forEach
+                }
                 retryJobs.remove(account.id)?.cancel()
                 retryAttempts.remove(account.id)
                 activeConfigs[account.id] = account
@@ -1806,9 +1829,10 @@ class SipService : Service() {
         }
     }
 
-    private fun syncKeepAliveScheduleFromState() {
-        val hasEnabled = activeConfigs.values.any { it.isEnabled }
-        val hasRegistered = activeConfigs.values.any { it.isEnabled && it.regStatus == RegStatus.REGISTERED }
+    private suspend fun syncKeepAliveScheduleFromState() {
+        val accounts = runCatching { repo.accounts.first() }.getOrDefault(activeConfigs.values.toList())
+        val hasEnabled = accounts.any { it.isEnabled }
+        val hasRegistered = accounts.any { it.isEnabled && it.regStatus == RegStatus.REGISTERED }
         val hasActiveCall = SipEngine.callSession.value != null &&
             SipEngine.callSession.value?.state != CallState.DISCONNECTED
         val hasMic = checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) ==
@@ -1838,7 +1862,6 @@ class SipService : Service() {
             return
         }
         registrationMutex.withLock {
-            SipEngine.clearCleanContactFallback(accountId)
             authFailedAccounts.remove(accountId)
             retryAttempts.remove(accountId)
             retryJobs.remove(accountId)?.cancel()
@@ -1925,6 +1948,9 @@ class SipService : Service() {
         }
 
         registrationMutex.withLock {
+            val freshAccounts = repo.accounts.first()
+            val freshEnabledAccounts = freshAccounts.filter { it.isEnabled }
+            val currentNow = System.currentTimeMillis()
             val hasActiveCall = SipEngine.callSession.value != null &&
                 SipEngine.callSession.value?.state != CallState.DISCONNECTED
             val interfaceChanged = lastTransportSignature != null &&
@@ -1932,7 +1958,7 @@ class SipService : Service() {
                 lastTransportSignature != snap.transportSignature
 
             if (!hasActiveCall && (transportDirty || interfaceChanged)) {
-                val recoverable = enabledAccounts.filter { it.id !in authFailedAccounts }
+                val recoverable = freshEnabledAccounts.filter { it.id !in authFailedAccounts }
                 if (recoverable.isNotEmpty()) {
                     Log.i(
                         "SipService",
@@ -1941,7 +1967,7 @@ class SipService : Service() {
                     wakeLockManager.acquireRegistrationWakeLock()
                     recoverable.forEach { acc ->
                         retryJobs.remove(acc.id)?.cancel()
-                        registeringSinceMs[acc.id] = now
+                        registeringSinceMs[acc.id] = currentNow
                         activeConfigs[acc.id] = acc
                         repo.updateRegStatus(acc.id, RegStatus.REGISTERING, "Registering...")
                     }
@@ -1983,12 +2009,12 @@ class SipService : Service() {
                 }
             }
 
-            for (account in enabledAccounts) {
+            for (account in freshEnabledAccounts) {
                 if (account.id in authFailedAccounts) continue
 
                 val isLiveInEngine = SipEngine.isAccountLive(account.id)
                 if (account.regStatus == RegStatus.REGISTERING) {
-                    registeringSinceMs.putIfAbsent(account.id, now)
+                    registeringSinceMs.putIfAbsent(account.id, currentNow)
                     if (isLiveInEngine) {
                         val liveEvent = SipEngine.queryLiveRegistrationState(account.id)
                         if (liveEvent != null && liveEvent.status != RegStatus.REGISTERING) {
@@ -1999,18 +2025,45 @@ class SipService : Service() {
                             handleRegistrationEvent(liveEvent)
                             continue
                         }
+                        if (SipEngine.consumeStalledPushContactFallback(
+                                accountId = account.id,
+                                startedAtMs = registeringSinceMs[account.id],
+                                nowMs = currentNow
+                            )
+                        ) {
+                            repo.markCleanContactFallback(account)
+                            retryJobs.remove(account.id)?.cancel()
+                            wakeLockManager.acquireRegistrationWakeLock()
+                            registeringSinceMs[account.id] = currentNow
+                            activeConfigs[account.id] = account
+                            repo.updateRegStatus(account.id, RegStatus.REGISTERING, "Registering...")
+                            val added = SipEngine.addAccount(account, forceRecreate = true)
+                            if (!added) {
+                                registeringSinceMs.remove(account.id)
+                                repo.updateRegStatus(account.id, RegStatus.ERROR, "Retrying SIP registration...")
+                                scheduleRetryForAccount(
+                                    accountId = account.id,
+                                    effectiveStatus = RegStatus.ERROR,
+                                    statusCode = 0,
+                                    reason = "Retrying SIP registration...",
+                                    regLastErr = 0,
+                                    cm = cm
+                                )
+                            }
+                            continue
+                        }
                     }
                 }
 
                 val isStuckRegistering = account.regStatus == RegStatus.REGISTERING &&
-                    SipRegistrationPolicy.isRegisteringStuck(registeringSinceMs[account.id], now)
+                    SipRegistrationPolicy.isRegisteringStuck(registeringSinceMs[account.id], currentNow)
 
                 if (account.regStatus == RegStatus.REGISTERED && isLiveInEngine) {
                     if (source == "resume check" &&
                         !hasActiveCall &&
-                        SipRegistrationPolicy.shouldRefreshRegisteredOnResume(lastRegSuccessOrRefreshMs[account.id], now)
+                        SipRegistrationPolicy.shouldRefreshRegisteredOnResume(lastRegSuccessOrRefreshMs[account.id], currentNow)
                     ) {
-                        lastRegSuccessOrRefreshMs[account.id] = now
+                        lastRegSuccessOrRefreshMs[account.id] = currentNow
                         SipEngine.refreshExistingAccountIfIdle(account.id)
                     }
                     continue
@@ -2035,18 +2088,23 @@ class SipService : Service() {
                     retryJobs.remove(account.id)?.cancel()
                     registeringSinceMs.remove(account.id)
                     repo.updateRegStatus(account.id, RegStatus.ERROR, "Registration timed out")
-                    scheduleRetryForAccount(
-                        accountId = account.id,
-                        effectiveStatus = RegStatus.ERROR,
-                        statusCode = 408,
-                        reason = "Registration timed out",
-                        regLastErr = 0,
-                        cm = cm
-                    )
+                    if (SipEngine.consumeCleanContactFallbackTrigger(account.id, 408, 0)) {
+                        repo.markCleanContactFallback(account)
+                        scheduleCleanContactFallbackRetry(account.id, 408, 0, cm)
+                    } else {
+                        scheduleRetryForAccount(
+                            accountId = account.id,
+                            effectiveStatus = RegStatus.ERROR,
+                            statusCode = 408,
+                            reason = "Registration timed out",
+                            regLastErr = 0,
+                            cm = cm
+                        )
+                    }
                     continue
                 }
 
-                val otherHealthyRegistered = enabledAccounts.any {
+                val otherHealthyRegistered = freshEnabledAccounts.any {
                     it.id != account.id && it.regStatus == RegStatus.REGISTERED
                 }
 
@@ -2055,7 +2113,7 @@ class SipService : Service() {
                     "$source: Recovering account ${account.id} (status=${account.regStatus}, stuck=$isStuckRegistering, live=$isLiveInEngine, dirty=$transportDirty)"
                 )
                 wakeLockManager.acquireRegistrationWakeLock()
-                registeringSinceMs[account.id] = now
+                registeringSinceMs[account.id] = currentNow
                 activeConfigs[account.id] = account
                 repo.updateRegStatus(account.id, RegStatus.REGISTERING, "Registering...")
                 if (!hasActiveCall && !otherHealthyRegistered && account.regStatus == RegStatus.ERROR && transportDirty) {

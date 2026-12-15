@@ -84,10 +84,15 @@ object SipPushContactPolicy {
         return false
     }
 
+    const val PUSH_REGISTER_STALL_FALLBACK_MS = 7_000L
+
+    // PJSIP timeout codes that represent remote non-response rather than DNS/unreachable errors.
+    private val timeoutErrorCodes = setOf(0, 70009, 170408, 171040)
+
     /**
      * When a SIP server, carrier SIP ALG, or >1300-byte UDP MTU path drops/rejects
      * REGISTER packets carrying RFC 8599 `pn-*` Contact URI params or push headers,
-     * the registration times out with 408 (or fails with 400/414/501) while `regLastErr == 0`.
+     * the registration times out with 408 (or fails with 400/414/501).
      * Falling back to a clean standard RFC 3261 Contact URI lets those registrars register.
      */
     fun shouldFallbackToCleanContact(
@@ -96,7 +101,39 @@ object SipPushContactPolicy {
         usedPushInLastAttempt: Boolean
     ): Boolean {
         if (!usedPushInLastAttempt) return false
+        if (statusCode == 408) {
+            return regLastErr in timeoutErrorCodes
+        }
         if (regLastErr != 0) return false
-        return statusCode == 408 || statusCode == 400 || statusCode == 414 || statusCode == 501
+        return statusCode == 400 || statusCode == 414 || statusCode == 501
+    }
+
+    /**
+     * Detects when an initial push-annotated REGISTER has received zero SIP replies
+     * across multiple UDP retransmissions (0s, 0.5s, 1.5s, 3.5s, 7.5s) so we can fall back
+     * promptly to a clean RFC 3261 Contact URI without waiting 32-45s for Timer F.
+     */
+    fun shouldFallbackStalledPushRegistration(
+        usedPushInLastAttempt: Boolean,
+        alreadyInCleanFallback: Boolean,
+        startedAtMs: Long?,
+        nowMs: Long,
+        stallTimeoutMs: Long = PUSH_REGISTER_STALL_FALLBACK_MS
+    ): Boolean {
+        if (!usedPushInLastAttempt || alreadyInCleanFallback) return false
+        if (startedAtMs == null || startedAtMs <= 0L) return false
+        return (nowMs - startedAtMs) >= stallTimeoutMs
+    }
+
+    fun cleanContactAccountKey(account: com.ipdial.data.model.SipAccount): String = buildString {
+        append(account.id)
+        append('|')
+        append(account.domain.trim().lowercase())
+        append('|')
+        append(account.proxy.trim().lowercase())
+        append('|')
+        append(account.port ?: "")
+        append('|')
+        append(account.transport.name)
     }
 }
