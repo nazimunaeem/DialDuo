@@ -42,7 +42,7 @@ object UpdateChecker {
         @SerializedName("prerelease") val prerelease: Boolean = false,
         @SerializedName("assets") val assets: List<GitHubAsset> = emptyList()
     ) {
-        fun findApkAsset(preferNoGms: Boolean = !BuildConfig.FCM_ENABLED): GitHubAsset? {
+        fun findApkAsset(preferNoGms: Boolean = false): GitHubAsset? {
             val apkAssets = assets.filter {
                 it.name.endsWith(".apk", ignoreCase = true) &&
                     it.browserDownloadUrl.startsWith("https://", ignoreCase = true)

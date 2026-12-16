@@ -194,14 +194,13 @@ object SipRegistrationPolicy {
         return isTransientTransportFailure && attempt >= 2 && attempt % 2 == 0
     }
 
-    fun shouldWakeRetryOnResumeOrPush(
+    fun shouldWakeRetryOnResume(
         source: String,
         regStatus: RegStatus,
         isAuthFailed: Boolean
     ): Boolean {
         if (isAuthFailed || regStatus != RegStatus.ERROR) return false
         return source == "resume check" ||
-            source == "fcm push wake" ||
             source == "transport disconnected"
     }
 

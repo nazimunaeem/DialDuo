@@ -280,6 +280,7 @@ class SipService : Service() {
     private val registeringSinceMs = java.util.concurrent.ConcurrentHashMap<String, Long>()
     private val lastRegSuccessOrRefreshMs = java.util.concurrent.ConcurrentHashMap<String, Long>()
     private var isConnected = false
+    private val networkConnectedFlow = kotlinx.coroutines.flow.MutableStateFlow(true)
     @Volatile private var lastNetworkKey: String? = null
     @Volatile private var lastTransportSignature: String? = null
     @Volatile private var transportDirty: Boolean = false
@@ -295,6 +296,12 @@ class SipService : Service() {
     @Volatile private var lastForegroundSignature: String? = null
     @Volatile private var lastForegroundMode: SipForegroundPolicy.ForegroundMode? = null
     @Volatile private var latestBalanceSummary: ServiceNotificationBalanceSummary? = null
+    @Volatile private var latestRegistrationSummary: ServiceNotificationRegistrationSummary? = null
+
+    private fun setConnectedState(connected: Boolean) {
+        isConnected = connected
+        networkConnectedFlow.value = connected
+    }
     @Volatile private var isExplicitStop = false
     @Volatile private var lastKeepAliveRefreshAtMs = 0L
     private val onlineNotificationPolicy = SipOnlineNotificationPolicy()
@@ -476,7 +483,6 @@ class SipService : Service() {
 
         SipEngine.onIncomingCall = { session ->
             try {
-                cancelPushCallWakingNotification(this)
                 incomingCallHandler.handle(session)
             } catch (t: Throwable) {
                 Log.e("SipService", "onIncomingCall handler error for callId=${session.callId}: ${t.message}", t)
@@ -608,27 +614,10 @@ class SipService : Service() {
                 } catch (e: Throwable) {
                     Log.w("SipService", "Initial NAT sync skipped: ${e.message}")
                 }
-                try {
-                    val pushEnabled = runCatching { repo.pushCallEnabled.first() }
-                        .getOrDefault(repo.isPushCallEnabledSync())
-                    val fcmToken = runCatching { repo.fcmPushToken.first() }
-                        .getOrDefault("")
-                        .ifBlank { repo.getFcmPushTokenSync() }
-                    SipEngine.updatePushRegistrationConfig(
-                        enabled = pushEnabled,
-                        fcmToken = fcmToken,
-                        senderId = SipPushTokenManager.resolveFcmSenderId(applicationContext)
-                    )
-                } catch (e: Throwable) {
-                    Log.w("SipService", "Initial push config sync skipped: ${e.message}")
-                }
                 // Synchronously reconcile initial accounts before registering network callbacks and
                 // completing engineReady so initial account setup cannot race immediate callback churn.
                 try {
                     val initialAccounts = repo.accounts.first()
-                    SipEngine.restoreCleanContactFallbackAccounts(
-                        repo.getCleanContactFallbackAccountIds(initialAccounts)
-                    )
                     reconcileAccountsFromList(initialAccounts)
                 } catch (e: Throwable) {
                     Log.w("SipService", "Initial account reconcile warning: ${e.message}")
@@ -643,7 +632,6 @@ class SipService : Service() {
 
         observeCallState()
         observeBalancesForNotification()
-        SipPushTokenManager.syncTokenAsync(applicationContext)
         RecordingAnnouncementManager.prepareAsync(applicationContext)
         scope.launch {
             repo.recordingAnnouncementEnabled.collect { enabled ->
@@ -697,14 +685,15 @@ class SipService : Service() {
                 sipBalancesFlow,
                 operatorLinesFlow,
                 repo.headerBalanceSelections,
-                repo.headerBalanceCustomized
-            ) { sipTriple, operators, selections, customized ->
+                repo.headerBalanceCustomized,
+                networkConnectedFlow
+            ) { sipTriple, operators, selections, customized, online ->
                 sipTriple.second.forEach { (accountId, parsed) ->
                     if (sipTriple.third[accountId] != parsed.displayText) {
                         repo.saveSipBalanceCache(accountId, parsed.displayText)
                     }
                 }
-                buildServiceNotificationBalanceSummary(
+                val balanceSummary = buildServiceNotificationBalanceSummary(
                     accounts = sipTriple.first,
                     detectedSipBalances = sipTriple.second,
                     cachedSipBalances = sipTriple.third,
@@ -716,10 +705,16 @@ class SipService : Service() {
                     selectedKeys = selections,
                     isCustomized = customized
                 )
+                val registrationSummary = buildServiceNotificationRegistrationSummary(
+                    accounts = sipTriple.first,
+                    isConnected = online
+                )
+                balanceSummary to registrationSummary
             }
                 .distinctUntilChanged()
-                .collect { summary ->
-                    latestBalanceSummary = summary
+                .collect { (balanceSummary, registrationSummary) ->
+                    latestBalanceSummary = balanceSummary
+                    latestRegistrationSummary = registrationSummary
                     syncForegroundNotificationAndType(SipEngine.callSession.value)
                 }
         }
@@ -729,7 +724,7 @@ class SipService : Service() {
         val connectivityManager = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
         val initialNet = connectivityManager.activeNetwork
         val initiallyConnected = isNetworkAvailable(connectivityManager)
-        isConnected = initiallyConnected
+        setConnectedState(initiallyConnected)
         val initialSnap = if (initiallyConnected) buildNetworkSnapshot(connectivityManager, initialNet) else null
         lastNetworkKey = initialSnap?.fullKey
         lastTransportSignature = initialSnap?.transportSignature
@@ -775,7 +770,7 @@ class SipService : Service() {
                     backOnlineWaitJob?.cancel()
                     pendingNetworkKey = null
                     firstPendingTriggerAtMs = 0L
-                    isConnected = false
+                    setConnectedState(false)
                     onlineNotificationPolicy.onConnectivityChanged(isOnline = false, nowMs = System.currentTimeMillis())
                     cancelBackOnlineNotification(this@SipService)
                     // Keep lastTransportSignature intact and mark transports dirty so when
@@ -856,7 +851,7 @@ class SipService : Service() {
             try {
                 val activeNet = cm.activeNetwork ?: network
                 val online = isNetworkAvailable(cm)
-                isConnected = online
+                setConnectedState(online)
                 if (!online || activeNet == null) return@launch
                 onlineNotificationPolicy.onConnectivityChanged(isOnline = true, nowMs = System.currentTimeMillis())
 
@@ -1267,23 +1262,6 @@ class SipService : Service() {
                     checkAndHealRegistrationsNow("resume check")
                 }
             }
-            ACTION_PUSH_CALL_WAKE -> {
-                if (::wakeLockManager.isInitialized) {
-                    wakeLockManager.acquireRegistrationWakeLock(timeoutMs = 20_000L)
-                }
-                val callerName = intent.getStringExtra("callerName").orEmpty()
-                val callerNumber = intent.getStringExtra("callerNumber").orEmpty()
-                if (SipEngine.callSession.value == null) {
-                    showPushCallWakingNotification(this, callerName, callerNumber)
-                }
-                scope.launch(Dispatchers.IO) {
-                    engineReady.await()
-                    transportDirty = true
-                    SipEngine.ensureKeepAliveRefresh("fcm push wake")
-                    checkAndHealRegistrationsNow("fcm push wake")
-                    syncKeepAliveScheduleFromState()
-                }
-            }
             ACTION_RETRY_ACCOUNT -> {
                 val targetAccountId = intent.getStringExtra("accountId")
                 if (!targetAccountId.isNullOrBlank()) {
@@ -1360,7 +1338,7 @@ class SipService : Service() {
         val (accountId, status, statusCode, reason, regLastErr) = event
         val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
         val hasNet = isNetworkAvailable(cm)
-        isConnected = hasNet
+        setConnectedState(hasNet)
 
         val effectiveStatus = if (!hasNet && status != RegStatus.UNREGISTERED) {
             RegStatus.ERROR
@@ -1429,60 +1407,8 @@ class SipService : Service() {
                 val accounts = repo.accounts.first()
                 val targetAcc = accounts.firstOrNull { it.id == accountId }
                 if (targetAcc != null && targetAcc.isEnabled) {
-                    if (effectiveStatus == RegStatus.ERROR &&
-                        SipEngine.consumeCleanContactFallbackTrigger(accountId, statusCode, regLastErr)
-                    ) {
-                        repo.markCleanContactFallback(targetAcc)
-                        scheduleCleanContactFallbackRetry(accountId, statusCode, regLastErr, cm)
-                    } else {
-                        scheduleRetryForAccount(accountId, effectiveStatus, statusCode, reason, regLastErr, cm)
-                    }
+                    scheduleRetryForAccount(accountId, effectiveStatus, statusCode, reason, regLastErr, cm)
                 }
-            }
-        }
-    }
-
-    private fun scheduleCleanContactFallbackRetry(
-        accountId: String,
-        statusCode: Int,
-        regLastErr: Int,
-        cm: ConnectivityManager?
-    ) {
-        retryJobs[accountId]?.cancel()
-        retryJobs[accountId] = scope.launch retry@{
-            delay(250L)
-            if (!isNetworkAvailable(cm)) {
-                repo.updateRegStatus(accountId, RegStatus.ERROR, "Offline (no internet)")
-                return@retry
-            }
-            var fallbackFailed = false
-            registrationMutex.withLock {
-                val freshAcc = repo.accounts.first().firstOrNull { it.id == accountId }
-                if (freshAcc != null && freshAcc.isEnabled &&
-                    freshAcc.regStatus != RegStatus.REGISTERED &&
-                    accountId !in authFailedAccounts
-                ) {
-                    wakeLockManager.acquireRegistrationWakeLock()
-                    registeringSinceMs[accountId] = System.currentTimeMillis()
-                    activeConfigs[accountId] = freshAcc
-                    repo.updateRegStatus(accountId, RegStatus.REGISTERING, "Registering...")
-                    val added = SipEngine.addAccount(freshAcc, forceRecreate = true)
-                    if (!added) {
-                        registeringSinceMs.remove(accountId)
-                        repo.updateRegStatus(accountId, RegStatus.ERROR, "Retrying SIP registration...")
-                        fallbackFailed = true
-                    }
-                }
-            }
-            if (fallbackFailed && isNetworkAvailable(cm)) {
-                scheduleRetryForAccount(
-                    accountId = accountId,
-                    effectiveStatus = RegStatus.ERROR,
-                    statusCode = statusCode,
-                    reason = "Retrying SIP registration...",
-                    regLastErr = regLastErr,
-                    cm = cm
-                )
             }
         }
     }
@@ -1606,7 +1532,7 @@ class SipService : Service() {
     private suspend fun reconcileAccountsFromList(accounts: List<com.ipdial.data.model.SipAccount>) {
         val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
         val hasNet = isNetworkAvailable(cm)
-        isConnected = hasNet
+        setConnectedState(hasNet)
         if (hasNet) {
             val likelyToAdd = accounts.filter { acc ->
                 acc.isEnabled && (
@@ -1646,13 +1572,6 @@ class SipService : Service() {
                             account.regStatus != RegStatus.ERROR
 
                     if (configChanged || needsInitialOrRecoveredAdd) {
-                        if (configChanged && active != null &&
-                            SipPushContactPolicy.cleanContactAccountKey(active) !=
-                            SipPushContactPolicy.cleanContactAccountKey(account)
-                        ) {
-                            SipEngine.clearCleanContactFallback(account.id)
-                            repo.clearCleanContactFallback(account.id)
-                        }
                         authFailedAccounts.remove(account.id)
                         retryAttempts.remove(account.id)
                         retryJobs.remove(account.id)?.cancel()
@@ -1747,38 +1666,6 @@ class SipService : Service() {
             }.collect { }
         }
 
-        // Automatically attach/refresh RFC 8599 FCM push parameters in SIP REGISTER
-        // whenever the push alert toggle changes or Firebase obtains/rotates the token.
-        scope.launch {
-            val senderId = SipPushTokenManager.resolveFcmSenderId(applicationContext)
-            var previousPushEnabled: Boolean? = null
-            combine(
-                repo.pushCallEnabled,
-                repo.fcmPushToken
-            ) { enabled, token ->
-                enabled to token
-            }
-                .distinctUntilChanged()
-                .conflate()
-                .collect { (enabled, token) ->
-                    val reEnablingPush = previousPushEnabled == false && enabled
-                    previousPushEnabled = enabled
-                    if (reEnablingPush) {
-                        repo.clearCleanContactFallback(null)
-                        SipEngine.clearCleanContactFallback(null)
-                    }
-                    val resolvedToken = token.ifBlank { repo.getFcmPushTokenSync() }
-                    val changed = SipEngine.updatePushRegistrationConfig(
-                        enabled = enabled,
-                        fcmToken = resolvedToken,
-                        senderId = senderId
-                    )
-                    if (changed || reEnablingPush) {
-                        reRegisterAccountsForPushUpdate(reEnablingPush = reEnablingPush)
-                    }
-                }
-        }
-
         scope.launch {
             while (true) {
                 val pollDelayMs = if (registeringSinceMs.isNotEmpty()) 2_500L else 25_000L
@@ -1800,38 +1687,6 @@ class SipService : Service() {
                     checkAndHealRegistrationsNow("keep-alive")
                 } catch (e: Exception) {
                     Log.e("SipService", "Keep-alive loop error", e)
-                }
-            }
-        }
-    }
-
-    private suspend fun reRegisterAccountsForPushUpdate(reEnablingPush: Boolean = false) {
-        val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
-        val hasNet = isNetworkAvailable(cm)
-        isConnected = hasNet
-        if (!hasNet) return
-        val accounts = runCatching { repo.accounts.first() }.getOrDefault(emptyList())
-        registrationMutex.withLock {
-            if (SipEngine.hasActiveCalls()) {
-                Log.d("SipService", "Deferring push SIP re-registration while call is active")
-                return@withLock
-            }
-            accounts.filter { it.isEnabled && it.id !in authFailedAccounts }.forEach { account ->
-                if (!reEnablingPush &&
-                    SipEngine.isUsingCleanContactFallback(account.id) &&
-                    account.regStatus == RegStatus.REGISTERED
-                ) {
-                    return@forEach
-                }
-                retryJobs.remove(account.id)?.cancel()
-                retryAttempts.remove(account.id)
-                activeConfigs[account.id] = account
-                wakeLockManager.acquireRegistrationWakeLock()
-                registeringSinceMs[account.id] = System.currentTimeMillis()
-                repo.updateRegStatus(account.id, RegStatus.REGISTERING, "Registering...")
-                val added = SipEngine.addAccount(account, forceRecreate = true)
-                if (!added) {
-                    registeringSinceMs.remove(account.id)
                 }
             }
         }
@@ -1864,7 +1719,7 @@ class SipService : Service() {
     private suspend fun retrySingleAccountNow(accountId: String) {
         val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
         val hasNet = isNetworkAvailable(cm)
-        isConnected = hasNet
+        setConnectedState(hasNet)
         if (!hasNet) {
             repo.updateRegStatus(accountId, RegStatus.ERROR, "Offline (no internet)")
             return
@@ -1927,7 +1782,7 @@ class SipService : Service() {
     private suspend fun checkAndHealRegistrationsNow(source: String) {
         val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
         val hasNet = isNetworkAvailable(cm)
-        isConnected = hasNet
+        setConnectedState(hasNet)
         val accounts = repo.accounts.first()
         val enabledAccounts = accounts.filter { it.isEnabled }
         if (!hasNet) {
@@ -1949,7 +1804,7 @@ class SipService : Service() {
 
         val now = System.currentTimeMillis()
         val snap = buildNetworkSnapshot(cm, cm?.activeNetwork)
-        val allowWakeRetryOnResume = (source == "resume check" || source == "fcm push wake" || source == "transport disconnected") &&
+        val allowWakeRetryOnResume = (source == "resume check" || source == "transport disconnected") &&
             (now - lastResumeWakeAttemptMs >= 4_000L)
         if (allowWakeRetryOnResume) {
             lastResumeWakeAttemptMs = now
@@ -2033,33 +1888,6 @@ class SipService : Service() {
                             handleRegistrationEvent(liveEvent)
                             continue
                         }
-                        if (SipEngine.consumeStalledPushContactFallback(
-                                accountId = account.id,
-                                startedAtMs = registeringSinceMs[account.id],
-                                nowMs = currentNow
-                            )
-                        ) {
-                            repo.markCleanContactFallback(account)
-                            retryJobs.remove(account.id)?.cancel()
-                            wakeLockManager.acquireRegistrationWakeLock()
-                            registeringSinceMs[account.id] = currentNow
-                            activeConfigs[account.id] = account
-                            repo.updateRegStatus(account.id, RegStatus.REGISTERING, "Registering...")
-                            val added = SipEngine.addAccount(account, forceRecreate = true)
-                            if (!added) {
-                                registeringSinceMs.remove(account.id)
-                                repo.updateRegStatus(account.id, RegStatus.ERROR, "Retrying SIP registration...")
-                                scheduleRetryForAccount(
-                                    accountId = account.id,
-                                    effectiveStatus = RegStatus.ERROR,
-                                    statusCode = 0,
-                                    reason = "Retrying SIP registration...",
-                                    regLastErr = 0,
-                                    cm = cm
-                                )
-                            }
-                            continue
-                        }
                     }
                 }
 
@@ -2079,7 +1907,7 @@ class SipService : Service() {
                 if (account.regStatus == RegStatus.REGISTERING && !isStuckRegistering && isLiveInEngine) {
                     continue
                 }
-                val canPreemptRetry = allowWakeRetryOnResume && SipRegistrationPolicy.shouldWakeRetryOnResumeOrPush(
+                val canPreemptRetry = allowWakeRetryOnResume && SipRegistrationPolicy.shouldWakeRetryOnResume(
                     source = source,
                     regStatus = account.regStatus,
                     isAuthFailed = account.id in authFailedAccounts
@@ -2098,19 +1926,14 @@ class SipService : Service() {
                     val (cleanDom, _) = SipRegistrationPolicy.sanitizeDomainAndPort(account.domain, account.port)
                     SipDnsResolver.invalidateForRetry(cleanDom, account.transport)
                     repo.updateRegStatus(account.id, RegStatus.ERROR, "Registration timed out")
-                    if (SipEngine.consumeCleanContactFallbackTrigger(account.id, 408, 0)) {
-                        repo.markCleanContactFallback(account)
-                        scheduleCleanContactFallbackRetry(account.id, 408, 0, cm)
-                    } else {
-                        scheduleRetryForAccount(
-                            accountId = account.id,
-                            effectiveStatus = RegStatus.ERROR,
-                            statusCode = 408,
-                            reason = "Registration timed out",
-                            regLastErr = 0,
-                            cm = cm
-                        )
-                    }
+                    scheduleRetryForAccount(
+                        accountId = account.id,
+                        effectiveStatus = RegStatus.ERROR,
+                        statusCode = 408,
+                        reason = "Registration timed out",
+                        regLastErr = 0,
+                        cm = cm
+                    )
                     continue
                 }
 
@@ -2621,6 +2444,7 @@ class SipService : Service() {
         val primaryType = SipForegroundPolicy.resolveForegroundServiceType(mode, Build.VERSION.SDK_INT)
         val fallbackTypes = SipForegroundPolicy.resolveFallbackForegroundServiceTypes(mode, Build.VERSION.SDK_INT)
         val balanceSummary = latestBalanceSummary
+        val registrationSummary = latestRegistrationSummary
         val confState = if (session != null) {
             if (session.transport == com.ipdial.data.model.CallTransport.SIM) {
                 com.ipdial.service.sim.SimCallManager.simConferenceState.value
@@ -2637,7 +2461,10 @@ class SipService : Service() {
             "$mode|$notifId|$primaryType|${session.callId}|${session.state}|${session.isOnHold}|${session.remoteDisplayName}|${session.participantCount}|$confSig"
         } else {
             val balSig = balanceSummary?.let { "${it.collapsedText}|${it.expandedLines.joinToString("\n")}" }.orEmpty()
-            "$mode|$notifId|$primaryType|$balSig"
+            val regSig = registrationSummary?.let {
+                "${it.collapsedText}|${it.headerBadge}|${it.expandedLines.joinToString("\n")}"
+            }.orEmpty()
+            "$mode|$notifId|$primaryType|$balSig|$regSig"
         }
         if (!force && signature == lastForegroundSignature) return true
 
@@ -2645,7 +2472,7 @@ class SipService : Service() {
             if (mode == SipForegroundPolicy.ForegroundMode.ACTIVE_CALL && session != null) {
                 buildOngoingCallNotification(this, session, conferenceState = confState)
             } else {
-                buildServiceNotification(this, balanceSummary)
+                buildServiceNotification(this, balanceSummary, registrationSummary)
             }
         } catch (t: Throwable) {
             Log.w("SipService", "Primary notification builder failed, using fallback: ${t.message}")
@@ -2653,7 +2480,7 @@ class SipService : Service() {
                 if (mode == SipForegroundPolicy.ForegroundMode.ACTIVE_CALL && session != null) {
                     buildFallbackOngoingCallNotification(this, session, conferenceState = confState)
                 } else {
-                    buildServiceNotification(this, null)
+                    buildServiceNotification(this, null, registrationSummary)
                 }
             } catch (fallbackErr: Throwable) {
                 Log.e("SipService", "Fallback notification builder failed: ${fallbackErr.message}")
@@ -2759,7 +2586,6 @@ class SipService : Service() {
         stopCallWakeLockRenewal()
         backOnlineWaitJob?.cancel()
         networkChangeJob?.cancel()
-        cancelPushCallWakingNotification(this)
         retryJobs.values.forEach { it.cancel() }
         retryJobs.clear()
         if (::ringtonePlayer.isInitialized) {

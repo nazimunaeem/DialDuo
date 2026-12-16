@@ -854,8 +854,8 @@ fun SettingsScreen(
                 )
             }
 
-            // ── Push Calls & Alerts ──
-            stickyHeader { SettingsSection("Push Calls & Alerts") }
+            // ── Alerts ──
+            stickyHeader { SettingsSection("Alerts") }
             item {
                 val notifyBackOnline by vm.notifyBackOnlineEnabled.collectAsState()
                 SettingsRow(
@@ -870,22 +870,6 @@ fun SettingsScreen(
                         )
                     },
                     onClick = { vm.setNotifyBackOnlineEnabled(!notifyBackOnline) }
-                )
-            }
-            item {
-                val pushCallEnabled by vm.pushCallEnabled.collectAsState()
-                SettingsRow(
-                    icon = Icons.Default.NotificationsActive,
-                    title = "Push Call Alert",
-                    subtitle = "Automatically register device push token with SIP and wake DialDuo on incoming calls (on by default)",
-                    trailing = {
-                        Switch(
-                            checked = pushCallEnabled,
-                            onCheckedChange = { vm.setPushCallEnabled(it) },
-                            modifier = Modifier.testTag("settings_push_call_switch")
-                        )
-                    },
-                    onClick = { vm.setPushCallEnabled(!pushCallEnabled) }
                 )
             }
 

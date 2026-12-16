@@ -21,6 +21,7 @@ import com.ipdial.data.model.CallSession
 import com.ipdial.data.model.CallState
 import com.ipdial.data.model.HeaderBalanceMetric
 import com.ipdial.data.model.HeaderBalanceResolver
+import com.ipdial.data.model.RegStatus
 import com.ipdial.data.model.SipAccount
 import com.ipdial.data.mybl.MyBlBalanceParser
 import com.ipdial.data.mybl.MyBlSession
@@ -46,7 +47,6 @@ const val NOTIF_ID_MISSED = 1003
 private const val LEGACY_NOTIF_ID_SIM_MINIMIZED_BANNER = 1004
 const val NOTIF_ID_ONGOING_CALL = 1005
 const val NOTIF_ID_BACK_ONLINE = 1006
-const val NOTIF_ID_PUSH_WAKE = 1007
 
 const val ACTION_ANSWER = "com.ipdial.ANSWER"
 const val ACTION_DECLINE = "com.ipdial.DECLINE"
@@ -59,7 +59,6 @@ const val ACTION_SILENCE_RINGER = "com.ipdial.SILENCE_RINGER"
 const val ACTION_CHECK_REGISTRATION = "com.ipdial.CHECK_REGISTRATION"
 const val ACTION_RETRY_ACCOUNT = "com.ipdial.RETRY_ACCOUNT"
 const val ACTION_KEEPALIVE_TICK = "com.ipdial.KEEPALIVE_TICK"
-const val ACTION_PUSH_CALL_WAKE = "com.ipdial.PUSH_CALL_WAKE"
 
 @Volatile var activeCallStartTime: Long = 0L
 
@@ -136,6 +135,150 @@ data class ServiceNotificationBalanceSummary(
     val collapsedText: String,
     val expandedLines: List<String>
 )
+
+data class ServiceNotificationRegistrationSummary(
+    val collapsedText: String,
+    val headerBadge: String,
+    val expandedLines: List<String>
+)
+
+private val sipCodeInStatusRegex = Regex("""\b([3-6]\d{2})\b""")
+
+internal fun formatServiceNotificationSipStatus(
+    account: SipAccount,
+    isConnected: Boolean = true
+): String {
+    if (!account.isEnabled) return "Disabled"
+    val raw = account.regStatusText.trim()
+    val lower = raw.lowercase()
+    return when (account.regStatus) {
+        RegStatus.REGISTERED -> "Online"
+        RegStatus.REGISTERING -> "Registering…"
+        RegStatus.UNREGISTERED -> if (!isConnected) "Offline" else "Waiting…"
+        RegStatus.ERROR -> {
+            val code = sipCodeInStatusRegex.find(raw)?.groupValues?.getOrNull(1)?.toIntOrNull()
+            when {
+                !isConnected || lower.contains("offline") || lower.contains("no internet") -> "Offline"
+                code == 503 -> "Server busy (503)"
+                code == 486 || code == 600 || code == 603 || lower.contains("busy") ->
+                    if (code != null) "Server busy ($code)" else "Server busy"
+                code == 500 || code == 502 || code == 504 -> "Unavailable ($code)"
+                code == 408 || lower.contains("timed out") || lower.contains("timeout") || lower.contains("not responding") ->
+                    "Unavailable (timeout)"
+                lower.contains("unavailable") -> "Server unavailable"
+                code == 401 || code == 403 || code == 407 ||
+                    lower.contains("unauthorized") || lower.contains("forbidden") || lower.contains("auth") ->
+                    if (code != null) "Auth failed ($code)" else "Auth failed"
+                lower.contains("dns") || lower.contains("resolve") -> "DNS error"
+                lower.contains("refused") -> "Connection refused"
+                lower.contains("unreachable") -> "Unreachable"
+                lower.contains("retrying") -> "Retrying…"
+                code != null && code >= 300 -> "Error ($code)"
+                raw.isNotBlank() -> raw.take(28)
+                else -> "Unavailable"
+            }
+        }
+    }
+}
+
+fun buildServiceNotificationRegistrationSummary(
+    accounts: List<SipAccount>,
+    isConnected: Boolean = true
+): ServiceNotificationRegistrationSummary {
+    if (accounts.isEmpty()) {
+        return ServiceNotificationRegistrationSummary(
+            collapsedText = "No active SIP accounts",
+            headerBadge = "No SIP accounts",
+            expandedLines = listOf("SIP: No accounts configured")
+        )
+    }
+    val enabled = accounts.filter { it.isEnabled }
+    if (enabled.isEmpty()) {
+        return ServiceNotificationRegistrationSummary(
+            collapsedText = "SIP accounts disabled",
+            headerBadge = "SIP disabled",
+            expandedLines = listOf("SIP: All accounts disabled")
+        )
+    }
+
+    val fullNames = enabled.map { acc ->
+        acc.label.trim().ifBlank {
+            when {
+                acc.username.isNotBlank() && acc.domain.isNotBlank() -> "${acc.username}@${acc.domain}"
+                acc.domain.isNotBlank() -> acc.domain
+                else -> acc.username.ifBlank { "SIP" }
+            }
+        }
+    }
+    val nameCounts = fullNames.groupingBy { it }.eachCount()
+
+    val entries = enabled.mapIndexed { index, acc ->
+        val baseName = fullNames[index]
+        val fullLabel = if ((nameCounts[baseName] ?: 0) > 1 && acc.username.isNotBlank()) {
+            "$baseName (${acc.username})"
+        } else {
+            baseName
+        }
+        val shortName = baseName.take(12).trim()
+        val statusLabel = formatServiceNotificationSipStatus(acc, isConnected)
+        Triple(acc, fullLabel, shortName to statusLabel)
+    }
+
+    val expandedLines = entries.map { (_, fullLabel, pair) ->
+        "SIP: $fullLabel — ${pair.second}"
+    }
+
+    val total = entries.size
+    val onlineCount = entries.count { it.first.regStatus == RegStatus.REGISTERED }
+    val allOffline = !isConnected || entries.all { it.third.second == "Offline" }
+    val allRegistering = entries.all { it.first.regStatus == RegStatus.REGISTERING }
+    val issues = entries.filter { it.first.regStatus != RegStatus.REGISTERED }
+
+    val (headerBadge, collapsedText) = when {
+        total == 1 -> {
+            val (_, fullLabel, pair) = entries.first()
+            val status = pair.second
+            if (status == "Offline") {
+                "Offline" to "Offline • No internet"
+            } else {
+                "$fullLabel: $status" to "$fullLabel: $status"
+            }
+        }
+        onlineCount == total -> {
+            "Online ($onlineCount/$total)" to "Online ($onlineCount/$total) • Ready for calls"
+        }
+        onlineCount > 0 -> {
+            val issuePreview = issues.take(2).joinToString(" • ") { (_, _, pair) ->
+                "${pair.first}: ${pair.second}"
+            }
+            val badge = if (issues.size == 1) {
+                val (_, _, pair) = issues.first()
+                "$onlineCount/$total Online • ${pair.first}: ${pair.second}"
+            } else {
+                "$onlineCount/$total Online • ${issues.size} Unavailable"
+            }
+            badge to "$onlineCount/$total Online • $issuePreview"
+        }
+        allOffline -> {
+            "Offline" to "Offline • No internet"
+        }
+        allRegistering -> {
+            "Registering ($total)…" to "Registering $total SIP accounts…"
+        }
+        else -> {
+            val preview = entries.take(2).joinToString(" • ") { (_, _, pair) ->
+                "${pair.first}: ${pair.second}"
+            }
+            preview to preview
+        }
+    }
+
+    return ServiceNotificationRegistrationSummary(
+        collapsedText = collapsedText,
+        headerBadge = headerBadge,
+        expandedLines = expandedLines
+    )
+}
 
 fun buildServiceNotificationBalanceSummary(
     accounts: List<SipAccount>,
@@ -272,7 +415,8 @@ fun buildServiceNotificationBalanceSummary(
 
 fun buildServiceNotification(
     context: Context,
-    balanceSummary: ServiceNotificationBalanceSummary? = null
+    balanceSummary: ServiceNotificationBalanceSummary? = null,
+    registrationSummary: ServiceNotificationRegistrationSummary? = null
 ): Notification {
     val intent = PendingIntent.getActivity(
         context, 0,
@@ -288,13 +432,25 @@ fun buildServiceNotification(
         .setOngoing(true)
 
     if (balanceSummary != null && balanceSummary.collapsedText.isNotBlank()) {
+        val expandedAll = buildList {
+            registrationSummary?.expandedLines?.let { addAll(it) }
+            addAll(balanceSummary.expandedLines)
+        }
         builder
             .setContentText(balanceSummary.collapsedText)
-            .setSubText("Ready to receive calls")
+            .setSubText(registrationSummary?.headerBadge ?: "Ready to receive calls")
             .setStyle(
                 NotificationCompat.BigTextStyle()
-                    .bigText(balanceSummary.expandedLines.joinToString("\n"))
+                    .bigText(expandedAll.joinToString("\n"))
             )
+    } else if (registrationSummary != null) {
+        builder.setContentText(registrationSummary.collapsedText)
+        if (registrationSummary.expandedLines.isNotEmpty()) {
+            builder.setStyle(
+                NotificationCompat.BigTextStyle()
+                    .bigText(registrationSummary.expandedLines.joinToString("\n"))
+            )
+        }
     } else {
         builder.setContentText("Ready to receive calls")
     }
@@ -490,7 +646,6 @@ fun cancelIncomingNotification(context: Context) {
     com.ipdial.service.sim.SimOngoingCallService.stop(context)
     val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
     try { nm?.cancel(NOTIF_ID_INCOMING) } catch (_: Throwable) {}
-    try { nm?.cancel(NOTIF_ID_PUSH_WAKE) } catch (_: Throwable) {}
     try { nm?.cancel(LEGACY_NOTIF_ID_SIM_MINIMIZED_BANNER) } catch (_: Throwable) {}
 }
 
@@ -544,53 +699,6 @@ fun showBackOnlineNotification(context: Context, title: String, body: String) {
 fun cancelBackOnlineNotification(context: Context) {
     val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
     try { nm?.cancel(NOTIF_ID_BACK_ONLINE) } catch (_: Throwable) {}
-}
-
-fun showPushCallWakingNotification(
-    context: Context,
-    callerName: String,
-    callerNumber: String
-) {
-    if (!hasPostNotificationsPermission(context)) return
-    try {
-        createNotificationChannels(context)
-        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
-        val title = callerName.trim().ifBlank { callerNumber.trim().ifBlank { "Incoming call" } }
-        val body = if (callerName.isNotBlank() && callerNumber.isNotBlank()) {
-            "$callerNumber • Connecting incoming call…"
-        } else {
-            "Connecting incoming call…"
-        }
-        val tapIntent = Intent(context, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-        }
-        val tapPi = PendingIntent.getActivity(
-            context,
-            1007,
-            tapIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-        val notif = NotificationCompat.Builder(context, NOTIF_CHANNEL_CALL_SILENT)
-            .setSmallIcon(R.drawable.ic_notif_call)
-            .setContentTitle(title)
-            .setContentText(body)
-            .setContentIntent(tapPi)
-            .setAutoCancel(true)
-            .setOnlyAlertOnce(true)
-            .setTimeoutAfter(15_000L)
-            .setPriority(NotificationCompat.PRIORITY_HIGH)
-            .setCategory(NotificationCompat.CATEGORY_CALL)
-            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-            .build()
-        nm.notify(NOTIF_ID_PUSH_WAKE, notif)
-    } catch (t: Throwable) {
-        Log.w("SipService", "Failed to post push-wake notification: ${t.message}")
-    }
-}
-
-fun cancelPushCallWakingNotification(context: Context) {
-    val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
-    try { nm?.cancel(NOTIF_ID_PUSH_WAKE) } catch (_: Throwable) {}
 }
 
 fun showMissedCallNotification(context: Context, callerName: String, remoteUri: String) {
@@ -667,7 +775,6 @@ fun showCallNotificationStatic(
     }
     val session = sipSession ?: simSession
     val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
-    try { nm.cancel(NOTIF_ID_PUSH_WAKE) } catch (_: Throwable) {}
     if (session == null) {
         try { nm.cancel(NOTIF_ID_INCOMING) } catch (_: Throwable) {}
         return

@@ -1,6 +1,7 @@
 package com.ipdial.service
 
 import com.ipdial.data.gp.GpLineAccount
+import com.ipdial.data.model.RegStatus
 import com.ipdial.data.model.SipAccount
 import com.ipdial.data.mybl.MyBlSession
 import com.ipdial.data.sip.MizuBalanceSource
@@ -90,5 +91,140 @@ class SipServiceNotificationBalanceTest {
         assertNotNull(summary)
         assertEquals("GP Data: 2.5G", summary!!.collapsedText)
         assertEquals(2, summary.expandedLines.size)
+    }
+
+    @Test
+    fun formatServiceNotificationSipStatus_mapsCommonRegistrationStates() {
+        fun acc(
+            status: RegStatus,
+            text: String = "",
+            enabled: Boolean = true
+        ) = SipAccount(
+            id = "a1",
+            label = "AmarIP",
+            username = "09600",
+            domain = "sip.amarip.net",
+            isEnabled = enabled,
+            regStatus = status,
+            regStatusText = text
+        )
+
+        assertEquals("Disabled", formatServiceNotificationSipStatus(acc(RegStatus.UNREGISTERED, enabled = false)))
+        assertEquals("Online", formatServiceNotificationSipStatus(acc(RegStatus.REGISTERED, "Registered (200 OK)")))
+        assertEquals("Registering…", formatServiceNotificationSipStatus(acc(RegStatus.REGISTERING, "Registering...")))
+        assertEquals("Waiting…", formatServiceNotificationSipStatus(acc(RegStatus.UNREGISTERED)))
+        assertEquals("Offline", formatServiceNotificationSipStatus(acc(RegStatus.UNREGISTERED), isConnected = false))
+        assertEquals("Offline", formatServiceNotificationSipStatus(acc(RegStatus.ERROR, "Offline (no internet)")))
+        assertEquals("Server busy (503)", formatServiceNotificationSipStatus(acc(RegStatus.ERROR, "Error (503): Service Unavailable")))
+        assertEquals("Server busy (486)", formatServiceNotificationSipStatus(acc(RegStatus.ERROR, "Error (486): Busy Here")))
+        assertEquals("Unavailable (502)", formatServiceNotificationSipStatus(acc(RegStatus.ERROR, "Error (502): Bad Gateway")))
+        assertEquals("Unavailable (timeout)", formatServiceNotificationSipStatus(acc(RegStatus.ERROR, "Error (408): Request Timeout")))
+        assertEquals("Auth failed (403)", formatServiceNotificationSipStatus(acc(RegStatus.ERROR, "Error (403): Forbidden")))
+        assertEquals("DNS error", formatServiceNotificationSipStatus(acc(RegStatus.ERROR, "DNS resolution failed")))
+    }
+
+    @Test
+    fun buildServiceNotificationRegistrationSummary_handlesEmptyDisabledSingleAndMultipleAccounts() {
+        val empty = buildServiceNotificationRegistrationSummary(emptyList(), isConnected = true)
+        assertEquals("No active SIP accounts", empty.collapsedText)
+        assertEquals("No SIP accounts", empty.headerBadge)
+
+        val disabled = buildServiceNotificationRegistrationSummary(
+            listOf(SipAccount(id = "a1", label = "AmarIP", username = "09600", domain = "sip.amarip.net", isEnabled = false)),
+            isConnected = true
+        )
+        assertEquals("SIP accounts disabled", disabled.collapsedText)
+        assertEquals("SIP disabled", disabled.headerBadge)
+
+        val singleOnline = buildServiceNotificationRegistrationSummary(
+            listOf(
+                SipAccount(
+                    id = "a1",
+                    label = "AmarIP",
+                    username = "09600",
+                    domain = "sip.amarip.net",
+                    isEnabled = true,
+                    regStatus = RegStatus.REGISTERED,
+                    regStatusText = "Registered (200 OK)"
+                )
+            ),
+            isConnected = true
+        )
+        assertEquals("AmarIP: Online", singleOnline.collapsedText)
+        assertEquals("AmarIP: Online", singleOnline.headerBadge)
+        assertEquals(listOf("SIP: AmarIP — Online"), singleOnline.expandedLines)
+
+        val singleOffline = buildServiceNotificationRegistrationSummary(
+            listOf(
+                SipAccount(
+                    id = "a1",
+                    label = "AmarIP",
+                    username = "09600",
+                    domain = "sip.amarip.net",
+                    isEnabled = true,
+                    regStatus = RegStatus.ERROR,
+                    regStatusText = "Offline (no internet)"
+                )
+            ),
+            isConnected = false
+        )
+        assertEquals("Offline • No internet", singleOffline.collapsedText)
+        assertEquals("Offline", singleOffline.headerBadge)
+
+        val multiPartial = buildServiceNotificationRegistrationSummary(
+            listOf(
+                SipAccount(
+                    id = "a1",
+                    label = "AmarIP",
+                    username = "09600",
+                    domain = "sip.amarip.net",
+                    isEnabled = true,
+                    regStatus = RegStatus.REGISTERED,
+                    regStatusText = "Registered (200 OK)"
+                ),
+                SipAccount(
+                    id = "a2",
+                    label = "KS Network",
+                    username = "09652",
+                    domain = "110.76.128.122",
+                    isEnabled = true,
+                    regStatus = RegStatus.ERROR,
+                    regStatusText = "Error (503): Service Unavailable"
+                )
+            ),
+            isConnected = true
+        )
+        assertTrue(multiPartial.collapsedText.contains("1/2 Online"))
+        assertTrue(multiPartial.collapsedText.contains("Server busy (503)"))
+        assertEquals(
+            listOf("SIP: AmarIP — Online", "SIP: KS Network — Server busy (503)"),
+            multiPartial.expandedLines
+        )
+
+        val duplicateLabels = buildServiceNotificationRegistrationSummary(
+            listOf(
+                SipAccount(
+                    id = "a1",
+                    label = "Office",
+                    username = "1001",
+                    domain = "pbx.example.com",
+                    isEnabled = true,
+                    regStatus = RegStatus.REGISTERED
+                ),
+                SipAccount(
+                    id = "a2",
+                    label = "Office",
+                    username = "1002",
+                    domain = "pbx.example.com",
+                    isEnabled = true,
+                    regStatus = RegStatus.REGISTERING
+                )
+            ),
+            isConnected = true
+        )
+        assertEquals(
+            listOf("SIP: Office (1001) — Online", "SIP: Office (1002) — Registering…"),
+            duplicateLabels.expandedLines
+        )
     }
 }

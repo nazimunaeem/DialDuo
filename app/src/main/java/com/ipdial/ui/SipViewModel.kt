@@ -107,7 +107,6 @@ import kotlinx.coroutines.sync.withLock
 import com.ipdial.service.MockIncomingCallManager
 import com.ipdial.service.SipAudioController
 import com.ipdial.service.SipEngine
-import com.ipdial.service.SipPushTokenManager
 import com.ipdial.service.sim.DefaultDialerHelper
 import com.ipdial.service.sim.SimCallManager
 import com.ipdial.service.sim.SimLine
@@ -331,12 +330,6 @@ class SipViewModel @JvmOverloads constructor(
 
     val notifyBackOnlineEnabled: StateFlow<Boolean> = repo.notifyBackOnlineEnabled
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), true)
-
-    val pushCallEnabled: StateFlow<Boolean> = repo.pushCallEnabled
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), true)
-
-    val fcmPushToken: StateFlow<String> = repo.fcmPushToken
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), repo.getFcmPushTokenSync())
 
     val scheduledCalls: StateFlow<List<ScheduledCall>> = scheduledCallRepo.scheduledCalls
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
@@ -1050,10 +1043,6 @@ class SipViewModel @JvmOverloads constructor(
     fun setGroupSubsequentCalls(enabled: Boolean) = viewModelScope.launch { repo.setGroupSubsequentCalls(enabled) }
     fun setDisableProximitySensor(disabled: Boolean) = viewModelScope.launch { repo.setDisableProximitySensor(disabled) }
     fun setNotifyBackOnlineEnabled(enabled: Boolean) = viewModelScope.launch { repo.setNotifyBackOnlineEnabled(enabled) }
-    fun setPushCallEnabled(enabled: Boolean) = viewModelScope.launch { repo.setPushCallEnabled(enabled) }
-    suspend fun refreshFcmPushToken(): Result<String> = withContext(Dispatchers.IO) {
-        SipPushTokenManager.syncToken(getApplication())
-    }
     
     fun setFontSize(context: Context, multiplier: Float) = viewModelScope.launch { repo.setFontSizeMultiplier(multiplier) }
     fun setAppIcon(context: Context, alias: String) = viewModelScope.launch { repo.setAppIconAlias(alias) }

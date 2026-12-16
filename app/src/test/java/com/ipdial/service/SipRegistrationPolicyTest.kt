@@ -555,13 +555,12 @@ class SipRegistrationPolicyTest {
     }
 
     @Test
-    fun shouldWakeRetryOnResumeOrPush_respectsSourceStatusAndAuthFailure() {
-        assertTrue(SipRegistrationPolicy.shouldWakeRetryOnResumeOrPush("resume check", RegStatus.ERROR, false))
-        assertTrue(SipRegistrationPolicy.shouldWakeRetryOnResumeOrPush("fcm push wake", RegStatus.ERROR, false))
-        assertTrue(SipRegistrationPolicy.shouldWakeRetryOnResumeOrPush("transport disconnected", RegStatus.ERROR, false))
-        assertFalse(SipRegistrationPolicy.shouldWakeRetryOnResumeOrPush("resume check", RegStatus.ERROR, true))
-        assertFalse(SipRegistrationPolicy.shouldWakeRetryOnResumeOrPush("resume check", RegStatus.REGISTERED, false))
-        assertFalse(SipRegistrationPolicy.shouldWakeRetryOnResumeOrPush("periodic check", RegStatus.ERROR, false))
+    fun shouldWakeRetryOnResume_respectsSourceStatusAndAuthFailure() {
+        assertTrue(SipRegistrationPolicy.shouldWakeRetryOnResume("resume check", RegStatus.ERROR, false))
+        assertTrue(SipRegistrationPolicy.shouldWakeRetryOnResume("transport disconnected", RegStatus.ERROR, false))
+        assertFalse(SipRegistrationPolicy.shouldWakeRetryOnResume("resume check", RegStatus.ERROR, true))
+        assertFalse(SipRegistrationPolicy.shouldWakeRetryOnResume("resume check", RegStatus.REGISTERED, false))
+        assertFalse(SipRegistrationPolicy.shouldWakeRetryOnResume("periodic check", RegStatus.ERROR, false))
     }
 
     @Test

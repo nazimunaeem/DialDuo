@@ -119,8 +119,6 @@ class AccountRepository(private val context: Context) {
     private val backupLastStatusKey = stringPreferencesKey("backup_last_status")
     private val backupLastDestinationKey = stringPreferencesKey("backup_last_destination")
     private val notifyBackOnlineKey = booleanPreferencesKey("notify_back_online_enabled")
-    private val pushCallEnabledKey = booleanPreferencesKey("push_call_enabled")
-    private val fcmPushTokenKey = stringPreferencesKey("fcm_push_token")
 
     private val myBlMsisdnKey = stringPreferencesKey("mybl_msisdn")
     private val myBlAccessTokenKey = stringPreferencesKey("mybl_access_token")
@@ -333,49 +331,6 @@ class AccountRepository(private val context: Context) {
     val groupSubsequentCalls: Flow<Boolean> = context.dataStore.data.map { it[groupSubsequentCallsKey] ?: true }
     val disableProximitySensor: Flow<Boolean> = context.dataStore.data.map { it[disableProximityKey] ?: false }
     val notifyBackOnlineEnabled: Flow<Boolean> = context.dataStore.data.map { it[notifyBackOnlineKey] ?: true }
-    val pushCallEnabled: Flow<Boolean> = context.dataStore.data.map {
-        val enabled = it[pushCallEnabledKey] ?: true
-        mirrorBooleanSync("push_call_enabled", enabled)
-        enabled
-    }
-    val fcmPushToken: Flow<String> = context.dataStore.data.map { it[fcmPushTokenKey] ?: "" }
-
-    fun isPushCallEnabledSync(): Boolean = syncPrefs.getBoolean("push_call_enabled", true)
-    fun getFcmPushTokenSync(): String = syncPrefs.getString("fcm_push_token", "") ?: ""
-
-    fun getCleanContactFallbackAccountIds(accounts: List<SipAccount>): Set<String> {
-        val saved = syncPrefs.getStringSet("clean_contact_fallback_keys", null).orEmpty()
-        if (saved.isEmpty()) return emptySet()
-        return accounts
-            .filter { acc ->
-                com.ipdial.service.SipPushContactPolicy.cleanContactAccountKey(acc) in saved
-            }
-            .mapTo(mutableSetOf()) { it.id }
-    }
-
-    fun markCleanContactFallback(account: SipAccount) {
-        val key = com.ipdial.service.SipPushContactPolicy.cleanContactAccountKey(account)
-        val updated = (syncPrefs.getStringSet("clean_contact_fallback_keys", null)?.toMutableSet() ?: mutableSetOf())
-        if (updated.add(key)) {
-            syncPrefs.edit().putStringSet("clean_contact_fallback_keys", updated).apply()
-        }
-    }
-
-    fun clearCleanContactFallback(accountId: String? = null) {
-        if (accountId == null) {
-            if (syncPrefs.contains("clean_contact_fallback_keys")) {
-                syncPrefs.edit().remove("clean_contact_fallback_keys").apply()
-            }
-            return
-        }
-        val existing = syncPrefs.getStringSet("clean_contact_fallback_keys", null).orEmpty()
-        if (existing.isEmpty()) return
-        val prefix = "$accountId|"
-        val updated = existing.filterTo(mutableSetOf()) { !it.startsWith(prefix) }
-        if (updated.size != existing.size) {
-            syncPrefs.edit().putStringSet("clean_contact_fallback_keys", updated).apply()
-        }
-    }
 
     val backupSettings: Flow<BackupSettings> = context.dataStore.data.map { prefs ->
         BackupSettings(
@@ -937,19 +892,6 @@ class AccountRepository(private val context: Context) {
     suspend fun setGroupSubsequentCalls(enabled: Boolean) = context.dataStore.edit { it[groupSubsequentCallsKey] = enabled }
     suspend fun setDisableProximitySensor(disabled: Boolean) = context.dataStore.edit { it[disableProximityKey] = disabled }
     suspend fun setNotifyBackOnlineEnabled(enabled: Boolean) = context.dataStore.edit { it[notifyBackOnlineKey] = enabled }
-    suspend fun setPushCallEnabled(enabled: Boolean) {
-        val wasEnabled = isPushCallEnabledSync()
-        if (!wasEnabled && enabled) {
-            clearCleanContactFallback(null)
-        }
-        mirrorBooleanSync("push_call_enabled", enabled)
-        context.dataStore.edit { it[pushCallEnabledKey] = enabled }
-    }
-    suspend fun saveFcmPushToken(token: String) {
-        val clean = token.trim()
-        mirrorStringSync("fcm_push_token", clean)
-        context.dataStore.edit { it[fcmPushTokenKey] = clean }
-    }
     suspend fun setBalanceSupportBannerDismissed(dismissed: Boolean) {
         mirrorBooleanSync("balance_support_banner_dismissed", dismissed)
         context.dataStore.edit { it[balanceSupportBannerDismissedKey] = dismissed }
@@ -978,7 +920,6 @@ class AccountRepository(private val context: Context) {
             prefs.remove(defaultDomainKey)
             prefs.remove(dialpadSheetTransparencyKey)
             prefs.remove(notifyBackOnlineKey)
-            prefs.remove(pushCallEnabledKey)
         }
     }
 
@@ -1004,7 +945,6 @@ class AccountRepository(private val context: Context) {
     suspend fun deleteAccount(id: String) {
         val current = accounts.first().filter { it.id != id }
         _liveRegStatus.update { it - id }
-        clearCleanContactFallback(id)
         saveAccounts(current)
     }
 
@@ -1094,7 +1034,6 @@ class AccountRepository(private val context: Context) {
             addProperty("groupSubsequentCalls", prefs[groupSubsequentCallsKey] ?: true)
             addProperty("disableProximitySensor", prefs[disableProximityKey] ?: false)
             addProperty("notifyBackOnlineEnabled", prefs[notifyBackOnlineKey] ?: true)
-            addProperty("pushCallEnabled", prefs[pushCallEnabledKey] ?: true)
             prefs[headerBalanceSelectionsKey]?.let { addProperty("headerBalanceSelectionsJson", it) }
             addProperty("headerBalanceCustomized", prefs[headerBalanceCustomizedKey] ?: false)
             prefs[ringtoneKey]?.let { addProperty("globalRingtone", it) }
@@ -1188,11 +1127,6 @@ class AccountRepository(private val context: Context) {
             if (json.has("groupSubsequentCalls")) prefs[groupSubsequentCallsKey] = bool("groupSubsequentCalls", true)
             if (json.has("disableProximitySensor")) prefs[disableProximityKey] = bool("disableProximitySensor", false)
             if (json.has("notifyBackOnlineEnabled")) prefs[notifyBackOnlineKey] = bool("notifyBackOnlineEnabled", true)
-            if (json.has("pushCallEnabled")) {
-                val enabled = bool("pushCallEnabled", true)
-                prefs[pushCallEnabledKey] = enabled
-                mirrorBooleanSync("push_call_enabled", enabled)
-            }
             if (json.has("headerBalanceSelectionsJson")) {
                 val rawJson = str("headerBalanceSelectionsJson")
                 if (rawJson.isNotBlank()) prefs[headerBalanceSelectionsKey] = rawJson

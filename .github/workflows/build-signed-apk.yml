@@ -9,7 +9,6 @@ name: Export Signed APK
 #   STORE_PASSWORD        keystore password
 #   KEY_ALIAS             signing key alias
 #   KEY_PASSWORD          signing key password
-#   GOOGLE_SERVICES_JSON  contents of app/google-services.json (raw JSON or base64)
 #   TRUECALLER_CLIENT_SECRET  (optional) Truecaller client secret for TrueName lookup
 
 on:
@@ -112,66 +111,11 @@ jobs:
           printf '%s' "$KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > "$RUNNER_TEMP/dialduo-release.jks"
           test -s "$RUNNER_TEMP/dialduo-release.jks" || { echo "::error::Decoded keystore is empty — verify KEYSTORE_BASE64 is valid base64."; exit 1; }
 
-      - name: Restore google-services.json from secrets
-        env:
-          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
-          GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
-        run: |
-          python3 - <<'PY'
-          import base64
-          import json
-          import os
-          import sys
-
-          raw = os.environ.get("GOOGLE_SERVICES_JSON", "").lstrip("\ufeff")
-          b64 = os.environ.get("GOOGLE_SERVICES_JSON_BASE64", "").lstrip("\ufeff")
-          content = None
-
-          if raw.strip():
-              if raw.lstrip().startswith("{"):
-                  content = raw
-              else:
-                  try:
-                      content = base64.b64decode("".join(raw.split())).decode("utf-8").lstrip("\ufeff")
-                  except Exception:
-                      print("::error::GOOGLE_SERVICES_JSON is neither valid JSON nor valid base64.")
-                      sys.exit(1)
-          elif b64.strip():
-              if b64.lstrip().startswith("{"):
-                  content = b64
-              else:
-                  try:
-                      content = base64.b64decode("".join(b64.split())).decode("utf-8").lstrip("\ufeff")
-                  except Exception:
-                      print("::error::GOOGLE_SERVICES_JSON_BASE64 is not valid base64.")
-                      sys.exit(1)
-          else:
-              print("::error::GOOGLE_SERVICES_JSON secret is missing. Paste the contents of app/google-services.json into Settings -> Secrets and variables -> Actions -> GOOGLE_SERVICES_JSON (raw JSON works; base64 not required).")
-              sys.exit(1)
-
-          try:
-              json.loads(content)
-          except Exception as exc:
-              print(f"::error::Restored google-services.json is not valid JSON: {exc}")
-              sys.exit(1)
-
-          with open("app/google-services.json", "w", encoding="utf-8") as fh:
-              fh.write(content.rstrip() + "\n")
-          print("Restored app/google-services.json from GitHub Secrets.")
-          PY
-
-      - name: Remove legacy duplicate push sources if present
-        run: |
-          rm -f app/src/main/java/com/ipdial/service/SipPushMessagingService.kt \
-                app/src/main/java/com/ipdial/service/SipPushTokenManager.kt
-
-      - name: Run unit tests (FCM & No-GMS)
+      - name: Run unit tests
         if: inputs.run_tests
-        run: |
-          ./gradlew :app:testDebugUnitTest --stacktrace
-          ./gradlew :app:testDebugUnitTest -PenableFcm=false --stacktrace
+        run: ./gradlew :app:testDebugUnitTest --stacktrace
 
-      - name: Build, verify & stage signed APKs (FCM & No-GMS)
+      - name: Build, verify & stage signed APK
         env:
           STORE_FILE: ${{ runner.temp }}/dialduo-release.jks
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
@@ -189,33 +133,26 @@ jobs:
           mkdir -p dist
           APK=app/build/outputs/apk/release/app-release.apk
 
-          APK_FCM="DialDuo-v${VERSION}-b${CODE}-signed.apk"
+          APK_OUT="DialDuo-v${VERSION}-b${CODE}-signed.apk"
           ./gradlew :app:assembleRelease --stacktrace
-          test -f "$APK" || { echo "::error::$APK (FCM) was not generated"; exit 1; }
+          test -f "$APK" || { echo "::error::$APK was not generated"; exit 1; }
           APKSIGNER=$(find "${ANDROID_HOME}/build-tools" -name apksigner \( -type f -o -type l \) | sort -V | tail -1)
           test -n "$APKSIGNER" || { echo "::error::apksigner not found under ${ANDROID_HOME}/build-tools"; exit 1; }
           "$APKSIGNER" verify --verbose --print-certs "$APK"
-          cp "$APK" "dist/${APK_FCM}"
-
-          APK_NOGMS="DialDuo-v${VERSION}-b${CODE}-no-gms-signed.apk"
-          ./gradlew :app:assembleRelease -PenableFcm=false --stacktrace
-          test -f "$APK" || { echo "::error::$APK (No-GMS) was not generated"; exit 1; }
-          "$APKSIGNER" verify --verbose --print-certs "$APK"
-          cp "$APK" "dist/${APK_NOGMS}"
+          cp "$APK" "dist/${APK_OUT}"
 
           rm -f .env
           ls -lh dist
           {
-            echo "### Signed Release APKs Exported"
-            echo "- **With Google Play Services (Push Calls)**: \`${APK_FCM}\`"
-            echo "- **Without Google Play Services**: \`${APK_NOGMS}\`"
+            echo "### Signed Release APK Exported"
+            echo "- **APK**: \`${APK_OUT}\`"
             echo "- **Version**: \`${VERSION}\` (build \`${CODE}\`)"
-            echo "- Download them from the **Artifacts** section at the bottom of this workflow run."
+            echo "- Download it from the **Artifacts** section at the bottom of this workflow run."
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Clean up temporary secrets
         if: always()
-        run: rm -f "$RUNNER_TEMP/dialduo-release.jks" app/google-services.json .env
+        run: rm -f "$RUNNER_TEMP/dialduo-release.jks" .env
 
       - name: Upload signed APK
         uses: actions/upload-artifact@v4

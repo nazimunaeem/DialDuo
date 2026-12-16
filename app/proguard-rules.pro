@@ -21,7 +21,6 @@
 -keep class com.ipdial.service.SipAudioController** { *; }
 -keep class com.ipdial.service.SipAudioRouter** { *; }
 -keep class com.ipdial.service.BootReceiver { *; }
--keep class com.ipdial.service.SipPushMessagingService** { *; }
 -keep class com.ipdial.service.sim.** { *; }
 
 # Keep data models & Room entities for Gson / Room

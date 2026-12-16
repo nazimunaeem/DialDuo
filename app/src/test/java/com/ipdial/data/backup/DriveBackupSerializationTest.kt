@@ -24,7 +24,6 @@ class DriveBackupSerializationTest {
             addProperty("themeMode", "Dark")
             addProperty("turnPassword", "turnSecret!")
             addProperty("notifyBackOnlineEnabled", true)
-            addProperty("pushCallEnabled", true)
         }
         val accounts = listOf(
             SipAccount(
