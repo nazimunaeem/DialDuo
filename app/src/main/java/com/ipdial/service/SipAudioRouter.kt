@@ -198,31 +198,8 @@ class SipAudioRouter(
             Log.w(TAG, "AudioManager speaker setup failed: ${t.message}")
         }
 
-        // Extend EC tail on speakerphone: the acoustic echo path from speaker to mic
-        // is much longer on speakerphone (especially on low-end / Chinese OEM devices
-        // with large chassis).
-        // Only apply if hardware AEC is NOT available to avoid double-processing.
         val hasHwAec = try { android.media.audiofx.AcousticEchoCanceler.isAvailable() } catch (_: Throwable) { false }
-        val isEmulator = com.ipdial.util.DeviceUtil.isEmulator()
-
-        if (!hasHwAec || isEmulator) {
-            SipEngine.runOnPjsipThread {
-                SipEngine.registerCurrentThreadEx()
-                synchronized(SipEngine.pjsipLock) {
-                    try {
-                        val adm = SipEngine.endpoint?.audDevManager()
-                        if (adm != null) {
-                            adm.setEcOptions(0, 0)
-                            Log.d(TAG, "Software EC kept off; relying on device HAL AEC (speaker=true)")
-                        }
-                    } catch (e: Throwable) {
-                        Log.w(TAG, "Failed to confirm EC options for speaker=true: ${e.message}")
-                    }
-                }
-            }
-        } else {
-            Log.d(TAG, "Hardware AEC active, skipping software EC adjustment for speaker.")
-        }
+        Log.d(TAG, "Speaker audio routed (hwAec=$hasHwAec); software EC remains off.")
 
         var routed = true
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {

@@ -72,12 +72,33 @@ class SipDnsResolverTest {
 
         SipDnsResolver.recordAddressFamilyResult("v6only.example.com", arrayOf(v6Only))
         assertTrue(SipDnsResolver.isHostIpv6Only("v6only.example.com"))
+        assertFalse(SipDnsResolver.isHostDualStack("v6only.example.com"))
 
         SipDnsResolver.recordAddressFamilyResult("dual.example.com", arrayOf(v6Only, v4Only))
         assertFalse(SipDnsResolver.isHostIpv6Only("dual.example.com"))
+        assertTrue(SipDnsResolver.isHostDualStack("dual.example.com"))
 
         assertTrue(SipDnsResolver.isHostIpv6Only("2001:db8::1"))
         assertFalse(SipDnsResolver.isHostIpv6Only("192.0.2.1"))
+    }
+
+    @Test
+    fun `selectSrvTarget rotates across SRV records and invalidateForRetry clears stale entries`() {
+        val srv1 = SipDnsResolver.SrvRecord(10, 50, 5060, "edge1.example.com")
+        val srv2 = SipDnsResolver.SrvRecord(20, 10, 5080, "edge2.example.com")
+        SipDnsResolver.cacheSrvRecords("example.com", Transport.UDP, listOf(srv1, srv2), networkHandle = 42L)
+
+        val v6 = InetAddress.getByAddress("edge1.example.com", ByteArray(16).apply { this[0] = 0x20; this[1] = 0x01; this[15] = 2 }) as Inet6Address
+        val v4 = InetAddress.getByAddress("edge1.example.com", byteArrayOf(198.toByte(), 51, 100, 1)) as Inet4Address
+        SipDnsResolver.recordAddressFamilyResult("edge1.example.com", arrayOf(v6, v4))
+
+        assertEquals(srv1, SipDnsResolver.selectSrvTarget("example.com", Transport.UDP, networkHandle = 42L, attemptIndex = 0))
+        assertEquals(srv2, SipDnsResolver.selectSrvTarget("example.com", Transport.UDP, networkHandle = 42L, attemptIndex = 1))
+        assertEquals(srv1, SipDnsResolver.selectSrvTarget("example.com", Transport.UDP, networkHandle = 42L, attemptIndex = 2))
+
+        SipDnsResolver.invalidateForRetry("example.com", Transport.UDP, srvTarget = "edge1.example.com")
+        assertNull(SipDnsResolver.selectSrvTarget("example.com", Transport.UDP, networkHandle = 42L, attemptIndex = 0))
+        assertNull(SipDnsResolver.getHostAddressFamily("edge1.example.com"))
     }
 
     private fun buildSyntheticSrvResponse(

@@ -151,15 +151,19 @@ object SipAudioController {
     fun sendDtmf(digit: Char) {
         SipEngine.runOnPjsipThread {
             SipEngine.registerCurrentThreadEx()
-            val targets = resolveDtmfTargetCalls()
-            var sentAny = false
-            targets.forEach { (cid, call) ->
-                val leg = SipEngine.sipLegs[cid] ?: SipEngine._callSession.value
-                if (leg != null && leg.state == CallState.CONFIRMED && !leg.isOnHold) {
-                    if (trySendDtmf(call, digit)) {
-                        sentAny = true
+            if (SipEngine.endpoint == null) return@runOnPjsipThread
+            val sentAny = synchronized(SipEngine.pjsipLock) {
+                val targets = resolveDtmfTargetCalls()
+                var sent = false
+                targets.forEach { (cid, call) ->
+                    val leg = SipEngine.sipLegs[cid] ?: SipEngine._callSession.value
+                    if (leg != null && leg.state == CallState.CONFIRMED && !leg.isOnHold) {
+                        if (trySendDtmf(call, digit)) {
+                            sent = true
+                        }
                     }
                 }
+                sent
             }
             if (!sentAny) {
                 pendingDtmfChars.add(digit)
@@ -232,21 +236,23 @@ object SipAudioController {
     fun flushPendingDtmf() {
         SipEngine.runOnPjsipThread {
             SipEngine.registerCurrentThreadEx()
-            if (pendingDtmfChars.isEmpty()) return@runOnPjsipThread
-            val readyCalls = resolveDtmfTargetCalls().filter { (cid, call) ->
-                val leg = SipEngine.sipLegs[cid] ?: SipEngine._callSession.value
-                (leg?.state == CallState.CONFIRMED || isCallMediaActive(call)) && leg?.isOnHold != true
-            }
-            if (readyCalls.isEmpty()) return@runOnPjsipThread
-            SipEngine.logEx("flushPendingDtmf: sending buffered digits ${pendingDtmfChars.joinToString("")}", false)
-            val iterator = pendingDtmfChars.iterator()
-            while (iterator.hasNext()) {
-                val d = iterator.next()
-                var sent = false
-                readyCalls.forEach { (_, call) ->
-                    if (trySendDtmf(call, d)) sent = true
+            if (SipEngine.endpoint == null || pendingDtmfChars.isEmpty()) return@runOnPjsipThread
+            synchronized(SipEngine.pjsipLock) {
+                val readyCalls = resolveDtmfTargetCalls().filter { (cid, call) ->
+                    val leg = SipEngine.sipLegs[cid] ?: SipEngine._callSession.value
+                    (leg?.state == CallState.CONFIRMED || isCallMediaActive(call)) && leg?.isOnHold != true
                 }
-                if (sent) iterator.remove()
+                if (readyCalls.isEmpty()) return@runOnPjsipThread
+                SipEngine.logEx("flushPendingDtmf: sending buffered digits ${pendingDtmfChars.joinToString("")}", false)
+                val iterator = pendingDtmfChars.iterator()
+                while (iterator.hasNext()) {
+                    val d = iterator.next()
+                    var sent = false
+                    readyCalls.forEach { (_, call) ->
+                        if (trySendDtmf(call, d)) sent = true
+                    }
+                    if (sent) iterator.remove()
+                }
             }
         }
     }
@@ -290,22 +296,18 @@ object SipAudioController {
                     }
                 }
                 SipEngine.syncSipState()
+                if (needAudioReopen) {
+                    SipEngine.reopenSoundDeviceAndBridgeLocked(reason = "unhold")
+                }
             }
             syncedHoldIds.forEach { cid ->
                 SipConnectionService.syncHoldState(cid, onHold)
             }
-            if (needAudioReopen) {
-                SipEngine.forceAudioDevicesForCall()
-                SipEngine.forceEcForCallAudio()
-                synchronized(SipEngine.pjsipLock) {
-                    SipEngine.rebuildConferenceAudioBridgeLocked()
-                }
-                if (SipEngine.isAudioManagerInitialized()) {
-                    val shouldMute = SipEngine.callSession.value?.isMuted == true
-                    try {
-                        SipEngine.audioManager.isMicrophoneMute = shouldMute
-                    } catch (_: Throwable) {}
-                }
+            if (needAudioReopen && SipEngine.isAudioManagerInitialized()) {
+                val shouldMute = SipEngine.callSession.value?.isMuted == true
+                try {
+                    SipEngine.audioManager.isMicrophoneMute = shouldMute
+                } catch (_: Throwable) {}
             }
         }
     }

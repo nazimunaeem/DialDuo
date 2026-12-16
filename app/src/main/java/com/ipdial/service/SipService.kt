@@ -1227,7 +1227,7 @@ class SipService : Service() {
                             SipConnectionService.disconnectCall(id, cause)
                         }
                     }
-                    if (!SipEngine.hasAnyLiveSipCall()) {
+                    if (!SipEngine.hasAnyLiveSipCall() && SipEngine.callMap.isEmpty()) {
                         SipEngine.forceClearCallSession()
                         cancelSipIncomingNotification(this)
                         syncForegroundNotificationAndType(null, force = true)
@@ -1390,6 +1390,7 @@ class SipService : Service() {
         when {
             effectiveStatus == RegStatus.REGISTERED -> {
                 retryAttempts.remove(accountId)
+                SipEngine.setAccountRetryAttempt(accountId, 0)
                 registeringSinceMs.remove(accountId)
                 lastRegSuccessOrRefreshMs[accountId] = System.currentTimeMillis()
                 if (authFailedAccounts.remove(accountId)) {
@@ -1509,8 +1510,16 @@ class SipService : Service() {
                 repo.updateRegStatus(accountId, RegStatus.ERROR, "Offline (no internet)")
                 return@retry
             }
+            val isTransportFailure = SipRegistrationPolicy.isTransientTransportFailure(statusCode, regLastErr)
+            SipEngine.setAccountRetryAttempt(accountId, attempt)
             val prewarmAcc = runCatching { repo.accounts.first().firstOrNull { it.id == accountId } }.getOrNull()
             if (prewarmAcc != null) {
+                if (isTransportFailure) {
+                    val (cleanDom, _) = SipRegistrationPolicy.sanitizeDomainAndPort(prewarmAcc.domain, prewarmAcc.port)
+                    val cleanProxy = SipRegistrationPolicy.sanitizeProxyHost(prewarmAcc.proxy)
+                    val proxyHost = cleanProxy.substringBefore(';').substringBefore(':').trim('[', ']')
+                    SipDnsResolver.invalidateForRetry(cleanDom, prewarmAcc.transport, proxyHost = proxyHost)
+                }
                 SipEngine.prewarmDnsHosts(listOf(prewarmAcc))
             }
             var scheduleFollowUpRetry = false
@@ -1526,7 +1535,6 @@ class SipService : Service() {
                     val otherHealthyRegistered = freshAccounts.any {
                         it.id != accountId && it.isEnabled && it.regStatus == RegStatus.REGISTERED
                     }
-                    val isTransportFailure = SipRegistrationPolicy.isTransientTransportFailure(statusCode, regLastErr)
                     val shouldRebuildTransports = SipRegistrationPolicy.shouldRebuildTransportsOnRetry(
                         attempt = attempt,
                         transportDirty = transportDirty,
@@ -1864,22 +1872,22 @@ class SipService : Service() {
         registrationMutex.withLock {
             authFailedAccounts.remove(accountId)
             retryAttempts.remove(accountId)
+            SipEngine.setAccountRetryAttempt(accountId, 0)
             retryJobs.remove(accountId)?.cancel()
 
             val accounts = repo.accounts.first()
             val targetAcc = accounts.firstOrNull { it.id == accountId && it.isEnabled } ?: return@withLock
             val hasActiveCall = SipEngine.callSession.value != null &&
                 SipEngine.callSession.value?.state != CallState.DISCONNECTED
-            val otherHealthyRegistered = accounts.any {
-                it.id != accountId && it.isEnabled && it.regStatus == RegStatus.REGISTERED
-            }
 
             wakeLockManager.acquireRegistrationWakeLock()
             registeringSinceMs[accountId] = System.currentTimeMillis()
             activeConfigs[accountId] = targetAcc
             repo.updateRegStatus(accountId, RegStatus.REGISTERING, "Registering...")
 
-            if (!hasActiveCall && !otherHealthyRegistered) {
+            val (cleanDom, _) = SipRegistrationPolicy.sanitizeDomainAndPort(targetAcc.domain, targetAcc.port)
+            SipDnsResolver.invalidateForRetry(cleanDom, targetAcc.transport)
+            if (!hasActiveCall && transportDirty) {
                 SipEngine.prewarmDnsHosts(listOf(targetAcc))
                 val snap = buildNetworkSnapshot(cm, cm?.activeNetwork)
                 val reconnected = SipEngine.reconnectOnNetworkChange(
@@ -2087,6 +2095,8 @@ class SipService : Service() {
                     Log.w("SipService", "$source: Account ${account.id} stuck in REGISTERING past timeout; marking timeout error and scheduling retry")
                     retryJobs.remove(account.id)?.cancel()
                     registeringSinceMs.remove(account.id)
+                    val (cleanDom, _) = SipRegistrationPolicy.sanitizeDomainAndPort(account.domain, account.port)
+                    SipDnsResolver.invalidateForRetry(cleanDom, account.transport)
                     repo.updateRegStatus(account.id, RegStatus.ERROR, "Registration timed out")
                     if (SipEngine.consumeCleanContactFallbackTrigger(account.id, 408, 0)) {
                         repo.markCleanContactFallback(account)
@@ -2104,10 +2114,6 @@ class SipService : Service() {
                     continue
                 }
 
-                val otherHealthyRegistered = freshEnabledAccounts.any {
-                    it.id != account.id && it.regStatus == RegStatus.REGISTERED
-                }
-
                 Log.d(
                     "SipService",
                     "$source: Recovering account ${account.id} (status=${account.regStatus}, stuck=$isStuckRegistering, live=$isLiveInEngine, dirty=$transportDirty)"
@@ -2116,7 +2122,7 @@ class SipService : Service() {
                 registeringSinceMs[account.id] = currentNow
                 activeConfigs[account.id] = account
                 repo.updateRegStatus(account.id, RegStatus.REGISTERING, "Registering...")
-                if (!hasActiveCall && !otherHealthyRegistered && account.regStatus == RegStatus.ERROR && transportDirty) {
+                if (!hasActiveCall && account.regStatus == RegStatus.ERROR && transportDirty) {
                     val reconnected = SipEngine.reconnectOnNetworkChange(
                         network = cm?.activeNetwork,
                         context = applicationContext,

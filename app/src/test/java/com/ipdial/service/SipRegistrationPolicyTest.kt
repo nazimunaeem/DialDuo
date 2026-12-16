@@ -474,6 +474,59 @@ class SipRegistrationPolicyTest {
                 isTransientTransportFailure = true
             )
         )
+        assertTrue(
+            SipRegistrationPolicy.shouldRebuildTransportsOnRetry(
+                attempt = 3,
+                transportDirty = false,
+                hasActiveCall = false,
+                otherHealthyRegistered = true,
+                isTransientTransportFailure = true
+            )
+        )
+    }
+
+    @Test
+    fun shouldPreferIpv6OnAttempt_alternatesOnDualStackAndHonorsIpv6Only() {
+        assertTrue(
+            SipRegistrationPolicy.shouldPreferIpv6OnAttempt(
+                isIpv6Literal = true,
+                isIpv6Only = false,
+                isDualStack = false,
+                retryAttempt = 0
+            )
+        )
+        assertTrue(
+            SipRegistrationPolicy.shouldPreferIpv6OnAttempt(
+                isIpv6Literal = false,
+                isIpv6Only = true,
+                isDualStack = false,
+                retryAttempt = 0
+            )
+        )
+        assertFalse(
+            SipRegistrationPolicy.shouldPreferIpv6OnAttempt(
+                isIpv6Literal = false,
+                isIpv6Only = false,
+                isDualStack = true,
+                retryAttempt = 0
+            )
+        )
+        assertTrue(
+            SipRegistrationPolicy.shouldPreferIpv6OnAttempt(
+                isIpv6Literal = false,
+                isIpv6Only = false,
+                isDualStack = true,
+                retryAttempt = 1
+            )
+        )
+        assertFalse(
+            SipRegistrationPolicy.shouldPreferIpv6OnAttempt(
+                isIpv6Literal = false,
+                isIpv6Only = false,
+                isDualStack = true,
+                retryAttempt = 2
+            )
+        )
     }
 
     @Test

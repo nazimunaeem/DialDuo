@@ -166,4 +166,16 @@ class SipEngineCrashGuardsTest {
         SipConnectionService.clearOutgoingTelecomPending()
         assertFalse(SipConnectionService.isOutgoingTelecomInFlight(nowMs = 10_500L))
     }
+
+    @Test
+    fun forceClearCallSession_andReopenAudio_noOpSafelyWhenEngineIdle() {
+        SipEngine.forceClearCallSession()
+        SipEngine.reopenAndBridgeCallAudio(targetCallId = -1, reason = "unitTest")
+        SipEngine.forceEcForCallAudio()
+        SipAudioController.sendDtmf('1')
+        SipAudioController.flushPendingDtmf()
+        SipAudioController.clearPendingDtmf()
+        assertNull(SipEngine.callSession.value)
+        assertFalse(SipEngine.hasAnyLiveSipCall())
+    }
 }

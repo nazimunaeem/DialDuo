@@ -165,8 +165,24 @@ object SipRegistrationPolicy {
     ): Boolean {
         if (hasActiveCall) return false
         if (transportDirty) return true
-        if (otherHealthyRegistered || !isTransientTransportFailure) return false
+        if (!isTransientTransportFailure) return false
+        if (otherHealthyRegistered) {
+            return attempt >= 3 && attempt % 3 == 0
+        }
         return attempt >= 2 && attempt % 2 == 0
+    }
+
+    fun shouldPreferIpv6OnAttempt(
+        isIpv6Literal: Boolean,
+        isIpv6Only: Boolean,
+        isDualStack: Boolean,
+        retryAttempt: Int
+    ): Boolean {
+        if (isIpv6Literal || isIpv6Only) return true
+        if (isDualStack && retryAttempt > 0) {
+            return retryAttempt % 2 == 1
+        }
+        return false
     }
 
     fun shouldForceRecreateOnRetry(

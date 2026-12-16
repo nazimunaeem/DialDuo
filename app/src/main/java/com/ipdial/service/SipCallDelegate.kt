@@ -413,17 +413,10 @@ class SipCallDelegate(
                 if (newState == CallState.CONFIRMED) {
                     log("ONCALLSTATE: Call confirmed, ensuring audio path is active", false)
                     try {
-                        // Restarting the sound device at CONFIRMED time is essential:
-                        // during EARLY→CONFIRMED the Android audio framework may re-route
-                        // or re-open the mic, which silently invalidates the
-                        // startTransmit bridges that onCallMediaState() set up during
-                        // EARLY. Re-selecting the capture/playback device (auto = -1)
-                        // restarts PJSIP's sound device and re-applies EC settings,
-                        // then reconnectAudioPathForCall() re-establishes the bridges
-                        // with fresh media objects against the live capture device.
-                        SipEngine.forceAudioDevicesForCall()
-                        SipEngine.forceEcForCallAudio()
-                        SipEngine.reconnectAudioPathForCall(currentCallId)
+                        // Re-selecting auto-select capture/playback (-1) and ensuring software EC=0 in
+                        // one serialized pass restarts PJSIP's sound device cleanly, then rebuilds the
+                        // conference/call bridges and flushes any buffered DTMF.
+                        SipEngine.reopenAndBridgeCallAudio(targetCallId = currentCallId, reason = "CONFIRMED")
                         SipEngine.activatePendingRecordingIfAny()
                         mainHandler.post {
                             SipEngine.audioRouter?.routeAudioToDefault()

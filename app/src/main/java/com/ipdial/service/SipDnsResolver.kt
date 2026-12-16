@@ -37,18 +37,26 @@ object SipDnsResolver {
         val target: String
     )
 
+    data class HostAddressFamily(
+        val hasIpv4: Boolean,
+        val hasIpv6: Boolean
+    ) {
+        val isIpv6Only: Boolean get() = hasIpv6 && !hasIpv4
+        val isDualStack: Boolean get() = hasIpv4 && hasIpv6
+    }
+
     private data class CachedSrvEntry(
-        val record: SrvRecord?,
+        val records: List<SrvRecord>,
         val expiresAtMs: Long
     )
 
     private data class CachedFamilyEntry(
-        val ipv6Only: Boolean,
+        val family: HostAddressFamily,
         val expiresAtMs: Long
     )
 
     private val srvCache = ConcurrentHashMap<String, CachedSrvEntry>()
-    private val ipv6OnlyCache = ConcurrentHashMap<String, CachedFamilyEntry>()
+    private val addressFamilyCache = ConcurrentHashMap<String, CachedFamilyEntry>()
 
     fun buildSrvQueryName(domain: String, transport: Transport): String? {
         val clean = domain.trim().trimEnd('.')
@@ -61,32 +69,89 @@ object SipDnsResolver {
         return "$prefix$clean"
     }
 
-    fun getCachedSrvTarget(domain: String, transport: Transport, networkHandle: Long = 0L): SrvRecord? {
+    fun getCachedSrvTargets(domain: String, transport: Transport, networkHandle: Long = 0L): List<SrvRecord> {
         val key = cacheKey(domain, transport, networkHandle)
-        val entry = srvCache[key] ?: return null
+        val entry = srvCache[key] ?: return emptyList()
         if (System.currentTimeMillis() > entry.expiresAtMs) {
             srvCache.remove(key, entry)
-            return null
+            return emptyList()
         }
-        return entry.record
+        return entry.records
     }
 
-    fun isHostIpv6Only(host: String): Boolean {
+    fun getCachedSrvTarget(domain: String, transport: Transport, networkHandle: Long = 0L): SrvRecord? =
+        getCachedSrvTargets(domain, transport, networkHandle).firstOrNull()
+
+    fun selectSrvTarget(
+        domain: String,
+        transport: Transport,
+        networkHandle: Long = 0L,
+        attemptIndex: Int = 0
+    ): SrvRecord? {
+        val targets = getCachedSrvTargets(domain, transport, networkHandle)
+        if (targets.isEmpty()) return null
+        val idx = attemptIndex.coerceAtLeast(0) % targets.size
+        return targets[idx]
+    }
+
+    fun getHostAddressFamily(host: String): HostAddressFamily? {
         val clean = host.trim().removePrefix("[").removeSuffix("]")
-        if (clean.isBlank()) return false
-        if (SipRegistrationPolicy.isIpv6Literal(clean)) return true
-        if (SipRegistrationPolicy.isIpv4Literal(clean)) return false
-        val entry = ipv6OnlyCache[clean.lowercase()] ?: return false
+        if (clean.isBlank()) return null
+        if (SipRegistrationPolicy.isIpv6Literal(clean)) return HostAddressFamily(hasIpv4 = false, hasIpv6 = true)
+        if (SipRegistrationPolicy.isIpv4Literal(clean)) return HostAddressFamily(hasIpv4 = true, hasIpv6 = false)
+        val key = clean.lowercase()
+        val entry = addressFamilyCache[key] ?: return null
         if (System.currentTimeMillis() > entry.expiresAtMs) {
-            ipv6OnlyCache.remove(clean.lowercase(), entry)
-            return false
+            addressFamilyCache.remove(key, entry)
+            return null
         }
-        return entry.ipv6Only
+        return entry.family
+    }
+
+    fun isHostIpv6Only(host: String): Boolean =
+        getHostAddressFamily(host)?.isIpv6Only == true
+
+    fun isHostDualStack(host: String): Boolean =
+        getHostAddressFamily(host)?.isDualStack == true
+
+    fun invalidateForRetry(
+        domain: String,
+        transport: Transport,
+        proxyHost: String = "",
+        srvTarget: String = ""
+    ) {
+        val cleanDomain = domain.trim().removePrefix("[").removeSuffix("]").lowercase()
+        val suffix = "|${transport.name}|$cleanDomain"
+        if (cleanDomain.isNotEmpty()) {
+            srvCache.keys.filter { it.endsWith(suffix) }.forEach { srvCache.remove(it) }
+            addressFamilyCache.remove(cleanDomain)
+        }
+        val cleanProxy = proxyHost.trim().removePrefix("[").removeSuffix("]").lowercase()
+        if (cleanProxy.isNotEmpty()) {
+            addressFamilyCache.remove(cleanProxy)
+        }
+        val cleanSrvTarget = srvTarget.trim().removePrefix("[").removeSuffix("]").lowercase()
+        if (cleanSrvTarget.isNotEmpty()) {
+            addressFamilyCache.remove(cleanSrvTarget)
+        }
     }
 
     fun clearCaches() {
         srvCache.clear()
-        ipv6OnlyCache.clear()
+        addressFamilyCache.clear()
+    }
+
+    internal fun cacheSrvRecords(
+        domain: String,
+        transport: Transport,
+        records: List<SrvRecord>,
+        networkHandle: Long = 0L
+    ) {
+        val key = cacheKey(domain, transport, networkHandle)
+        srvCache[key] = CachedSrvEntry(
+            records = records,
+            expiresAtMs = System.currentTimeMillis() + CACHE_TTL_MS
+        )
     }
 
     internal fun recordAddressFamilyResult(host: String, addresses: Array<out InetAddress>) {
@@ -94,9 +159,8 @@ object SipDnsResolver {
         if (clean.isBlank() || SipRegistrationPolicy.isIpAddressLiteral(clean)) return
         val hasV4 = addresses.any { it is Inet4Address }
         val hasV6 = addresses.any { it is Inet6Address }
-        val ipv6Only = hasV6 && !hasV4
-        ipv6OnlyCache[clean] = CachedFamilyEntry(
-            ipv6Only = ipv6Only,
+        addressFamilyCache[clean] = CachedFamilyEntry(
+            family = HostAddressFamily(hasIpv4 = hasV4, hasIpv6 = hasV6),
             expiresAtMs = System.currentTimeMillis() + CACHE_TTL_MS
         )
     }
@@ -117,35 +181,38 @@ object SipDnsResolver {
         val key = cacheKey(domain, transport, netHandle)
         val cached = srvCache[key]
         if (cached != null && System.currentTimeMillis() <= cached.expiresAtMs) {
-            return cached.record
+            return cached.records.firstOrNull()
         }
 
         return withContext(Dispatchers.IO) {
             val servers = resolveDnsServers(cm, network)
-            val resolved = querySrvRecords(
+            val resolvedList = querySrvRecords(
                 srvName = srvName,
                 dnsServers = servers,
                 network = network,
                 timeoutMs = timeoutMs
-            ).firstOrNull()
+            )
 
-            if (resolved != null) {
+            resolvedList.take(3).forEach { record ->
                 try {
                     val addrs = if (network != null) {
-                        network.getAllByName(resolved.target)
+                        network.getAllByName(record.target)
                     } else {
-                        InetAddress.getAllByName(resolved.target)
+                        InetAddress.getAllByName(record.target)
                     }
-                    recordAddressFamilyResult(resolved.target, addrs)
+                    recordAddressFamilyResult(record.target, addrs)
                 } catch (_: Throwable) {}
-                Log.d(TAG, "Resolved SRV $srvName -> ${resolved.target}:${resolved.port}")
+            }
+            val primary = resolvedList.firstOrNull()
+            if (primary != null) {
+                Log.d(TAG, "Resolved SRV $srvName -> ${primary.target}:${primary.port} (${resolvedList.size} record(s))")
             }
 
             srvCache[key] = CachedSrvEntry(
-                record = resolved,
+                records = resolvedList,
                 expiresAtMs = System.currentTimeMillis() + CACHE_TTL_MS
             )
-            resolved
+            primary
         }
     }
 
