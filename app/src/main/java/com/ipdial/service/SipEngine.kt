@@ -333,8 +333,17 @@ object SipEngine {
     private var isLibraryLoaded = false
     internal val accountMap = java.util.concurrent.ConcurrentHashMap<String, SipAccountDelegate>()
     internal val accountConfigs = java.util.concurrent.ConcurrentHashMap<String, SipAccount>()
+    private val accountRetryAttempts = java.util.concurrent.ConcurrentHashMap<String, Int>()
     internal val callMap = java.util.concurrent.ConcurrentHashMap<Int, SipCallDelegate>()
     internal val registeredThreads = java.util.Collections.synchronizedSet(mutableSetOf<Long>())
+
+    fun setAccountRetryAttempt(accountId: String, attempt: Int) {
+        if (attempt <= 0) {
+            accountRetryAttempts.remove(accountId)
+        } else {
+            accountRetryAttempts[accountId] = attempt
+        }
+    }
 
     fun hasActiveCalls(): Boolean =
         callMap.isNotEmpty() || (_callSession.value != null && _callSession.value?.state != CallState.DISCONNECTED)
@@ -1225,12 +1234,13 @@ object SipEngine {
 
             val cm = appContext?.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
             val activeNetHandle = try { cm?.activeNetwork?.networkHandle ?: 0L } catch (_: Throwable) { 0L }
+            val retryAttempt = accountRetryAttempts[account.id] ?: 0
             val cachedSrv = if (explicitPort == null && cleanProxy.isBlank() &&
                 !SipRegistrationPolicy.isIpAddressLiteral(cleanDomain)
             ) {
-                SipDnsResolver.getCachedSrvTarget(cleanDomain, account.transport, activeNetHandle)
+                SipDnsResolver.selectSrvTarget(cleanDomain, account.transport, activeNetHandle, retryAttempt)
                     ?: if (activeNetHandle != 0L) {
-                        SipDnsResolver.getCachedSrvTarget(cleanDomain, account.transport, 0L)
+                        SipDnsResolver.selectSrvTarget(cleanDomain, account.transport, 0L, retryAttempt)
                     } else {
                         null
                     }
@@ -1243,8 +1253,12 @@ object SipEngine {
                 cachedSrv != null -> cachedSrv.target
                 else -> cleanDomain.removePrefix("[").removeSuffix("]")
             }
-            val preferIpv6 = SipRegistrationPolicy.isIpv6Literal(effectiveTargetHost) ||
-                SipDnsResolver.isHostIpv6Only(effectiveTargetHost)
+            val preferIpv6 = SipRegistrationPolicy.shouldPreferIpv6OnAttempt(
+                isIpv6Literal = SipRegistrationPolicy.isIpv6Literal(effectiveTargetHost),
+                isIpv6Only = SipDnsResolver.isHostIpv6Only(effectiveTargetHost),
+                isDualStack = SipDnsResolver.isHostDualStack(effectiveTargetHost),
+                retryAttempt = retryAttempt
+            )
 
             val acfg = AccountConfig().apply {
                 idUri = "sip:$cleanUsername@$uriDomain"
@@ -1400,6 +1414,7 @@ object SipEngine {
         try {
             val existing = accountMap.remove(accountId)
             accountConfigs.remove(accountId)
+            accountRetryAttempts.remove(accountId)
             deleteAccountNative(existing)
             log("Account removed: $accountId")
         } catch (e: Throwable) {
@@ -3167,32 +3182,94 @@ object SipEngine {
             synchronized(pjsipLock) {
                 try {
                     val call = callMap[callId]?.takeUnless { it.hasScheduledNativeDelete() } ?: return@runOnPjsipThread
-                    SipEngine.audioRouter?.requestAudioFocus()
+                    audioRouter?.requestAudioFocus()
                     rebuildConferenceAudioBridgeLocked()
-
-                    val ci = call.info
-                    try {
-                        for (i in 0 until ci.media.size.toInt()) {
-                            val mi = ci.media.get(i)
-                            if (mi.type != pjmedia_type.PJMEDIA_TYPE_AUDIO) continue
-                            val codec = try { call.getStreamInfo(mi.index.toLong())?.codecName } catch (_: Throwable) { "" }
-                            if (!codec.isNullOrBlank()) {
-                                val clean = codec.trim().uppercase()
-                                val isHd = CallAudioQualityHelper.isSipCodecHd(clean)
-                                updateSipLeg(callId) { it.copy(negotiatedCodec = clean, isHdAudio = isHd) }
-                                log("reconnectAudioPathForCall: codec for callId=$callId = $clean (hd=$isHd)", false)
-                            }
-                            break
-                        }
-                    } catch (e: Throwable) {
-                        log("reconnectAudioPathForCall: codec refresh failed: ${e.message}", true)
-                    }
-
+                    refreshCallCodecMetadataLocked(callId, call)
                     SipAudioController.flushPendingDtmf()
                 } catch (e: Throwable) {
                     log("reconnectAudioPathForCall failed for callId=$callId: ${e.message}", true)
                 }
             }
+        }
+    }
+
+    /**
+     * Re-selects auto-select capture/playback (-1, -1) and forces software EC=0 under
+     * [pjsipLock] on [PjsipThread], then rebuilds all active/conference audio bridges and
+     * flushes any buffered DTMF.
+     */
+    internal fun reopenSoundDeviceAndBridgeLocked(reason: String = "", targetCallId: Int? = null) {
+        val ep = endpoint ?: return
+        val adm = try {
+            ep.audDevManager()
+        } catch (e: Throwable) {
+            log("reopenSoundDeviceAndBridgeLocked ($reason): audDevManager unavailable: ${e.message}", true)
+            return
+        }
+        try {
+            adm.setCaptureDev(-1)
+            adm.setPlaybackDev(-1)
+        } catch (e: Throwable) {
+            log("reopenSoundDeviceAndBridgeLocked ($reason): audio device reopen failed: ${e.message}", true)
+        }
+        try {
+            adm.setEcOptions(0, 0)
+        } catch (e: Throwable) {
+            log("reopenSoundDeviceAndBridgeLocked ($reason): setEcOptions failed: ${e.message}", true)
+        }
+
+        audioRouter?.requestAudioFocus()
+        rebuildConferenceAudioBridgeLocked()
+
+        if (targetCallId != null && targetCallId >= 0) {
+            callMap[targetCallId]?.takeUnless { it.hasScheduledNativeDelete() }?.let { call ->
+                refreshCallCodecMetadataLocked(targetCallId, call)
+            }
+        }
+
+        SipAudioController.flushPendingDtmf()
+        log("reopenSoundDeviceAndBridgeLocked ($reason): audio device reopened and bridged (targetCallId=$targetCallId)", false)
+    }
+
+    /**
+     * Serialized on the PJSIP thread: restarts PJSIP's sound device cleanly, rebuilds
+     * active call/conference media bridges, refreshes codec metadata, and flushes DTMF.
+     */
+    fun reopenAndBridgeCallAudio(targetCallId: Int = -1, reason: String = "") {
+        runOnPjsipThread {
+            registerCurrentThreadEx()
+            if (endpoint == null) return@runOnPjsipThread
+            synchronized(pjsipLock) {
+                if (endpoint == null) return@synchronized
+                try {
+                    reopenSoundDeviceAndBridgeLocked(
+                        reason = reason.ifBlank { "reopenAndBridgeCallAudio" },
+                        targetCallId = targetCallId.takeIf { it >= 0 }
+                    )
+                } catch (e: Throwable) {
+                    log("reopenAndBridgeCallAudio failed (callId=$targetCallId, reason=$reason): ${e.message}", true)
+                }
+            }
+        }
+    }
+
+    private fun refreshCallCodecMetadataLocked(callId: Int, call: SipCallDelegate) {
+        try {
+            val ci = call.info
+            for (i in 0 until ci.media.size.toInt()) {
+                val mi = ci.media.get(i)
+                if (mi.type != pjmedia_type.PJMEDIA_TYPE_AUDIO) continue
+                val codec = try { call.getStreamInfo(mi.index.toLong())?.codecName } catch (_: Throwable) { "" }
+                if (!codec.isNullOrBlank()) {
+                    val clean = codec.trim().uppercase()
+                    val isHd = CallAudioQualityHelper.isSipCodecHd(clean)
+                    updateSipLeg(callId) { it.copy(negotiatedCodec = clean, isHdAudio = isHd) }
+                    log("reconnectAudioPathForCall: codec for callId=$callId = $clean (hd=$isHd)", false)
+                }
+                break
+            }
+        } catch (e: Throwable) {
+            log("reconnectAudioPathForCall: codec refresh failed: ${e.message}", true)
         }
     }
 
@@ -3325,6 +3402,7 @@ object SipEngine {
                 accountMap.values.forEach { deleteAccountNative(it) }
                 accountMap.clear()
                 accountConfigs.clear()
+                accountRetryAttempts.clear()
                 lastCodecConfigSignature = null
 
                 stopAnnouncementPlayerLocked()
