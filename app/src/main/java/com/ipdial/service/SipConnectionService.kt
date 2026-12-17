@@ -164,6 +164,7 @@ class SipConnectionService : ConnectionService() {
                 } catch (e: Throwable) {
                     Log.e(TAG, "disconnectCall: destroy failed for callId=$callId: ${e.message}")
                 }
+                conn.cancelScope()
             }
         }
 
@@ -191,6 +192,7 @@ class SipConnectionService : ConnectionService() {
                         } catch (e: Throwable) {
                             Log.e(TAG, "destroyAll: destroy failed for callId=$callId: ${e.message}")
                         }
+                        conn.cancelScope()
                     }
                 }
             }
@@ -215,17 +217,7 @@ class SipConnectionService : ConnectionService() {
         return try {
             Log.d(TAG, "onCreateOutgoingConnection")
             com.ipdial.util.SipLogger.log(TAG, "onCreateOutgoingConnection called by Telecom framework")
-            val connection = SipConnection(applicationContext)
             val address = try { request?.address } catch (_: Throwable) { null }
-            try {
-                address?.let { connection.setAddress(it, TelecomManager.PRESENTATION_ALLOWED) }
-                connection.connectionCapabilities = Connection.CAPABILITY_MUTE or Connection.CAPABILITY_SUPPORT_HOLD
-                connection.connectionProperties = Connection.PROPERTY_SELF_MANAGED
-                connection.setInitializing()
-            } catch (t: Throwable) {
-                Log.w(TAG, "onCreateOutgoingConnection: initial connection setup warning: ${t.message}")
-            }
-
             val extras = try { request?.extras } catch (_: Throwable) { null }
             val outgoingBundle = try {
                 extras?.getBundle(TelecomManager.EXTRA_OUTGOING_CALL_EXTRAS)
@@ -241,12 +233,6 @@ class SipConnectionService : ConnectionService() {
                 extras?.getString(TelecomHelper.EXTRA_CALLER_NAME)
                     ?: outgoingBundle?.getString(TelecomHelper.EXTRA_CALLER_NAME)
             }.getOrNull().orEmpty()
-            if (callerName.isNotBlank()) {
-                try {
-                    connection.setCallerDisplayName(callerName, TelecomManager.PRESENTATION_ALLOWED)
-                } catch (_: Throwable) {}
-            }
-
             val number = runCatching {
                 extras?.getString(TelecomHelper.EXTRA_DIAL_URI)
                     ?: outgoingBundle?.getString(TelecomHelper.EXTRA_DIAL_URI)
@@ -258,8 +244,20 @@ class SipConnectionService : ConnectionService() {
                 clearOutgoingTelecomPending()
                 Log.e(TAG, "Cannot start call: accountId or number is null/blank")
                 com.ipdial.util.SipLogger.log(TAG, "Cannot start call: accountId or number is null/blank (accountId=$accountId, number=$number)")
-                safelyDestroyConnection(connection, DisconnectCause.ERROR)
                 return Connection.createFailedConnection(DisconnectCause(DisconnectCause.ERROR))
+            }
+
+            val connection = SipConnection(applicationContext)
+            try {
+                address?.let { connection.setAddress(it, TelecomManager.PRESENTATION_ALLOWED) }
+                connection.connectionCapabilities = Connection.CAPABILITY_MUTE or Connection.CAPABILITY_SUPPORT_HOLD
+                connection.connectionProperties = Connection.PROPERTY_SELF_MANAGED
+                if (callerName.isNotBlank()) {
+                    connection.setCallerDisplayName(callerName, TelecomManager.PRESENTATION_ALLOWED)
+                }
+                connection.setInitializing()
+            } catch (t: Throwable) {
+                Log.w(TAG, "onCreateOutgoingConnection: initial connection setup warning: ${t.message}")
             }
 
             // GUARD: If an active call session already exists (placed via direct
@@ -424,6 +422,7 @@ class SipConnectionService : ConnectionService() {
             try {
                 connection.destroy()
             } catch (_: Throwable) {}
+            connection.cancelScope()
         }
     }
 
@@ -509,6 +508,12 @@ class SipConnection(private val appContext: android.content.Context) : Connectio
         Log.e("SipConnection", "Uncaught SipConnection coroutine error: ${throwable.message}", throwable)
     }
     private val connectionScope = CoroutineScope(Dispatchers.IO + SupervisorJob() + connectionExceptionHandler)
+
+    internal fun cancelScope() {
+        try {
+            connectionScope.cancel()
+        } catch (_: Throwable) {}
+    }
 
     init {
         // Without this declaration some Android/OEM Telecom implementations enter

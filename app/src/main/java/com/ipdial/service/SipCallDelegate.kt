@@ -187,6 +187,7 @@ class SipCallDelegate(
     }
 
     override fun onCallState(prm: OnCallStateParam) {
+        if (hasScheduledNativeDelete() || SipEngine.endpoint == null) return
         val currentCallId = try { getId() } catch (e: Throwable) {
             log("ONCALLSTATE ENTRY: getId() failed: ${e.message}", true)
             if (!SipEngine.hasAnyLiveSipCall()) {
@@ -413,9 +414,8 @@ class SipCallDelegate(
                 if (newState == CallState.CONFIRMED) {
                     log("ONCALLSTATE: Call confirmed, ensuring audio path is active", false)
                     try {
-                        // Re-selecting auto-select capture/playback (-1) and ensuring software EC=0 in
-                        // one serialized pass restarts PJSIP's sound device cleanly, then rebuilds the
-                        // conference/call bridges and flushes any buffered DTMF.
+                        // Ensure capture/playback devices are open (without restarting live streams)
+                        // and rebuild conference/call audio bridges + flush any buffered DTMF.
                         SipEngine.reopenAndBridgeCallAudio(targetCallId = currentCallId, reason = "CONFIRMED")
                         SipEngine.activatePendingRecordingIfAny()
                         mainHandler.post {
@@ -437,6 +437,7 @@ class SipCallDelegate(
     }
 
     override fun onCallTsxState(prm: OnCallTsxStateParam) {
+        if (hasScheduledNativeDelete() || SipEngine.endpoint == null) return
         try {
             inspectSipEventForBalance(try { prm.e } catch (_: Throwable) { null }, MizuBalanceSource.SIP_INFO)
             val currentCallId = try { getId() } catch (_: Throwable) { -1 }
@@ -484,25 +485,28 @@ class SipCallDelegate(
     }
 
     override fun onCallMediaState(prm: OnCallMediaStateParam) {
-        // Apply Android AudioManager state immediately without holding pjsipLock,
-        // then run native pjsua2 media queries and conference-bridge wiring on the
-        // single PjsipThread so the native SIP worker thread never deadlocks with
-        // app-side pjsua2 operations.
+        if (hasScheduledNativeDelete() || SipEngine.endpoint == null) return
+        // Never perform blocking Android AudioManager Binder IPC on the native PJSIP
+        // worker thread: dispatch Android audio setup to mainHandler and run native
+        // pjsua2 media queries and conference-bridge wiring on the single PjsipThread.
         try {
             val currentCallId = try { getId() } catch (_: Throwable) { -1 }
             if (currentCallId >= 0) {
                 SipEngine.promotePendingOutgoingCallIfNeeded(currentCallId, this)
             }
-            try {
-                if (audioManager.mode != AudioManager.MODE_IN_COMMUNICATION) {
-                    audioManager.mode = AudioManager.MODE_IN_COMMUNICATION
+            mainHandler.post {
+                if (hasScheduledNativeDelete() || SipEngine.endpoint == null) return@post
+                try {
+                    if (audioManager.mode != AudioManager.MODE_IN_COMMUNICATION) {
+                        audioManager.mode = AudioManager.MODE_IN_COMMUNICATION
+                    }
+                    val legMuted = (currentCallId >= 0 && SipEngine.sipLegs[currentCallId]?.isMuted == true) ||
+                        SipEngine.callSession.value?.isMuted == true
+                    audioManager.isMicrophoneMute = legMuted
+                    SipEngine.audioRouter?.requestAudioFocus()
+                } catch (e: Throwable) {
+                    log("Audio setup failed in onCallMediaState: ${e.message}", true)
                 }
-                val legMuted = (currentCallId >= 0 && SipEngine.sipLegs[currentCallId]?.isMuted == true) ||
-                    SipEngine.callSession.value?.isMuted == true
-                audioManager.isMicrophoneMute = legMuted
-                SipEngine.audioRouter?.requestAudioFocus()
-            } catch (e: Throwable) {
-                log("Audio setup failed in onCallMediaState: ${e.message}", true)
             }
 
             SipEngine.runOnPjsipThread {
@@ -621,6 +625,7 @@ class SipCallDelegate(
     }
 
     override fun onInstantMessage(prm: OnInstantMessageParam) {
+        if (hasScheduledNativeDelete() || SipEngine.endpoint == null) return
         try {
             val accId = resolveBalanceAccountId() ?: return
             val fromUri = try { prm.fromUri.orEmpty() } catch (_: Throwable) { "" }

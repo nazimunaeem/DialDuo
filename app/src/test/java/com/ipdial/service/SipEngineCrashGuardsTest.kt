@@ -171,11 +171,36 @@ class SipEngineCrashGuardsTest {
     fun forceClearCallSession_andReopenAudio_noOpSafelyWhenEngineIdle() {
         SipEngine.forceClearCallSession()
         SipEngine.reopenAndBridgeCallAudio(targetCallId = -1, reason = "unitTest")
+        SipEngine.forceAudioDevicesForCall()
         SipEngine.forceEcForCallAudio()
+        SipEngine.swapCalls()
+        SipEngine.mergeCalls()
+        SipEngine.splitFromConference(targetCallId = 999)
+        SipEngine.hangupCall(-1)
+        SipEngine.hangupConferenceOrAll()
+        SipEngine.destroy()
         SipAudioController.sendDtmf('1')
         SipAudioController.flushPendingDtmf()
         SipAudioController.clearPendingDtmf()
         assertNull(SipEngine.callSession.value)
         assertFalse(SipEngine.hasAnyLiveSipCall())
+    }
+
+    @Test
+    fun shouldRestartAudioDevices_onlyTrueWhenCaptureOrPlaybackMissing() {
+        assertFalse(SipEngine.shouldRestartAudioDevices(hasCaptureDev = true, hasPlaybackDev = true))
+        assertTrue(SipEngine.shouldRestartAudioDevices(hasCaptureDev = false, hasPlaybackDev = true))
+        assertTrue(SipEngine.shouldRestartAudioDevices(hasCaptureDev = true, hasPlaybackDev = false))
+        assertTrue(SipEngine.shouldRestartAudioDevices(hasCaptureDev = false, hasPlaybackDev = false))
+    }
+
+    @Test
+    fun postOnPjsipThreadDelayed_returnsFalseSafelyWhenThreadNotStarted() {
+        var executed = false
+        val posted = SipEngine.postOnPjsipThreadDelayed(50L) {
+            executed = true
+        }
+        assertFalse(posted)
+        assertFalse(executed)
     }
 }
