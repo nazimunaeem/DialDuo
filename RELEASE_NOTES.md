@@ -1,5 +1,11 @@
 # DialDuo Release Notes
 
+## v2.1.4.0.1
+
+### Highlights
+- **Privacy & Dependency Cleanup**: Removed Firebase/FCM push dependencies, unused Google build plugins, and stale Firebase config for a leaner local-first build.
+- **Documentation & CI Fixes**: Updated README and Privacy Policy to match direct SIP signaling without Google/Firebase push relays, and hardened GitHub Actions build and release workflows.
+
 ## v2.1.4
 
 ### Highlights
