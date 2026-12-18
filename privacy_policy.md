@@ -11,7 +11,7 @@ DialDuo is a local-first SIP and SIM phone dialer for Android developed by Nazim
 DialDuo does **not** operate any developer-hosted servers to collect, receive, store, analyze, or monetize your personal information:
 
 - **No Developer Accounts:** You can use DialDuo without creating a developer account or submitting an email address to us.
-- **No Analytics, Telemetry, or Ads:** DialDuo includes zero analytics trackers, zero crash-reporting uploaders, zero advertising IDs (`AD_ID`), and zero ad networks.
+- **No Analytics, Telemetry, Push Relays, or Ads:** DialDuo includes zero analytics trackers, zero crash-reporting uploaders, zero advertising IDs (`AD_ID`), zero ad networks, zero Google Play Services SDKs, and zero Firebase/FCM push notification tokens or relays.
 - **No Address Book Harvesting:** DialDuo never uploads, scrapes, or shares your device contacts list with us or any third party.
 
 ---
@@ -48,11 +48,11 @@ DialDuo does **not** request Device Location (`ACCESS_FINE_LOCATION` / `ACCESS_C
 
 DialDuo initiates network connections **only** for core calling or optional integrations you explicitly configure or sign into:
 
-- **Your Configured SIP, STUN & TURN Providers:** SIP signaling, voice media (RTP, or TLS/SRTP when configured), and optional HTTPS SIP balance URLs communicate directly with the providers you enter, subject to their privacy policies and security practices.
+- **Your Configured SIP, STUN & TURN Providers:** SIP registration, incoming call signaling, voice media (RTP, or TLS/SRTP when configured), and optional HTTPS SIP balance URLs communicate directly between your device and the providers you enter—without passing through Google, Firebase, or third-party push relays—subject to your providers' privacy policies and security practices.
 - **Opt-In Caller ID Lookup (TrueName / Truecaller API):** Only if you voluntarily sign in with your phone number and OTP inside **Settings → Caller ID (TrueName)** does DialDuo transmit your verification phone number, OTP, session token, and unknown incoming/call-history phone numbers directly over HTTPS to Truecaller APIs (`*.truecaller.com`) to resolve caller names and spam scores. DialDuo **never** uploads your saved contacts list, caches lookup results locally on your device, and lets you clear the cache or sign out at any time.
 - **Opt-In Mobile Operator Balance Portals:** Only if you explicitly sign in to link a Banglalink (MyBL), Grameenphone (MyGP), Airtel/Cirkle, Robi, or Teletalk number in the **Balance** screen does DialDuo send your phone number, OTP/login credentials, and session cookies/tokens directly over HTTPS to that carrier's official endpoints (`banglalink.net`, `grameenphone.com`, `cirkle.digital`, `robi.com.bd`, `teletalk.com.bd`) strictly to retrieve and display your balance, minutes, and data status on your device. Session tokens are stored locally and can be cleared anytime by unlinking or logging out.
 - **GitHub Releases (`api.github.com` / `github.com`):** Used solely to check for newer public DialDuo releases and download signed APK installers over HTTPS when you choose to update.
-- **External App & Link Handoffs:** Tapping SMS, WhatsApp, Telegram, Signal, Google Meet, Viber, Messenger, Telegram Community (`t.me/IPDial`), or SupportKori (`supportkori.com`) opens those external apps or websites only upon your direct tap.
+- **External App & Link Handoffs:** DialDuo checks locally on your device whether compatible third-party calling apps (such as WhatsApp, Telegram, Google Meet, Signal, Viber, or Messenger) are installed only to display quick-action buttons in Contact Details; this local check is never transmitted off your device, and external apps or websites (`t.me/IPDial`, `supportkori.com`) open only upon your direct tap.
 
 ---
 

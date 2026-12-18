@@ -143,7 +143,8 @@ fun PrivacyPolicyScreen(
                     bullets = listOf(
                         "DialDuo operates zero developer-hosted servers and never asks you to create an account with us.",
                         "We collect zero usage analytics, zero crash telemetry, zero advertising IDs, and zero call audio.",
-                        "Your device contacts list is never uploaded, scraped, or sold—zero ad networks or tracking SDKs exist in the app."
+                        "Zero Google Play Services, zero Firebase/FCM push notification tokens, and zero ad or tracking SDKs are included.",
+                        "Your device contacts list is never uploaded, scraped, or sold."
                     )
                 )
 
@@ -199,10 +200,10 @@ fun PrivacyPolicyScreen(
                     title = "Opt-In External Services",
                     isGlass = isGlass,
                     bullets = listOf(
-                        "Your Configured SIP, STUN & TURN Servers: Voice media, registration, and optional balance URLs go directly to the servers you configure.",
+                        "Your Configured SIP, STUN & TURN Servers: Registration, incoming calls, voice media, and optional balance URLs talk directly to the servers you configure—never via Google or Firebase push relays.",
                         "Opt-In TrueName Caller ID: Only if you sign in via OTP in Settings, verification and unknown caller numbers query Truecaller APIs over HTTPS. Your address book is never uploaded.",
                         "Opt-In SIM Operator Balances: Only if you link Banglalink, Grameenphone, Cirkle/Airtel, Robi, or Teletalk in Balance, credentials/tokens talk directly to that carrier's portal over HTTPS.",
-                        "GitHub Releases & App Handoffs: Public GitHub APIs check for app updates, while WhatsApp, Telegram, Signal, Meet, SMS, and SupportKori open only on your tap."
+                        "GitHub Releases & App Handoffs: Public GitHub APIs check for app updates, while external apps and links (WhatsApp, Telegram, Signal, Meet, SMS, SupportKori) open only on your tap."
                     )
                 )
 

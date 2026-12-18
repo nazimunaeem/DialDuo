@@ -1,8 +1,8 @@
 <div align="center">
 
-# 📞 IPDial
+# 📞 DialDuo
 
-**A clean, modern, open-source SIP softphone for Android.**
+**A clean, modern, privacy-first SIP & SIM softphone for Android.**
 
 [![Latest release](https://img.shields.io/github/v/release/nazimunaeem/IPDial?style=flat-square&logo=github&label=latest)](https://github.com/nazimunaeem/IPDial/releases/latest)
 [![Total downloads](https://img.shields.io/github/downloads/nazimunaeem/IPDial/total?style=flat-square&logo=github&label=downloads)](https://github.com/nazimunaeem/IPDial/releases)
@@ -18,13 +18,13 @@
 ![PJSIP](https://img.shields.io/badge/PJSIP-2.5-1E6B3C?style=flat-square)
 ![Min SDK](https://img.shields.io/badge/minSdk-26-3DDC84?style=flat-square)
 
-[**⬇️ Download the latest APK**](https://github.com/nazimunaeem/IPDial/releases/latest) · [Report a bug](https://github.com/nazimunaeem/IPDial/issues/new) · [Support the developer](https://www.supportkori.com/nazimunaeem)
+[**⬇️ Download the latest APK**](https://github.com/nazimunaeem/IPDial/releases/latest) · [Privacy Policy](privacy_policy.md) · [Report a bug](https://github.com/nazimunaeem/IPDial/issues/new) · [Support the developer](https://www.supportkori.com/nazimunaeem)
 
 </div>
 
 ---
 
-IPDial is a clean, modern, and high-performance SIP (Session Initiation Protocol) softphone for Android. Built with the latest Android technologies, it provides a seamless VoIP experience with a focus on privacy, simplicity, and ease of use.
+**DialDuo** *(repository: IPDial)* is an open-source, local-first SIP VoIP and SIM phone dialer for Android. Built with Kotlin, Jetpack Compose, and PJSIP, it runs directly against your own SIP providers with **no developer backend, no Google Play Services, no Firebase/FCM push relays, no ads, and no telemetry**.
 
 ## 📥 Download
 
@@ -32,25 +32,24 @@ IPDial is a clean, modern, and high-performance SIP (Session Initiation Protocol
   <img src="https://img.shields.io/badge/Download_Latest_APK-1E6B3C?style=for-the-badge&logo=android&logoColor=white" alt="Download latest APK">
 </a>
 
-- **Latest version:** [![Latest release](https://img.shields.io/github/v/release/nazimunaeem/IPDial?style=flat-square&label=)](https://github.com/nazimunaeem/IPDial/releases/latest) · **latest downloads:** [![Latest downloads](https://img.shields.io/github/downloads/nazimunaeem/IPDial/latest/total?style=flat-square&label=)](https://github.com/nazimunaeem/IPDial/releases/latest)
+- **Latest version:** [![Latest release](https://img.shields.io/github/v/release/nazimunaeem/IPDial?style=flat-square&label=)](https://github.com/nazimunaeem/IPDial/releases/latest) · **Latest downloads:** [![Latest downloads](https://img.shields.io/github/downloads/nazimunaeem/IPDial/latest/total?style=flat-square&label=)](https://github.com/nazimunaeem/IPDial/releases/latest)
 - **All versions:** [GitHub Releases](https://github.com/nazimunaeem/IPDial/releases)
 - **Total downloads:** [![Total downloads](https://img.shields.io/github/downloads/nazimunaeem/IPDial/total?style=flat-square&label=)](https://github.com/nazimunaeem/IPDial/releases)
-- **Requirements:** Android 8.0+ (API 26) on a 64-bit ARM (arm64-v8a) device
+- **Requirements:** Android 8.0+ (API 26) on a 64-bit ARM (`arm64-v8a`) device
 
-> Every release is built and signed automatically by GitHub Actions. The APK is safe to sideload; enable **Install unknown apps** for your browser or file manager when prompted.
+> Every release APK is built, signed, and verified automatically via GitHub Actions. Enable **Install unknown apps** for your browser (or for DialDuo when using the built-in updater) when prompted.
 
 ## 🚀 Key Features
 
-- **Modern Interface**: A clean, responsive design featuring a Forest Green theme that's easy to navigate.
-- **High-Quality Audio**: Crystal clear voice calls with support for high-definition audio standards.
-- **Advanced Sound Clarity**: Built-in Echo Cancellation and Noise Suppression to ensure you're heard clearly even in noisy environments.
-- **Manage Multiple Accounts**: Easily add and switch between multiple SIP/VoIP providers within a single app.
-- **Complete Call Control**: Full support for Mute, Speakerphone, Hold, and an in-call Dialpad for navigating automated menus.
-- **Smart Call History**: Organized history grouped by date (Today, Yesterday, etc.) with quick filters for missed, dialed, and received calls.
-- **Contact Integration**: Works seamlessly with your phone's existing contacts for quick dialing and easy identification.
-- **Call Recording**: Record important conversations directly to your device with a built-in recording manager.
-- **Stay Updated**: Automatic notifications for new versions to ensure you always have the latest features and security fixes.
-- **Reliable & Fast**: Optimized for performance to ensure fast loading and minimal battery impact.
+- **Unified SIP & SIM Calling (Default Phone App):** Make and receive multi-account SIP/VoIP calls alongside dual-SIM cellular calls with Telecom integration, hold, swap, conference/merge, DTMF keypad, proximity wake lock, and hardware volume-button ringtone silence.
+- **Liquid Glass & Custom Themes:** Switch between **Auto Glass** (default), **Quartz** (light), and **Obsidian** (dark) glass modes, classic themes, custom dialpad styles, and adaptive launcher icon variants.
+- **Resilient Direct SIP Connectivity:** Built-in Echo Cancellation, Noise Suppression, configurable audio codecs (G.722, PCMU/PCMA, G.729, GSM), ICE + STUN/TURN (UDP/TCP/TLS), automatic Wi-Fi ↔ Mobile Data handover recovery, and direct keep-alive without any FCM/Google push dependencies.
+- **Call Recording with Consent Voice:** Record SIP calls manually or automatically into app-private storage with zero broad storage permissions, plus an optional on-device *"This call is now being recorded"* voice announcement.
+- **Unified Balance Tab & Header Pill:** Monitor SIP account balances alongside opt-in carrier portals (Grameenphone, Banglalink, Airtel/Cirkle, Robi, Teletalk) in a reorderable grid and status header.
+- **Smart Contacts, History & Call Statistics:** Grouped call history with all-time filters, universal and per-contact call analytics charts, Contact Details with third-party app handoffs, and opt-in TrueName caller/spam lookup.
+- **Call Scheduler & Home Screen Widgets:** Schedule call reminders with exact alarms and pin Balances, Favorite Contacts, Quick Call Contact, and Quick Dial & Schedule widgets.
+- **Encrypted Storage & Local Folder Backups:** SIP and TURN passwords are encrypted at rest with AES-256-GCM via Android Keystore and excluded from cloud backups; export or schedule backups to any local folder via Android's Storage Access Framework.
+- **Signed In-App Updates:** Check GitHub Releases and install verified APK updates directly from the app.
 
 ## 🧱 Tech Stack
 
@@ -58,14 +57,20 @@ IPDial is a clean, modern, and high-performance SIP (Session Initiation Protocol
 | --- | --- |
 | Language | Kotlin |
 | UI | Jetpack Compose + Material 3 |
-| SIP / media | PJSIP 2.5 (`pjsua2`) |
-| Persistence | Room + DataStore |
-| Calls on Android | Telecom `ConnectionService` (self-managed SIP account) |
-| CI / releases | GitHub Actions (signed APK + AAB) |
+| SIP / Media | PJSIP 2.5 (`pjsua2`) |
+| Persistence | Room + DataStore + Android Keystore (AES-256-GCM) |
+| Calls on Android | Telecom `ConnectionService` (SIP) + `InCallService` (SIM) |
+| Background & Scheduling | Foreground `SipService`, `WorkManager`, `AlarmManager` |
+| Push / Cloud Dependencies | None (direct SIP registration; zero Firebase/FCM or Google Play Services) |
+| CI / Releases | GitHub Actions (unit tests + signed universal APK) |
+
+## 🔒 Privacy & Security
+
+DialDuo is local-first by design: no developer servers, no analytics, no ad SDKs, no Firebase/FCM push relays, and no Google Play Services. Read the full [Privacy Policy](privacy_policy.md).
 
 ## 🤝 Open Source & Support
 
-IPDial is an open-source project. If you find it useful, please **star the repository** — it helps others discover the project.
+DialDuo is an open-source project. If you find it useful, please **star the repository** — it helps others discover the project.
 
 - ⭐ [Star this repo](https://github.com/nazimunaeem/IPDial/stargazers)
 - 🐛 [Report a bug or request a feature](https://github.com/nazimunaeem/IPDial/issues)
@@ -79,7 +84,7 @@ IPDial is an open-source project. If you find it useful, please **star the repos
 
 ---
 
-## 👨&zwj;💻 Developer Information
+## 👨‍💻 Developer Information
 
 **NAZIM U. NAEEM**
 
@@ -104,12 +109,12 @@ no audio.
 
 - Sign up at [metered.ca](https://www.metered.ca/) and copy the TURN
   **username** and **password** from the dashboard.
-- In IPDial → **Settings** → **Network** → **NAT Traversal / TURN**:
+- In DialDuo → **Settings** → **Network** → **NAT Traversal / TURN**:
   - **TURN server** can be set to `staticauth.openrelay.metered.ca:80` (or your own coturn host).
   - Paste your **TURN username** and **TURN password** from the dashboard.
   - Leave username/password blank to skip ICE + TURN entirely (the default for
     accounts that already work fine).
-- When a TURN server and username are configured, IPDial automatically enables
+- When a TURN server and username are configured, DialDuo automatically enables
   ICE + TURN across all accounts; only calls that **need** the relay consume
   quota — direct calls connect peer-to-peer. If the 20 GB/month is exhausted,
   only the harder-NAT subset of calls degrades until the monthly reset; direct
