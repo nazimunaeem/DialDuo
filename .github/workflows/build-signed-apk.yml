@@ -43,8 +43,9 @@ jobs:
 
       - name: Accept Android SDK licenses
         run: |
-          SDK_DIR="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
           echo "ANDROID_HOME=${SDK_DIR}" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=${SDK_DIR}" >> "$GITHUB_ENV"
           mkdir -p "${SDK_DIR}/licenses"
           for hash in \
             24333f8a63b6825ea9c5514f83c2829b004d1fee \
@@ -57,9 +58,6 @@ jobs:
             504667f4c0de7af1a06de9f4b1727b84351f2910; do
             grep -qxF "$hash" "${SDK_DIR}/licenses/android-sdk-preview-license" 2>/dev/null || echo "$hash" >> "${SDK_DIR}/licenses/android-sdk-preview-license"
           done
-
-      - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v4
 
       - name: Read version from app/build.gradle
         id: version
@@ -74,22 +72,22 @@ jobs:
           echo "code=$CODE" >> "$GITHUB_OUTPUT"
           echo "Building DialDuo $VERSION (build $CODE)"
 
-      # gradle.properties is gitignored, so CI recreates the flags the build needs.
       - name: Configure Gradle for CI
         run: |
           {
-            echo "android.useAndroidX=true"
-            echo "android.nonTransitiveRClass=true"
-            echo "android.uniquePackageNames=false"
-            echo "android.r8.strictFullModeForKeepRules=false"
-            echo "android.r8.optimizedResourceShrinking=true"
-            echo "android.disallowKotlinSourceSets=false"
-            echo "org.gradle.jvmargs=-Xmx3072m -XX:+UseG1GC"
-            echo "kotlin.daemon.jvmargs=-Xmx1536m -XX:+UseG1GC"
+            echo "org.gradle.jvmargs=-Xmx3072m -XX:MaxMetaspaceSize=512m -XX:+UseG1GC -Dfile.encoding=UTF-8"
+            echo "org.gradle.parallel=true"
+            echo "org.gradle.caching=true"
             echo "org.gradle.workers.max=2"
             echo "org.gradle.daemon=false"
+            echo "kotlin.daemon.jvmargs=-Xmx1536m -XX:MaxMetaspaceSize=512m -XX:+UseG1GC"
+            echo "kotlin.code.style=official"
+            echo "android.useAndroidX=true"
           } > gradle.properties
           chmod +x gradlew
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
 
       - name: Validate & decode signing secrets
         env:
@@ -126,22 +124,17 @@ jobs:
           VERSION="${{ steps.version.outputs.version }}"
           CODE="${{ steps.version.outputs.code }}"
           CLEAN_TRUECALLER_SECRET="$(printf '%s' "$TRUECALLER_CLIENT_SECRET" | tr -d '\r\n' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
-          rm -f .env
-          if [ -n "$CLEAN_TRUECALLER_SECRET" ]; then
-            printf 'TRUECALLER_CLIENT_SECRET=%s\n' "$CLEAN_TRUECALLER_SECRET" > .env
-          fi
           mkdir -p dist
           APK=app/build/outputs/apk/release/app-release.apk
 
           APK_OUT="DialDuo-v${VERSION}-b${CODE}-signed.apk"
-          ./gradlew :app:assembleRelease --stacktrace
+          TRUECALLER_CLIENT_SECRET="$CLEAN_TRUECALLER_SECRET" ./gradlew :app:assembleRelease --stacktrace
           test -f "$APK" || { echo "::error::$APK was not generated"; exit 1; }
           APKSIGNER=$(find "${ANDROID_HOME}/build-tools" -name apksigner \( -type f -o -type l \) | sort -V | tail -1)
           test -n "$APKSIGNER" || { echo "::error::apksigner not found under ${ANDROID_HOME}/build-tools"; exit 1; }
           "$APKSIGNER" verify --verbose --print-certs "$APK"
           cp "$APK" "dist/${APK_OUT}"
 
-          rm -f .env
           ls -lh dist
           {
             echo "### Signed Release APK Exported"
@@ -152,7 +145,7 @@ jobs:
 
       - name: Clean up temporary secrets
         if: always()
-        run: rm -f "$RUNNER_TEMP/dialduo-release.jks" .env
+        run: rm -f "$RUNNER_TEMP/dialduo-release.jks"
 
       - name: Upload signed APK
         uses: actions/upload-artifact@v4

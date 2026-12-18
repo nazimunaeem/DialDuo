@@ -15,8 +15,8 @@ You only need to set up the signing secrets **once** per repository.
 | `KEYSTORE_BASE64` | Your release keystore (`.jks`), encoded as one base64 line |
 | `STORE_PASSWORD`  | The keystore password                                      |
 | `KEY_ALIAS`            | The signing key alias                                           |
-| `KEY_PASSWORD`         | The signing key password                                        |
-| `GOOGLE_SERVICES_JSON` | Full JSON contents of `app/google-services.json` (Firebase/FCM) |
+| `KEY_PASSWORD`             | The signing key password                                               |
+| `TRUECALLER_CLIENT_SECRET` | *(Optional)* Truecaller client secret for TrueName caller ID lookup    |
 
 The last three are the values already in your local `keystore.properties`
 (that file is gitignored and is **never** uploaded — CI receives them as secrets):
@@ -103,7 +103,6 @@ gh secret set KEYSTORE_BASE64 --body "$(base64 -i /path/to/ipdial.jks | tr -d '\
 gh secret set STORE_PASSWORD
 gh secret set KEY_ALIAS
 gh secret set KEY_PASSWORD
-gh secret set GOOGLE_SERVICES_JSON < app/google-services.json
 
 # Confirm
 gh secret list
@@ -188,6 +187,5 @@ Without those variables the build falls back to `keystore.properties`.
 | `Keystore was tampered with, or password was incorrect` | `STORE_PASSWORD` is wrong (keystore password, not key password). |
 | `Cannot recover key` | `KEY_PASSWORD` is wrong, or `KEY_ALIAS` does not exist in that keystore. List aliases with `keytool -list -keystore ipdial.jks`. |
 | `Tag v2.0.0 does not match app version v1.2.2` | Bump `versionName`, commit, or push the matching tag. |
-| Build passes locally but fails in CI | CI recreates the gitignored `gradle.properties`; if you add new required Gradle flags, add them to the workflow's **Configure Gradle for CI** step. |
-| `File google-services.json is missing` | `app/google-services.json` is gitignored — add its contents as the `GOOGLE_SERVICES_JSON` repository secret (or `GOOGLE_SERVICES_JSON_BASE64`). |
+| Build passes locally but fails in CI | CI writes `gradle.properties` flags cleanly for the runner; if you add new required Gradle flags, add them to the workflow's **Configure Gradle for CI** step. |
 | `apksigner verify` fails | The keystore decoding step or passwords are wrong; check the build log around the signing config. |

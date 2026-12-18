@@ -111,8 +111,9 @@ jobs:
       - name: Accept Android SDK licenses
         if: steps.gate.outputs.should_release == 'true'
         run: |
-          SDK_DIR="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
           echo "ANDROID_HOME=${SDK_DIR}" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=${SDK_DIR}" >> "$GITHUB_ENV"
           mkdir -p "${SDK_DIR}/licenses"
           for hash in \
             24333f8a63b6825ea9c5514f83c2829b004d1fee \
@@ -126,27 +127,24 @@ jobs:
             grep -qxF "$hash" "${SDK_DIR}/licenses/android-sdk-preview-license" 2>/dev/null || echo "$hash" >> "${SDK_DIR}/licenses/android-sdk-preview-license"
           done
 
-      - name: Set up Gradle
-        if: steps.gate.outputs.should_release == 'true'
-        uses: gradle/actions/setup-gradle@v4
-
-      # gradle.properties is gitignored, so CI recreates the flags the build needs.
       - name: Configure Gradle for CI
         if: steps.gate.outputs.should_release == 'true'
         run: |
           {
-            echo "android.useAndroidX=true"
-            echo "android.nonTransitiveRClass=true"
-            echo "android.uniquePackageNames=false"
-            echo "android.r8.strictFullModeForKeepRules=false"
-            echo "android.r8.optimizedResourceShrinking=true"
-            echo "android.disallowKotlinSourceSets=false"
-            echo "org.gradle.jvmargs=-Xmx3072m -XX:+UseG1GC"
-            echo "kotlin.daemon.jvmargs=-Xmx1536m -XX:+UseG1GC"
+            echo "org.gradle.jvmargs=-Xmx3072m -XX:MaxMetaspaceSize=512m -XX:+UseG1GC -Dfile.encoding=UTF-8"
+            echo "org.gradle.parallel=true"
+            echo "org.gradle.caching=true"
             echo "org.gradle.workers.max=2"
             echo "org.gradle.daemon=false"
+            echo "kotlin.daemon.jvmargs=-Xmx1536m -XX:MaxMetaspaceSize=512m -XX:+UseG1GC"
+            echo "kotlin.code.style=official"
+            echo "android.useAndroidX=true"
           } > gradle.properties
           chmod +x gradlew
+
+      - name: Set up Gradle
+        if: steps.gate.outputs.should_release == 'true'
+        uses: gradle/actions/setup-gradle@v4
 
       - name: Validate & decode signing secrets
         if: steps.gate.outputs.should_release == 'true'
@@ -184,13 +182,9 @@ jobs:
         run: |
           VERSION="${{ steps.version.outputs.version }}"
           CLEAN_TRUECALLER_SECRET="$(printf '%s' "$TRUECALLER_CLIENT_SECRET" | tr -d '\r\n' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
-          rm -f .env
-          if [ -n "$CLEAN_TRUECALLER_SECRET" ]; then
-            printf 'TRUECALLER_CLIENT_SECRET=%s\n' "$CLEAN_TRUECALLER_SECRET" > .env
-          fi
           mkdir -p dist
 
-          ./gradlew :app:assembleRelease --stacktrace
+          TRUECALLER_CLIENT_SECRET="$CLEAN_TRUECALLER_SECRET" ./gradlew :app:assembleRelease --stacktrace
           APK=app/build/outputs/apk/release/app-release.apk
           test -f "$APK" || { echo "::error::$APK was not generated"; exit 1; }
           APKSIGNER=$(find "${ANDROID_HOME}/build-tools" -name apksigner \( -type f -o -type l \) | sort -V | tail -1)
@@ -198,7 +192,6 @@ jobs:
           "$APKSIGNER" verify --verbose --print-certs "$APK"
           cp "$APK" "dist/DialDuo-v${VERSION}.apk"
 
-          rm -f .env
           ls -lh dist
 
       - name: Generate release notes
@@ -250,7 +243,7 @@ jobs:
 
       - name: Clean up temporary secrets
         if: always()
-        run: rm -f "$RUNNER_TEMP/dialduo-release.jks" .env
+        run: rm -f "$RUNNER_TEMP/dialduo-release.jks"
 
       - name: Upload release artifacts
         if: steps.gate.outputs.should_release == 'true'
@@ -280,9 +273,9 @@ jobs:
           target_commitish: ${{ github.sha }}
           name: DialDuo v${{ needs.build.outputs.version }} (build ${{ needs.build.outputs.code }})
           body_path: dist/release-notes.md
-          generate_release_notes: true
-          draft: ${{ inputs.draft || false }}
-          prerelease: ${{ inputs.prerelease || false }}
+          generate_release_notes: false
+          draft: ${{ inputs.draft == true }}
+          prerelease: ${{ inputs.prerelease == true }}
           fail_on_unmatched_files: true
           files: |
             dist/DialDuo-v${{ needs.build.outputs.version }}.apk

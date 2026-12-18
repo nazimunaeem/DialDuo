@@ -2,7 +2,6 @@ plugins {
     id 'com.android.application'
     id 'org.jetbrains.kotlin.plugin.compose'
     id 'com.google.devtools.ksp'
-    id 'com.google.android.libraries.mapsplatform.secrets-gradle-plugin'
 }
 
 android {
@@ -19,6 +18,24 @@ android {
             useSupportLibrary true
         }
         resConfigs "en"
+
+        def envProperties = new Properties()
+        def envExampleFile = rootProject.file(".env.example")
+        if (envExampleFile.exists()) {
+            envExampleFile.withInputStream { envProperties.load(it) }
+        }
+        def envFile = rootProject.file(".env")
+        if (envFile.exists()) {
+            envFile.withInputStream { envProperties.load(it) }
+        }
+        def truecallerSecret = [
+            System.getenv("TRUECALLER_CLIENT_SECRET"),
+            envProperties.getProperty("TRUECALLER_CLIENT_SECRET")
+        ].find { it != null && !it.trim().isEmpty() }?.trim() ?: ""
+        def escapedTruecallerSecret = truecallerSecret
+            .replace("\\", "\\\\")
+            .replace("\"", "\\\"")
+        buildConfigField "String", "TRUECALLER_CLIENT_SECRET", "\"${escapedTruecallerSecret}\""
     }
 
     def keystorePropertiesFile = rootProject.file("keystore.properties")
@@ -122,11 +139,6 @@ kotlin {
             "-opt-in=androidx.compose.ui.ExperimentalComposeUiApi"
         ])
     }
-}
-
-secrets {
-    propertiesFileName = ".env"
-    defaultPropertiesFileName = ".env.example"
 }
 
 dependencies {

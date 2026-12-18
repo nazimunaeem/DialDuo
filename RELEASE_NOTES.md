@@ -5,7 +5,7 @@
 ### Highlights
 - **SIP Connectivity & Server-Down Recovery**: Fixed SIP registration stalls and socket leaks across internet drops, Wi-Fi ↔ Mobile Data handovers (including mid-call switches), unexpected TCP/TLS disconnects, DNS lookup stalls, and temporary server outages with clearer status messages and non-destructive retry backoff.
 - **SIP Engine Concurrency & Reliability**: Fixed "SIP engine busy" contention during call setup, audio routing, and concurrent account updates so dialing and registration recovery remain responsive.
-- **Push Notifications & Privacy Polish**: Hid raw device push tokens in Account settings while retaining push call wakeups and improving Gradle/CI build reliability.
+- **Privacy & Dependency Cleanup**: Removed Firebase/FCM push notification dependencies and unnecessary Google build plugins for a leaner local-first build, and fixed Gradle/CI release workflows.
 
 ## v2.1.3
 
