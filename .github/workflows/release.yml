@@ -126,17 +126,19 @@ jobs:
             504667f4c0de7af1a06de9f4b1727b84351f2910; do
             grep -qxF "$hash" "${SDK_DIR}/licenses/android-sdk-preview-license" 2>/dev/null || echo "$hash" >> "${SDK_DIR}/licenses/android-sdk-preview-license"
           done
+          if [ -x "${SDK_DIR}/cmdline-tools/latest/bin/sdkmanager" ]; then
+            yes | "${SDK_DIR}/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null 2>&1 || true
+          fi
 
       - name: Configure Gradle for CI
         if: steps.gate.outputs.should_release == 'true'
         run: |
           {
-            echo "org.gradle.jvmargs=-Xmx3072m -XX:MaxMetaspaceSize=512m -XX:+UseG1GC -Dfile.encoding=UTF-8"
-            echo "org.gradle.parallel=true"
-            echo "org.gradle.caching=true"
+            echo "org.gradle.jvmargs=-Xmx2048m -XX:MaxMetaspaceSize=512m -XX:+UseG1GC -Dfile.encoding=UTF-8"
+            echo "org.gradle.parallel=false"
             echo "org.gradle.workers.max=2"
             echo "org.gradle.daemon=false"
-            echo "kotlin.daemon.jvmargs=-Xmx1536m -XX:MaxMetaspaceSize=512m -XX:+UseG1GC"
+            echo "kotlin.daemon.jvmargs=-Xmx1536m -XX:+UseG1GC"
             echo "kotlin.code.style=official"
             echo "android.useAndroidX=true"
           } > gradle.properties
@@ -166,6 +168,10 @@ jobs:
           done
           printf '%s' "$KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > "$RUNNER_TEMP/dialduo-release.jks"
           test -s "$RUNNER_TEMP/dialduo-release.jks" || { echo "::error::Decoded keystore is empty — verify KEYSTORE_BASE64 is valid base64."; exit 1; }
+          if ! keytool -list -keystore "$RUNNER_TEMP/dialduo-release.jks" -storepass "$STORE_PASSWORD" -alias "$KEY_ALIAS" >/dev/null 2>&1; then
+            echo "::error::Failed to open keystore or find alias '$KEY_ALIAS'. Verify KEYSTORE_BASE64, STORE_PASSWORD, and KEY_ALIAS."
+            exit 1
+          fi
 
       - name: Run unit tests
         if: steps.gate.outputs.should_release == 'true'
@@ -187,8 +193,8 @@ jobs:
           TRUECALLER_CLIENT_SECRET="$CLEAN_TRUECALLER_SECRET" ./gradlew :app:assembleRelease --stacktrace
           APK=app/build/outputs/apk/release/app-release.apk
           test -f "$APK" || { echo "::error::$APK was not generated"; exit 1; }
-          APKSIGNER=$(find "${ANDROID_HOME}/build-tools" -name apksigner \( -type f -o -type l \) | sort -V | tail -1)
-          test -n "$APKSIGNER" || { echo "::error::apksigner not found under ${ANDROID_HOME}/build-tools"; exit 1; }
+          APKSIGNER=$(find "${ANDROID_HOME}/build-tools" -maxdepth 2 -name apksigner \( -type f -o -type l \) 2>/dev/null | sort -V | tail -1)
+          test -n "$APKSIGNER" && test -x "$APKSIGNER" || { echo "::error::apksigner not found or not executable under ${ANDROID_HOME}/build-tools"; exit 1; }
           "$APKSIGNER" verify --verbose --print-certs "$APK"
           cp "$APK" "dist/DialDuo-v${VERSION}.apk"
 

@@ -33,9 +33,11 @@ android {
             envProperties.getProperty("TRUECALLER_CLIENT_SECRET")
         ].find { it != null && !it.trim().isEmpty() }?.trim() ?: ""
         def escapedTruecallerSecret = truecallerSecret
+            .replace("\r", "")
+            .replace("\n", "")
             .replace("\\", "\\\\")
             .replace("\"", "\\\"")
-        buildConfigField "String", "TRUECALLER_CLIENT_SECRET", "\"${escapedTruecallerSecret}\""
+        buildConfigField "String", "TRUECALLER_CLIENT_SECRET", '"' + escapedTruecallerSecret + '"'
     }
 
     def keystorePropertiesFile = rootProject.file("keystore.properties")
