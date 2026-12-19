@@ -23,7 +23,6 @@ class DriveBackupSerializationTest {
         val settings = JsonObject().apply {
             addProperty("themeMode", "Dark")
             addProperty("turnPassword", "turnSecret!")
-            addProperty("notifyBackOnlineEnabled", true)
         }
         val accounts = listOf(
             SipAccount(

@@ -118,7 +118,6 @@ class AccountRepository(private val context: Context) {
     private val backupLastAtMsKey = androidx.datastore.preferences.core.longPreferencesKey("backup_last_at_ms")
     private val backupLastStatusKey = stringPreferencesKey("backup_last_status")
     private val backupLastDestinationKey = stringPreferencesKey("backup_last_destination")
-    private val notifyBackOnlineKey = booleanPreferencesKey("notify_back_online_enabled")
 
     private val myBlMsisdnKey = stringPreferencesKey("mybl_msisdn")
     private val myBlAccessTokenKey = stringPreferencesKey("mybl_access_token")
@@ -330,7 +329,6 @@ class AccountRepository(private val context: Context) {
     }
     val groupSubsequentCalls: Flow<Boolean> = context.dataStore.data.map { it[groupSubsequentCallsKey] ?: true }
     val disableProximitySensor: Flow<Boolean> = context.dataStore.data.map { it[disableProximityKey] ?: false }
-    val notifyBackOnlineEnabled: Flow<Boolean> = context.dataStore.data.map { it[notifyBackOnlineKey] ?: true }
 
     val backupSettings: Flow<BackupSettings> = context.dataStore.data.map { prefs ->
         BackupSettings(
@@ -903,7 +901,6 @@ class AccountRepository(private val context: Context) {
     }
     suspend fun setGroupSubsequentCalls(enabled: Boolean) = context.dataStore.edit { it[groupSubsequentCallsKey] = enabled }
     suspend fun setDisableProximitySensor(disabled: Boolean) = context.dataStore.edit { it[disableProximityKey] = disabled }
-    suspend fun setNotifyBackOnlineEnabled(enabled: Boolean) = context.dataStore.edit { it[notifyBackOnlineKey] = enabled }
     suspend fun setBalanceSupportBannerDismissed(dismissed: Boolean) {
         mirrorBooleanSync("balance_support_banner_dismissed", dismissed)
         context.dataStore.edit { it[balanceSupportBannerDismissedKey] = dismissed }
@@ -931,7 +928,6 @@ class AccountRepository(private val context: Context) {
             prefs.remove(inCallStyleKey)
             prefs.remove(defaultDomainKey)
             prefs.remove(dialpadSheetTransparencyKey)
-            prefs.remove(notifyBackOnlineKey)
         }
     }
 
@@ -1045,7 +1041,6 @@ class AccountRepository(private val context: Context) {
             prefs[dialpadSheetTransparencyKey]?.let { addProperty("dialpadSheetTransparency", it.coerceIn(0f, 1f)) }
             addProperty("groupSubsequentCalls", prefs[groupSubsequentCallsKey] ?: true)
             addProperty("disableProximitySensor", prefs[disableProximityKey] ?: false)
-            addProperty("notifyBackOnlineEnabled", prefs[notifyBackOnlineKey] ?: true)
             prefs[headerBalanceSelectionsKey]?.let { addProperty("headerBalanceSelectionsJson", it) }
             addProperty("headerBalanceCustomized", prefs[headerBalanceCustomizedKey] ?: false)
             prefs[ringtoneKey]?.let { addProperty("globalRingtone", it) }
@@ -1138,7 +1133,6 @@ class AccountRepository(private val context: Context) {
             }
             if (json.has("groupSubsequentCalls")) prefs[groupSubsequentCallsKey] = bool("groupSubsequentCalls", true)
             if (json.has("disableProximitySensor")) prefs[disableProximityKey] = bool("disableProximitySensor", false)
-            if (json.has("notifyBackOnlineEnabled")) prefs[notifyBackOnlineKey] = bool("notifyBackOnlineEnabled", true)
             if (json.has("headerBalanceSelectionsJson")) {
                 val rawJson = str("headerBalanceSelectionsJson")
                 if (rawJson.isNotBlank()) prefs[headerBalanceSelectionsKey] = rawJson

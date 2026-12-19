@@ -328,9 +328,6 @@ class SipViewModel @JvmOverloads constructor(
     val backupSettings: StateFlow<BackupSettings> = repo.backupSettings
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), BackupSettings())
 
-    val notifyBackOnlineEnabled: StateFlow<Boolean> = repo.notifyBackOnlineEnabled
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), true)
-
     val scheduledCalls: StateFlow<List<ScheduledCall>> = scheduledCallRepo.scheduledCalls
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
@@ -1042,7 +1039,6 @@ class SipViewModel @JvmOverloads constructor(
     }
     fun setGroupSubsequentCalls(enabled: Boolean) = viewModelScope.launch { repo.setGroupSubsequentCalls(enabled) }
     fun setDisableProximitySensor(disabled: Boolean) = viewModelScope.launch { repo.setDisableProximitySensor(disabled) }
-    fun setNotifyBackOnlineEnabled(enabled: Boolean) = viewModelScope.launch { repo.setNotifyBackOnlineEnabled(enabled) }
     
     fun setFontSize(context: Context, multiplier: Float) = viewModelScope.launch { repo.setFontSizeMultiplier(multiplier) }
     fun setAppIcon(context: Context, alias: String) = viewModelScope.launch { repo.setAppIconAlias(alias) }
@@ -4333,8 +4329,16 @@ internal fun mergeCallLogEntries(
     for (deviceEntry in deviceEntries) {
         val matchIdx = merged.indexOfFirst { appEntry -> isSameCallLogEvent(appEntry, deviceEntry) }
         if (matchIdx >= 0) {
-            if (deviceEntry.isHdAudio && !merged[matchIdx].isHdAudio) {
-                merged[matchIdx] = merged[matchIdx].copy(isHdAudio = true)
+            val current = merged[matchIdx]
+            val shouldUpdateHd = deviceEntry.isHdAudio && !current.isHdAudio
+            val shouldUpdateFwd = deviceEntry.isForwarded && !current.isForwarded
+            val shouldUpdateFwdNum = deviceEntry.forwardedNumber.isNotBlank() && current.forwardedNumber.isBlank()
+            if (shouldUpdateHd || shouldUpdateFwd || shouldUpdateFwdNum) {
+                merged[matchIdx] = current.copy(
+                    isHdAudio = current.isHdAudio || deviceEntry.isHdAudio,
+                    isForwarded = current.isForwarded || deviceEntry.isForwarded,
+                    forwardedNumber = current.forwardedNumber.ifBlank { deviceEntry.forwardedNumber }
+                )
             }
         } else if (seenIds.add(deviceEntry.id)) {
             merged.add(deviceEntry)

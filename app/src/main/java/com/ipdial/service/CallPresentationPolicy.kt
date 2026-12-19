@@ -86,11 +86,13 @@ object CallPresentationPolicy {
         }
 
         val simLabel = if (isSimCall) session.lineLabel.trim() else ""
-        val secondaryLine = when {
-            simLabel.isNotBlank() && session.state == CallState.CONFIRMED && !session.isOnHold -> simLabel
-            simLabel.isNotBlank() -> "$simLabel · $statusText"
-            else -> statusText
-        }
+        val forwardedLabel = if (isSimCall && session.isForwarded) "Forwarded" else ""
+        val showStatus = !(simLabel.isNotBlank() && session.state == CallState.CONFIRMED && !session.isOnHold)
+        val secondaryLine = buildList {
+            if (simLabel.isNotBlank()) add(simLabel)
+            if (forwardedLabel.isNotBlank()) add(forwardedLabel)
+            if (showStatus) add(statusText)
+        }.joinToString(" · ").ifBlank { statusText }
         return OngoingNotificationText(
             callerTitle = callerTitle,
             secondaryLine = secondaryLine
@@ -106,11 +108,12 @@ object CallPresentationPolicy {
             session.remoteUri.removePrefix("sip:").substringBefore("@")
         }.ifBlank { "Unknown" }
         val simLabel = if (isSimCall) session.lineLabel.trim() else ""
-        val secondaryLine = if (simLabel.isNotBlank()) {
-            "$simLabel · Incoming Call"
-        } else {
-            "Incoming Call"
-        }
+        val forwardedLabel = if (isSimCall && session.isForwarded) "Forwarded" else ""
+        val secondaryLine = buildList {
+            if (simLabel.isNotBlank()) add(simLabel)
+            if (forwardedLabel.isNotBlank()) add(forwardedLabel)
+            add("Incoming Call")
+        }.joinToString(" · ")
         return OngoingNotificationText(
             callerTitle = callerTitle,
             secondaryLine = secondaryLine

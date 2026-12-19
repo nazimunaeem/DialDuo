@@ -624,6 +624,21 @@ class SipCallDelegate(
         }
     }
 
+    override fun onCallSdpCreated(prm: OnCallSdpCreatedParam) {
+        if (hasScheduledNativeDelete() || SipEngine.endpoint == null) return
+        try {
+            val callId = try { getId() } catch (_: Throwable) { -1 }
+            val localSummary = SipRegistrationPolicy.summarizeSdpAddressLines(
+                try { prm.sdp?.wholeSdp } catch (_: Throwable) { null }
+            )
+            val remoteSummary = SipRegistrationPolicy.summarizeSdpAddressLines(
+                try { prm.remSdp?.wholeSdp } catch (_: Throwable) { null }
+            )
+            log("SDP callId=$callId local=[$localSummary] remote=[$remoteSummary]", false)
+        } catch (_: Throwable) {
+        }
+    }
+
     override fun onInstantMessage(prm: OnInstantMessageParam) {
         if (hasScheduledNativeDelete() || SipEngine.endpoint == null) return
         try {

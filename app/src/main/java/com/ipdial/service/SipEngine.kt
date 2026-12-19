@@ -1300,6 +1300,8 @@ object SipEngine {
                 retryAttempt = retryAttempt
             )
 
+            var usingIpv6Transport = false
+            var enableMediaIpv6 = false
             val acfg = AccountConfig().apply {
                 idUri = "sip:$cleanUsername@$uriDomain"
 
@@ -1352,11 +1354,19 @@ object SipEngine {
                     sipConfig.transportId = chosenTpId
                 }
 
+                usingIpv6Transport = chosenTpId != -1 &&
+                    chosenTpId == transportManager.getTransportId(account.transport, ipv6 = true)
+                enableMediaIpv6 = SipRegistrationPolicy.shouldEnableMediaIpv6(usingIpv6Transport)
                 mediaConfig.apply {
                     srtpUse = if (account.transport == Transport.TLS)
                         pjmedia_srtp_use.PJMEDIA_SRTP_OPTIONAL
                     else
                         pjmedia_srtp_use.PJMEDIA_SRTP_DISABLED
+                    ipv6Use = if (enableMediaIpv6) {
+                        pjsua_ipv6_use.PJSUA_IPV6_ENABLED
+                    } else {
+                        pjsua_ipv6_use.PJSUA_IPV6_DISABLED
+                    }
                 }
 
                 natConfig.apply {
@@ -1421,7 +1431,7 @@ object SipEngine {
 
                 pjAcc.create(acfg)
                 accountMap[account.id] = pjAcc
-                log("Account added successfully: ${account.id} (${account.username}, ipv6=$preferIpv6)")
+                log("Account added successfully: ${account.id} (${account.username}, ipv6=$preferIpv6, tpIpv6=$usingIpv6Transport, mediaIpv6=$enableMediaIpv6)")
 
                 currentEcEnabled = account.ecEnabled
                 currentNsEnabled = account.nsEnabled

@@ -304,8 +304,6 @@ class SipService : Service() {
     }
     @Volatile private var isExplicitStop = false
     @Volatile private var lastKeepAliveRefreshAtMs = 0L
-    private val onlineNotificationPolicy = SipOnlineNotificationPolicy()
-    private var backOnlineWaitJob: kotlinx.coroutines.Job? = null
 
     private lateinit var wakeLockManager: SipWakeLockManager
     private lateinit var ringtonePlayer: SipRingtonePlayer
@@ -730,7 +728,6 @@ class SipService : Service() {
         lastTransportSignature = initialSnap?.transportSignature
         transportDirty = false
         if (!initiallyConnected) {
-            onlineNotificationPolicy.onConnectivityChanged(isOnline = false, nowMs = System.currentTimeMillis())
             scope.launch(Dispatchers.IO) {
                 repo.accounts.first().filter { it.isEnabled }.forEach {
                     repo.updateRegStatus(it.id, RegStatus.ERROR, "Offline (no internet)")
@@ -767,12 +764,9 @@ class SipService : Service() {
                     if (!isExecutingNetworkRecovery) {
                         networkChangeJob?.cancel()
                     }
-                    backOnlineWaitJob?.cancel()
                     pendingNetworkKey = null
                     firstPendingTriggerAtMs = 0L
                     setConnectedState(false)
-                    onlineNotificationPolicy.onConnectivityChanged(isOnline = false, nowMs = System.currentTimeMillis())
-                    cancelBackOnlineNotification(this@SipService)
                     // Keep lastTransportSignature intact and mark transports dirty so when
                     // cellular SIM data connects after an offline gap, PJSIP sockets/transports
                     // are guaranteed to be closed and recreated on the new network.
@@ -853,7 +847,6 @@ class SipService : Service() {
                 val online = isNetworkAvailable(cm)
                 setConnectedState(online)
                 if (!online || activeNet == null) return@launch
-                onlineNotificationPolicy.onConnectivityChanged(isOnline = true, nowMs = System.currentTimeMillis())
 
                 // Pre-warm DNS outside registrationMutex/PjsipThread so bionic getaddrinfo()
                 // does not block PjsipThread across Wi-Fi <-> Mobile Data handovers.
@@ -1032,7 +1025,6 @@ class SipService : Service() {
                         }
                     }
                 }
-                evaluateAndNotifyBackOnline()
 
                 val latestSnap = buildNetworkSnapshot(cm, cm.activeNetwork)
                 val queued = hasQueuedNetworkTransition
@@ -1052,49 +1044,6 @@ class SipService : Service() {
                 val target = queuedNetworkRef ?: cm.activeNetwork
                 queuedNetworkRef = null
                 scheduleNetworkRecovery(cm, target)
-            }
-        }
-    }
-
-    private suspend fun evaluateAndNotifyBackOnline() {
-        val notifyEnabled = runCatching { repo.notifyBackOnlineEnabled.first() }.getOrDefault(true)
-        val freshAccounts = runCatching { repo.accounts.first() }.getOrDefault(emptyList())
-        val enabledAccounts = freshAccounts.filter { it.isEnabled }
-        val registeredLabels = enabledAccounts
-            .filter { it.regStatus == RegStatus.REGISTERED }
-            .map { it.label.ifBlank { it.displayName.ifBlank { it.username } } }
-        when (onlineNotificationPolicy.evaluateConnectedAction(
-            hasEnabledSipAccounts = enabledAccounts.isNotEmpty(),
-            hasAnyRegisteredAccount = registeredLabels.isNotEmpty(),
-            notifyEnabled = notifyEnabled
-        )) {
-            SipOnlineNotificationPolicy.OnlineTriggerAction.NONE -> Unit
-            SipOnlineNotificationPolicy.OnlineTriggerAction.NOTIFY_NOW -> {
-                backOnlineWaitJob?.cancel()
-                val (title, body) = SipOnlineNotificationPolicy.formatBackOnlineMessage(
-                    registeredAccountLabels = registeredLabels,
-                    hasEnabledSipAccounts = enabledAccounts.isNotEmpty()
-                )
-                showBackOnlineNotification(this@SipService, title, body)
-            }
-            SipOnlineNotificationPolicy.OnlineTriggerAction.WAIT_FOR_SIP_REGISTRATION -> {
-                backOnlineWaitJob?.cancel()
-                backOnlineWaitJob = scope.launch(Dispatchers.IO) {
-                    delay(SipOnlineNotificationPolicy.WAIT_FOR_SIP_REGISTRATION_MS)
-                    val stillNotify = runCatching { repo.notifyBackOnlineEnabled.first() }.getOrDefault(true)
-                    if (isConnected && onlineNotificationPolicy.onSipWaitTimeout(stillNotify)) {
-                        val currentAccounts = runCatching { repo.accounts.first() }.getOrDefault(emptyList())
-                        val currentEnabled = currentAccounts.filter { it.isEnabled }
-                        val currentRegLabels = currentEnabled
-                            .filter { it.regStatus == RegStatus.REGISTERED }
-                            .map { it.label.ifBlank { it.displayName.ifBlank { it.username } } }
-                        val (title, body) = SipOnlineNotificationPolicy.formatBackOnlineMessage(
-                            registeredAccountLabels = currentRegLabels,
-                            hasEnabledSipAccounts = currentEnabled.isNotEmpty()
-                        )
-                        showBackOnlineNotification(this@SipService, title, body)
-                    }
-                }
             }
         }
     }
@@ -1373,19 +1322,6 @@ class SipService : Service() {
                 lastRegSuccessOrRefreshMs[accountId] = System.currentTimeMillis()
                 if (authFailedAccounts.remove(accountId)) {
                     Log.i("SipService", "Account $accountId re-registered, removed from auth-failed watchlist")
-                }
-                val notifyEnabled = runCatching { repo.notifyBackOnlineEnabled.first() }.getOrDefault(true)
-                if (onlineNotificationPolicy.onSipAccountRegistered(notifyEnabled)) {
-                    backOnlineWaitJob?.cancel()
-                    val freshAccounts = runCatching { repo.accounts.first() }.getOrDefault(emptyList())
-                    val registeredLabels = freshAccounts
-                        .filter { it.isEnabled && (it.id == accountId || it.regStatus == RegStatus.REGISTERED) }
-                        .map { it.label.ifBlank { it.displayName.ifBlank { it.username } } }
-                    val (title, body) = SipOnlineNotificationPolicy.formatBackOnlineMessage(
-                        registeredAccountLabels = registeredLabels,
-                        hasEnabledSipAccounts = true
-                    )
-                    showBackOnlineNotification(this@SipService, title, body)
                 }
             }
             effectiveStatus == RegStatus.REGISTERING -> {
@@ -2584,7 +2520,6 @@ class SipService : Service() {
             defaultNetworkCallback = null
         }
         stopCallWakeLockRenewal()
-        backOnlineWaitJob?.cancel()
         networkChangeJob?.cancel()
         retryJobs.values.forEach { it.cancel() }
         retryJobs.clear()

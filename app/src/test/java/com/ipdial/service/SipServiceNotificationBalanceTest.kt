@@ -150,9 +150,9 @@ class SipServiceNotificationBalanceTest {
             ),
             isConnected = true
         )
-        assertEquals("AmarIP: Online", singleOnline.collapsedText)
-        assertEquals("AmarIP: Online", singleOnline.headerBadge)
-        assertEquals(listOf("SIP: AmarIP — Online"), singleOnline.expandedLines)
+        assertEquals("🟢 AmarIP: Online", singleOnline.collapsedText)
+        assertEquals("🟢 AmarIP: Online", singleOnline.headerBadge)
+        assertEquals(listOf("🟢 AmarIP — Online"), singleOnline.expandedLines)
 
         val singleOffline = buildServiceNotificationRegistrationSummary(
             listOf(
@@ -168,8 +168,9 @@ class SipServiceNotificationBalanceTest {
             ),
             isConnected = false
         )
-        assertEquals("Offline • No internet", singleOffline.collapsedText)
-        assertEquals("Offline", singleOffline.headerBadge)
+        assertEquals("🔴 Offline • No internet", singleOffline.collapsedText)
+        assertEquals("🔴 Offline", singleOffline.headerBadge)
+        assertEquals(listOf("🔴 AmarIP — Offline"), singleOffline.expandedLines)
 
         val multiPartial = buildServiceNotificationRegistrationSummary(
             listOf(
@@ -194,10 +195,10 @@ class SipServiceNotificationBalanceTest {
             ),
             isConnected = true
         )
-        assertTrue(multiPartial.collapsedText.contains("1/2 Online"))
-        assertTrue(multiPartial.collapsedText.contains("Server busy (503)"))
+        assertTrue(multiPartial.collapsedText.contains("🟢 1/2 Online"))
+        assertTrue(multiPartial.collapsedText.contains("🔴 KS Network: Server busy (503)"))
         assertEquals(
-            listOf("SIP: AmarIP — Online", "SIP: KS Network — Server busy (503)"),
+            listOf("🟢 AmarIP — Online", "🔴 KS Network — Server busy (503)"),
             multiPartial.expandedLines
         )
 
@@ -222,9 +223,39 @@ class SipServiceNotificationBalanceTest {
             ),
             isConnected = true
         )
+        assertEquals("🟢 1/2 Online • 🟠 Office: Registering…", duplicateLabels.headerBadge)
         assertEquals(
-            listOf("SIP: Office (1001) — Online", "SIP: Office (1002) — Registering…"),
+            listOf("🟢 Office (1001) — Online", "🟠 Office (1002) — Registering…"),
             duplicateLabels.expandedLines
         )
+
+        val allRegistering = buildServiceNotificationRegistrationSummary(
+            listOf(
+                SipAccount(id = "a1", label = "Line 1", username = "1001", domain = "pbx.example.com", isEnabled = true, regStatus = RegStatus.REGISTERING),
+                SipAccount(id = "a2", label = "Line 2", username = "1002", domain = "pbx.example.com", isEnabled = true, regStatus = RegStatus.REGISTERING)
+            ),
+            isConnected = true
+        )
+        assertEquals("🟠 Registering (2)…", allRegistering.headerBadge)
+        assertEquals("🟠 Registering 2 SIP accounts…", allRegistering.collapsedText)
+    }
+
+    @Test
+    fun formatServiceNotificationSipStatusEmoji_mapsStates() {
+        fun acc(status: RegStatus, enabled: Boolean = true) = SipAccount(
+            id = "a1",
+            label = "AmarIP",
+            username = "09600",
+            domain = "sip.amarip.net",
+            isEnabled = enabled,
+            regStatus = status
+        )
+
+        assertEquals("🟢", formatServiceNotificationSipStatusEmoji(acc(RegStatus.REGISTERED)))
+        assertEquals("🟠", formatServiceNotificationSipStatusEmoji(acc(RegStatus.REGISTERING)))
+        assertEquals("🔴", formatServiceNotificationSipStatusEmoji(acc(RegStatus.UNREGISTERED)))
+        assertEquals("🔴", formatServiceNotificationSipStatusEmoji(acc(RegStatus.ERROR)))
+        assertEquals("🔴", formatServiceNotificationSipStatusEmoji(acc(RegStatus.REGISTERED, enabled = false)))
+        assertEquals("🔴", formatServiceNotificationSipStatusEmoji(acc(RegStatus.REGISTERED), isConnected = false))
     }
 }

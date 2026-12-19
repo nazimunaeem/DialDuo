@@ -569,4 +569,30 @@ class SipRegistrationPolicyTest {
         assertTrue(SipRegistrationPolicy.shouldRecoverAfterCallEnded(true, false))
         assertTrue(SipRegistrationPolicy.shouldRecoverAfterCallEnded(false, true))
     }
+
+    @Test
+    fun shouldEnableMediaIpv6_matchesTransportAddressFamily() {
+        assertTrue(SipRegistrationPolicy.shouldEnableMediaIpv6(usingIpv6Transport = true))
+        assertFalse(SipRegistrationPolicy.shouldEnableMediaIpv6(usingIpv6Transport = false))
+    }
+
+    @Test
+    fun summarizeSdpAddressLines_extractsConnectionAndMediaLines() {
+        val sampleSdp = """
+            v=0
+            o=- 123 123 IN IP6 64:ff9b::c000:2
+            s=pjmedia
+            c=IN IP6 64:ff9b::c000:2
+            t=0 0
+            m=audio 4000 RTP/AVP 0 8 101
+            a=rtpmap:0 PCMU/8000
+        """.trimIndent()
+        assertEquals(
+            "c=IN IP6 64:ff9b::c000:2 | m=audio 4000 RTP/AVP 0 8 101",
+            SipRegistrationPolicy.summarizeSdpAddressLines(sampleSdp)
+        )
+        assertEquals("none", SipRegistrationPolicy.summarizeSdpAddressLines(null))
+        assertEquals("none", SipRegistrationPolicy.summarizeSdpAddressLines(""))
+        assertEquals("none", SipRegistrationPolicy.summarizeSdpAddressLines("v=0\ns=empty"))
+    }
 }

@@ -185,6 +185,18 @@ object SipRegistrationPolicy {
         return false
     }
 
+    fun shouldEnableMediaIpv6(usingIpv6Transport: Boolean): Boolean = usingIpv6Transport
+
+    fun summarizeSdpAddressLines(sdp: String?): String {
+        if (sdp.isNullOrBlank()) return "none"
+        val relevant = sdp.lineSequence()
+            .map { it.trim() }
+            .filter { it.startsWith("c=") || it.startsWith("m=") }
+            .take(6)
+            .toList()
+        return if (relevant.isEmpty()) "none" else relevant.joinToString(" | ")
+    }
+
     fun shouldForceRecreateOnRetry(
         attempt: Int,
         isLiveInEngine: Boolean,

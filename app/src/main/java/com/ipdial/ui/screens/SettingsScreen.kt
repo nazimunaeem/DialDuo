@@ -264,6 +264,8 @@ fun SettingsScreen(
                             put("transport", entry.transport.name)
                             put("lineLabel", entry.lineLabel)
                             put("isHdAudio", entry.isHdAudio)
+                            put("isForwarded", entry.isForwarded)
+                            put("forwardedNumber", entry.forwardedNumber)
                         })
                     }
                     context.contentResolver.openOutputStream(uri)?.use { out ->
@@ -314,6 +316,8 @@ fun SettingsScreen(
                                 }.getOrDefault(CallTransport.SIP),
                                 lineLabel = obj.optString("lineLabel"),
                                 isHdAudio = obj.optBoolean("isHdAudio", false),
+                                isForwarded = obj.optBoolean("isForwarded", false),
+                                forwardedNumber = obj.optString("forwardedNumber"),
                             )
                         )
                     }
@@ -710,6 +714,8 @@ fun SettingsScreen(
                     IncomingCallMode.Buttons -> "Buttons"
                     IncomingCallMode.MinimalWhite -> "Pebble Tap"
                     IncomingCallMode.PebbleSwipe -> "Pebble Swipe"
+                    IncomingCallMode.OmniSwipe -> "Swipe Buttons"
+                    IncomingCallMode.TriAction -> "Center Swipe"
                 }
                 val inCallLabel = when (inCallStyle) {
                     com.ipdial.data.model.InCallStyle.Classic -> "Marble"
@@ -851,25 +857,6 @@ fun SettingsScreen(
                         )
                     },
                     onClick = { vm.setDisableProximitySensor(!disableProximity) }
-                )
-            }
-
-            // ── Alerts ──
-            stickyHeader { SettingsSection("Alerts") }
-            item {
-                val notifyBackOnline by vm.notifyBackOnlineEnabled.collectAsState()
-                SettingsRow(
-                    icon = Icons.Default.Wifi,
-                    title = "Back Online Notification",
-                    subtitle = "Alert when internet and SIP calling recover after being offline (on by default)",
-                    trailing = {
-                        Switch(
-                            checked = notifyBackOnline,
-                            onCheckedChange = { vm.setNotifyBackOnlineEnabled(it) },
-                            modifier = Modifier.testTag("settings_back_online_notif_switch")
-                        )
-                    },
-                    onClick = { vm.setNotifyBackOnlineEnabled(!notifyBackOnline) }
                 )
             }
 

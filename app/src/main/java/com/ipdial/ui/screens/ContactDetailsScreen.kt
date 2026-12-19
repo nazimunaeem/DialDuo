@@ -997,9 +997,23 @@ fun ContactDetailsContent(
                                             overflow = TextOverflow.Ellipsis,
                                             modifier = Modifier.weight(1f, fill = false)
                                         )
+                                        if (entry.transport == CallTransport.SIM && entry.isForwarded) {
+                                            com.ipdial.ui.screens.call.CompactForwardedBadge(
+                                                forwardedNumber = entry.forwardedNumber
+                                            )
+                                        }
                                         if (entry.isHdAudio) {
                                             com.ipdial.ui.screens.call.CompactHdBadge()
                                         }
+                                    }
+                                    if (entry.transport == CallTransport.SIM && entry.isForwarded && entry.forwardedNumber.isNotBlank()) {
+                                        Text(
+                                            text = "Forwarded from ${entry.forwardedNumber}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
                                     }
                                 }
                                 Icon(

@@ -429,6 +429,28 @@ class CallPresentationPolicyTest {
         val sipText = CallPresentationPolicy.formatOngoingCallNotificationText(activeSip)
         org.junit.Assert.assertEquals("Support", sipText.callerTitle)
         org.junit.Assert.assertEquals("Active Call", sipText.secondaryLine)
+
+        // Forwarded SIM calls surface "Forwarded" on the secondary line
+        val forwardedActiveSimText = CallPresentationPolicy.formatOngoingCallNotificationText(
+            activeSim.copy(isForwarded = true)
+        )
+        org.junit.Assert.assertEquals("SIM 1 · Forwarded", forwardedActiveSimText.secondaryLine)
+
+        val forwardedCallingSimText = CallPresentationPolicy.formatOngoingCallNotificationText(
+            callingSim.copy(isForwarded = true)
+        )
+        org.junit.Assert.assertEquals("SIM 1 · Forwarded · Calling...", forwardedCallingSimText.secondaryLine)
+
+        val forwardedIncomingSimText = CallPresentationPolicy.formatIncomingCallNotificationText(
+            ringingSim.copy(isForwarded = true)
+        )
+        org.junit.Assert.assertEquals("SIM 2 · Forwarded · Incoming Call", forwardedIncomingSimText.secondaryLine)
+
+        // Forwarded flag is SIM-only in notification text
+        val forwardedSipText = CallPresentationPolicy.formatOngoingCallNotificationText(
+            activeSip.copy(isForwarded = true)
+        )
+        org.junit.Assert.assertEquals("Active Call", forwardedSipText.secondaryLine)
     }
 
     @Test

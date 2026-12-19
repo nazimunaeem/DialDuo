@@ -126,10 +126,10 @@ class SipEngineCrashGuardsTest {
     }
 
     @Test
-    fun sipLogger_handlesConcurrentMultiThreadLoggingWithoutThrowingAndCapsAt500() {
+    fun sipLogger_handlesConcurrentMultiThreadLoggingWithoutThrowingAndCapsAt2000() {
         com.ipdial.util.SipLogger.clear()
         val threads = 8
-        val iterationsPerThread = 100
+        val iterationsPerThread = 300
         val latch = java.util.concurrent.CountDownLatch(threads)
         val errors = java.util.concurrent.ConcurrentLinkedQueue<Throwable>()
 
@@ -150,7 +150,7 @@ class SipEngineCrashGuardsTest {
         assertTrue(latch.await(10, java.util.concurrent.TimeUnit.SECONDS))
         assertTrue("Expected zero logging exceptions, got: $errors", errors.isEmpty())
         val logged = com.ipdial.util.SipLogger.logs.value
-        assertEquals(500, logged.size)
+        assertEquals(2000, logged.size)
         com.ipdial.util.SipLogger.clear()
     }
 

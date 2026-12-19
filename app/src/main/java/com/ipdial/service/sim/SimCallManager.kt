@@ -81,6 +81,8 @@ object SimCallManager {
         @Volatile var confirmedAtMs: Long = 0L,
         @Volatile var wasConfirmed: Boolean = false,
         @Volatile var wasHdAudio: Boolean = false,
+        @Volatile var wasForwarded: Boolean = false,
+        @Volatile var forwardedNumber: String = "",
         @Volatile var logged: Boolean = false,
         @Volatile var resolvedDisplayName: String = "",
         @Volatile var lineLabel: String = "SIM",
@@ -304,6 +306,7 @@ object SimCallManager {
         val callLogId = existingPreview?.callLogId ?: UUID.randomUUID().toString()
         val startedAtMs = existingPreview?.startedAtMs ?: System.currentTimeMillis()
         val isHd = CallAudioQualityHelper.isTelecomHdAudio(call.details)
+        val initialForwarding = CallForwardingHelper.extractFromDetails(call.details)
 
         val callback = object : Call.Callback() {
             override fun onStateChanged(cbCall: Call, state: Int) {
@@ -312,6 +315,10 @@ object SimCallManager {
 
             override fun onDetailsChanged(cbCall: Call, details: Call.Details?) {
                 handleCallDetailsChanged(ctx, cbCall, details)
+            }
+
+            override fun onConnectionEvent(cbCall: Call, event: String?, extras: Bundle?) {
+                handleCallConnectionEvent(ctx, cbCall, event, extras)
             }
 
             override fun onChildrenChanged(cbCall: Call, children: MutableList<Call>?) {
@@ -338,6 +345,8 @@ object SimCallManager {
             wasConfirmed = rawState == Call.STATE_ACTIVE || rawState == Call.STATE_HOLDING,
             confirmedAtMs = if (rawState == Call.STATE_ACTIVE || rawState == Call.STATE_HOLDING) System.currentTimeMillis() else 0L,
             wasHdAudio = isHd,
+            wasForwarded = initialForwarding.isForwarded,
+            forwardedNumber = initialForwarding.forwardedNumber,
             resolvedDisplayName = callerDisplay,
             lineLabel = lineLabel.ifBlank { "SIM" },
             callback = callback
@@ -399,14 +408,44 @@ object SimCallManager {
         if (CallAudioQualityHelper.isTelecomHdAudio(details)) {
             tracked.wasHdAudio = true
         }
+        applyForwardingSignal(tracked, CallForwardingHelper.extractFromDetails(details))
         rebuildSimState(ctx)
         updateNotificationIfNeeded(ctx)
+    }
+
+    private fun handleCallConnectionEvent(ctx: Context, call: Call, event: String?, extras: Bundle?) {
+        val tracked = trackedCalls[call] ?: return
+        val signal = CallForwardingHelper.extractFromConnectionEvent(event, extras)
+        if (signal.isForwarded) {
+            val changed = applyForwardingSignal(tracked, signal)
+            if (changed) {
+                Log.i(TAG, "SIM call ${tracked.callId} flagged as forwarded (event=$event)")
+                rebuildSimState(ctx)
+                updateNotificationIfNeeded(ctx)
+            }
+        }
+    }
+
+    private fun applyForwardingSignal(
+        tracked: TrackedSimCall,
+        signal: CallForwardingHelper.ForwardingSignal
+    ): Boolean {
+        val merged = CallForwardingHelper.mergeForwardingState(
+            currentForwarded = tracked.wasForwarded,
+            currentNumber = tracked.forwardedNumber,
+            incoming = signal
+        )
+        val changed = merged.isForwarded != tracked.wasForwarded || merged.forwardedNumber != tracked.forwardedNumber
+        tracked.wasForwarded = merged.isForwarded
+        tracked.forwardedNumber = merged.forwardedNumber
+        return changed
     }
 
     private fun handleCallStateChanged(ctx: Context, call: Call, telecomState: Int) {
         val tracked = trackedCalls[call] ?: return
         val isHd = CallAudioQualityHelper.isTelecomHdAudio(call.details)
         if (isHd) tracked.wasHdAudio = true
+        applyForwardingSignal(tracked, CallForwardingHelper.extractFromDetails(call.details))
 
         when (telecomState) {
             Call.STATE_ACTIVE -> {
@@ -653,6 +692,8 @@ object SimCallManager {
                 callLogId = parentTracked?.callLogId ?: leadPart.callId.toString(),
                 startedAtMs = parentTracked?.startedAtMs ?: leadPart.startedAtMs,
                 isHdAudio = confState.conferenceParticipants.any { it.isHdAudio },
+                isForwarded = confState.conferenceParticipants.any { it.isForwarded },
+                forwardedNumber = confState.conferenceParticipants.firstOrNull { it.forwardedNumber.isNotBlank() }?.forwardedNumber.orEmpty(),
                 transport = CallTransport.SIM,
                 lineLabel = distinctLine,
                 isConference = true,
@@ -681,6 +722,8 @@ object SimCallManager {
                     callLogId = tracked?.callLogId ?: existing?.callLogId ?: UUID.randomUUID().toString(),
                     startedAtMs = tracked?.startedAtMs ?: existing?.startedAtMs ?: System.currentTimeMillis(),
                     isHdAudio = primaryLeg.isHdAudio,
+                    isForwarded = primaryLeg.isForwarded,
+                    forwardedNumber = primaryLeg.forwardedNumber,
                     transport = CallTransport.SIM,
                     lineLabel = primaryLeg.lineLabel,
                     isConference = false,
@@ -712,6 +755,11 @@ object SimCallManager {
         } else {
             true
         }
+        val mergedForwarding = CallForwardingHelper.mergeForwardingState(
+            currentForwarded = tracked.wasForwarded,
+            currentNumber = tracked.forwardedNumber,
+            incoming = CallForwardingHelper.extractFromDetails(call.details)
+        )
         return CallLegInfo(
             callId = tracked.callId,
             accountId = call.details?.accountHandle?.id ?: "sim",
@@ -727,6 +775,8 @@ object SimCallManager {
             canDrop = canDrop,
             transport = CallTransport.SIM,
             isHdAudio = tracked.wasHdAudio || CallAudioQualityHelper.isTelecomHdAudio(call.details),
+            isForwarded = mergedForwarding.isForwarded,
+            forwardedNumber = mergedForwarding.forwardedNumber,
             connectedAtMs = tracked.confirmedAtMs,
             startedAtMs = tracked.startedAtMs
         )
@@ -1024,6 +1074,11 @@ object SimCallManager {
         val missed = !tracked.wasConfirmed && tracked.direction == CallDirection.INCOMING
         val cause = call.details?.disconnectCause
         val displayName = tracked.resolvedDisplayName.ifBlank { number }
+        val mergedForwarding = CallForwardingHelper.mergeForwardingState(
+            currentForwarded = tracked.wasForwarded,
+            currentNumber = tracked.forwardedNumber,
+            incoming = CallForwardingHelper.extractFromDetails(call.details)
+        )
         val entry = CallLogEntry(
             id = tracked.callLogId,
             accountId = call.details?.accountHandle?.id ?: "sim",
@@ -1037,7 +1092,9 @@ object SimCallManager {
             disconnectReason = cause?.reason?.toString(),
             transport = CallTransport.SIM,
             lineLabel = tracked.lineLabel.ifBlank { "SIM" },
-            isHdAudio = tracked.wasHdAudio || CallAudioQualityHelper.isTelecomHdAudio(call.details)
+            isHdAudio = tracked.wasHdAudio || CallAudioQualityHelper.isTelecomHdAudio(call.details),
+            isForwarded = mergedForwarding.isForwarded,
+            forwardedNumber = mergedForwarding.forwardedNumber
         )
 
         scope.launch {

@@ -29,6 +29,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Message
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.CallEnd
@@ -199,156 +200,166 @@ fun IncomingCallSettingsScreen(
                             )
                             Spacer(Modifier.weight(1f))
 
-                            if (incomingCallMode == IncomingCallMode.Slider) {
-                                Box(
-                                    modifier = Modifier
-                                        .width(204.dp)
-                                        .height(44.dp),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    if (isGlass) {
-                                        GlassBlurredButtonBackdrop(
-                                            shape = RoundedCornerShape(22.dp),
-                                            modifier = Modifier.matchParentSize().zIndex(0f),
-                                            alpha = 0.72f
-                                        )
-                                    } else {
-                                        Box(
-                                            modifier = Modifier
-                                                .matchParentSize()
-                                                .clip(RoundedCornerShape(22.dp))
-                                                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f))
-                                        )
-                                    }
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth().zIndex(1f).padding(horizontal = 16.dp),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
+                            when (incomingCallMode) {
+                                IncomingCallMode.Slider -> {
+                                    Box(
+                                        modifier = Modifier
+                                            .width(204.dp)
+                                            .height(44.dp),
+                                        contentAlignment = Alignment.Center
                                     ) {
-                                        Icon(
-                                            Icons.Default.CallEnd,
-                                            contentDescription = null,
-                                            tint = if (isGlass) Color(0xFFBE123C).copy(alpha = 0.75f) else EndRed.copy(alpha = 0.4f),
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                        Box(
-                                            modifier = Modifier.size(44.dp),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            if (isGlass) {
-                                                GlassBlurredButtonBackdrop(
-                                                    shape = CircleShape,
-                                                    modifier = Modifier.matchParentSize().zIndex(0f),
-                                                    alpha = 0.88f
-                                                )
-                                            } else {
-                                                Box(
-                                                    modifier = Modifier
-                                                        .matchParentSize()
-                                                        .clip(CircleShape)
-                                                        .background(MaterialTheme.colorScheme.surface)
-                                                        .border(
-                                                            1.dp,
-                                                            MaterialTheme.colorScheme.onSurface.copy(alpha = 0.15f),
-                                                            CircleShape
-                                                        )
-                                                )
-                                            }
-                                            Icon(
-                                                Icons.Default.Call,
-                                                contentDescription = null,
-                                                tint = if (isGlass) Color(0xFF065F46) else ForestGreen,
-                                                modifier = Modifier.zIndex(1f).size(19.dp)
+                                        if (isGlass) {
+                                            GlassBlurredButtonBackdrop(
+                                                shape = RoundedCornerShape(22.dp),
+                                                modifier = Modifier.matchParentSize().zIndex(0f),
+                                                alpha = 0.72f
+                                            )
+                                        } else {
+                                            Box(
+                                                modifier = Modifier
+                                                    .matchParentSize()
+                                                    .clip(RoundedCornerShape(22.dp))
+                                                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f))
                                             )
                                         }
-                                        Icon(
-                                            Icons.Default.Call,
-                                            contentDescription = null,
-                                            tint = if (isGlass) Color(0xFF047857).copy(alpha = 0.75f) else ForestGreen.copy(alpha = 0.4f),
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                    }
-                                }
-                            } else {
-                                Row(
-                                    horizontalArrangement = Arrangement.spacedBy(32.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                        Box(
-                                            modifier = Modifier.size(44.dp),
-                                            contentAlignment = Alignment.Center
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth().zIndex(1f).padding(horizontal = 16.dp),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
                                         ) {
-                                            if (isGlass) {
-                                                GlassColoredButtonBackdrop(
-                                                    color = EndRed,
-                                                    shape = CircleShape,
-                                                    modifier = Modifier.matchParentSize().zIndex(0f)
-                                                )
-                                            } else {
-                                                Box(
-                                                    modifier = Modifier
-                                                        .matchParentSize()
-                                                        .clip(CircleShape)
-                                                        .background(EndRed)
-                                                )
-                                            }
                                             Icon(
                                                 Icons.Default.CallEnd,
                                                 contentDescription = null,
-                                                tint = glassColoredButtonContentColor(EndRed),
-                                                modifier = Modifier.zIndex(1f).size(20.dp)
+                                                tint = if (isGlass) Color(0xFFBE123C).copy(alpha = 0.75f) else EndRed.copy(alpha = 0.4f),
+                                                modifier = Modifier.size(18.dp)
                                             )
-                                        }
-                                        Spacer(Modifier.height(3.dp))
-                                        Text(
-                                            "Decline",
-                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                        Box(
-                                            modifier = Modifier.size(44.dp),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            if (isGlass) {
-                                                GlassColoredButtonBackdrop(
-                                                    color = ForestGreen,
-                                                    shape = CircleShape,
-                                                    modifier = Modifier.matchParentSize().zIndex(0f)
-                                                )
-                                            } else {
-                                                Box(
-                                                    modifier = Modifier
-                                                        .matchParentSize()
-                                                        .clip(CircleShape)
-                                                        .background(ForestGreen)
+                                            Box(
+                                                modifier = Modifier.size(44.dp),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                if (isGlass) {
+                                                    GlassBlurredButtonBackdrop(
+                                                        shape = CircleShape,
+                                                        modifier = Modifier.matchParentSize().zIndex(0f),
+                                                        alpha = 0.88f
+                                                    )
+                                                } else {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .matchParentSize()
+                                                            .clip(CircleShape)
+                                                            .background(MaterialTheme.colorScheme.surface)
+                                                            .border(
+                                                                1.dp,
+                                                                MaterialTheme.colorScheme.onSurface.copy(alpha = 0.15f),
+                                                                CircleShape
+                                                            )
+                                                    )
+                                                }
+                                                Icon(
+                                                    Icons.Default.Call,
+                                                    contentDescription = null,
+                                                    tint = if (isGlass) Color(0xFF065F46) else ForestGreen,
+                                                    modifier = Modifier.zIndex(1f).size(19.dp)
                                                 )
                                             }
                                             Icon(
                                                 Icons.Default.Call,
                                                 contentDescription = null,
-                                                tint = glassColoredButtonContentColor(ForestGreen),
-                                                modifier = Modifier.zIndex(1f).size(20.dp)
+                                                tint = if (isGlass) Color(0xFF047857).copy(alpha = 0.75f) else ForestGreen.copy(alpha = 0.4f),
+                                                modifier = Modifier.size(18.dp)
                                             )
                                         }
-                                        Spacer(Modifier.height(3.dp))
-                                        Text(
-                                            "Answer",
-                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
+                                    }
+                                }
+                                IncomingCallMode.OmniSwipe -> {
+                                    OmniSwipePreviewRow(isGlass = isGlass)
+                                }
+                                IncomingCallMode.TriAction -> {
+                                    TriActionPreviewRow(isGlass = isGlass)
+                                }
+                                else -> {
+                                    Row(
+                                        horizontalArrangement = Arrangement.spacedBy(32.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                            Box(
+                                                modifier = Modifier.size(44.dp),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                if (isGlass) {
+                                                    GlassColoredButtonBackdrop(
+                                                        color = EndRed,
+                                                        shape = CircleShape,
+                                                        modifier = Modifier.matchParentSize().zIndex(0f)
+                                                    )
+                                                } else {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .matchParentSize()
+                                                            .clip(CircleShape)
+                                                            .background(EndRed)
+                                                    )
+                                                }
+                                                Icon(
+                                                    Icons.Default.CallEnd,
+                                                    contentDescription = null,
+                                                    tint = glassColoredButtonContentColor(EndRed),
+                                                    modifier = Modifier.zIndex(1f).size(20.dp)
+                                                )
+                                            }
+                                            Spacer(Modifier.height(3.dp))
+                                            Text(
+                                                "Decline",
+                                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                            Box(
+                                                modifier = Modifier.size(44.dp),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                if (isGlass) {
+                                                    GlassColoredButtonBackdrop(
+                                                        color = ForestGreen,
+                                                        shape = CircleShape,
+                                                        modifier = Modifier.matchParentSize().zIndex(0f)
+                                                    )
+                                                } else {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .matchParentSize()
+                                                            .clip(CircleShape)
+                                                            .background(ForestGreen)
+                                                    )
+                                                }
+                                                Icon(
+                                                    Icons.Default.Call,
+                                                    contentDescription = null,
+                                                    tint = glassColoredButtonContentColor(ForestGreen),
+                                                    modifier = Modifier.zIndex(1f).size(20.dp)
+                                                )
+                                            }
+                                            Spacer(Modifier.height(3.dp))
+                                            Text(
+                                                "Answer",
+                                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
                                     }
                                 }
                             }
 
                             Spacer(Modifier.height(6.dp))
                             Text(
-                                text = if (incomingCallMode == IncomingCallMode.Slider) {
-                                    "Swipe left to decline, right to answer"
-                                } else {
-                                    "Tap to answer or decline"
+                                text = when (incomingCallMode) {
+                                    IncomingCallMode.Slider -> "Swipe left to decline, right to answer"
+                                    IncomingCallMode.OmniSwipe -> "Swipe either button in any direction"
+                                    IncomingCallMode.TriAction -> "Swipe green up, tap red to drop or left to message"
+                                    else -> "Tap to answer or decline"
                                 },
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
@@ -403,6 +414,24 @@ fun IncomingCallSettingsScreen(
                     isGlass = isGlass,
                     testTag = "incoming_style_pebble_swipe",
                     onClick = { vm.setIncomingCallMode(context, IncomingCallMode.PebbleSwipe) }
+                )
+
+                IncomingStyleOptionCard(
+                    title = "Swipe Buttons",
+                    subtitle = "Red & green rounded buttons — swipe in any direction",
+                    selected = incomingCallMode == IncomingCallMode.OmniSwipe,
+                    isGlass = isGlass,
+                    testTag = "incoming_style_omni_swipe",
+                    onClick = { vm.setIncomingCallMode(context, IncomingCallMode.OmniSwipe) }
+                )
+
+                IncomingStyleOptionCard(
+                    title = "Center Swipe",
+                    subtitle = "Swipe green up to answer, tap red to drop, left to message",
+                    selected = incomingCallMode == IncomingCallMode.TriAction,
+                    isGlass = isGlass,
+                    testTag = "incoming_style_tri_action",
+                    onClick = { vm.setIncomingCallMode(context, IncomingCallMode.TriAction) }
                 )
 
                 Spacer(Modifier.height(14.dp))
@@ -936,4 +965,306 @@ private fun PreviewControlCircle(
         )
     }
 }
+
+@Composable
+private fun OmniSwipePreviewRow(isGlass: Boolean) {
+    val transition = rememberInfiniteTransition(label = "omni_preview")
+    val declineScale by transition.animateFloat(
+        initialValue = 1f,
+        targetValue = 1.4f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(1600, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "omni_prev_decline_scale"
+    )
+    val declineAlpha by transition.animateFloat(
+        initialValue = 0.34f,
+        targetValue = 0f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(1600, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "omni_prev_decline_alpha"
+    )
+    val answerScale by transition.animateFloat(
+        initialValue = 1f,
+        targetValue = 1.4f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(1600, delayMillis = 400, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "omni_prev_answer_scale"
+    )
+    val answerAlpha by transition.animateFloat(
+        initialValue = 0.34f,
+        targetValue = 0f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(1600, delayMillis = 400, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "omni_prev_answer_alpha"
+    )
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(38.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        OmniPreviewCircle(
+            color = EndRed,
+            icon = Icons.Default.CallEnd,
+            label = "Decline",
+            ringScale = declineScale,
+            ringAlpha = declineAlpha,
+            isGlass = isGlass
+        )
+        OmniPreviewCircle(
+            color = ForestGreen,
+            icon = Icons.Default.Call,
+            label = "Answer",
+            ringScale = answerScale,
+            ringAlpha = answerAlpha,
+            isGlass = isGlass
+        )
+    }
+}
+
+@Composable
+private fun OmniPreviewCircle(
+    color: Color,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    ringScale: Float,
+    ringAlpha: Float,
+    isGlass: Boolean
+) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(modifier = Modifier.size(46.dp), contentAlignment = Alignment.Center) {
+            Box(
+                modifier = Modifier
+                    .size(46.dp)
+                    .graphicsLayer {
+                        scaleX = ringScale
+                        scaleY = ringScale
+                        alpha = ringAlpha
+                    }
+                    .clip(CircleShape)
+                    .background(color)
+            )
+            if (isGlass) {
+                GlassColoredButtonBackdrop(
+                    color = color,
+                    shape = CircleShape,
+                    modifier = Modifier.matchParentSize().zIndex(0f)
+                )
+            } else {
+                Box(
+                    modifier = Modifier
+                        .matchParentSize()
+                        .clip(CircleShape)
+                        .background(color)
+                )
+            }
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = glassColoredButtonContentColor(color),
+                modifier = Modifier.zIndex(1f).size(20.dp)
+            )
+        }
+        Spacer(Modifier.height(4.dp))
+        Text(
+            label,
+            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+}
+
+@Composable
+private fun TriActionPreviewRow(isGlass: Boolean) {
+    val density = LocalDensity.current
+    val transition = rememberInfiniteTransition(label = "tri_preview")
+    val bobDp by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = -4f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(1250, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "tri_prev_bob"
+    )
+    val chevronRiseDp by transition.animateFloat(
+        initialValue = 2f,
+        targetValue = -4f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(1050, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "tri_prev_chevron"
+    )
+    val chevronAlpha by transition.animateFloat(
+        initialValue = 0.25f,
+        targetValue = 0.95f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(1050, easing = LinearEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "tri_prev_chevron_alpha"
+    )
+    val ringScale by transition.animateFloat(
+        initialValue = 1f,
+        targetValue = 1.42f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(1650, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "tri_prev_ring_scale"
+    )
+    val ringAlpha by transition.animateFloat(
+        initialValue = 0.34f,
+        targetValue = 0f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(1650, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "tri_prev_ring_alpha"
+    )
+
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.Bottom
+    ) {
+        // Left: Message
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Box(modifier = Modifier.size(36.dp), contentAlignment = Alignment.Center) {
+                if (isGlass) {
+                    GlassBlurredButtonBackdrop(
+                        shape = CircleShape,
+                        modifier = Modifier.matchParentSize().zIndex(0f),
+                        alpha = 0.78f
+                    )
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .matchParentSize()
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.surfaceVariant)
+                    )
+                }
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.Message,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.zIndex(1f).size(16.dp)
+                )
+            }
+            Spacer(Modifier.height(4.dp))
+            Text(
+                "Message",
+                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+
+        // Center: Larger Green Swipe-Up
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Box(
+                modifier = Modifier.size(width = 50.dp, height = 66.dp),
+                contentAlignment = Alignment.BottomCenter
+            ) {
+                Icon(
+                    imageVector = Icons.Default.KeyboardArrowUp,
+                    contentDescription = null,
+                    tint = ForestGreen.copy(alpha = chevronAlpha),
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .size(16.dp)
+                        .graphicsLayer {
+                            translationY = with(density) { chevronRiseDp.dp.toPx() }
+                        }
+                )
+                Box(
+                    modifier = Modifier
+                        .size(48.dp)
+                        .graphicsLayer {
+                            scaleX = ringScale
+                            scaleY = ringScale
+                            alpha = ringAlpha
+                        }
+                        .clip(CircleShape)
+                        .background(ForestGreen)
+                )
+                Box(
+                    modifier = Modifier
+                        .size(48.dp)
+                        .graphicsLayer {
+                            translationY = with(density) { bobDp.dp.toPx() }
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (isGlass) {
+                        GlassColoredButtonBackdrop(
+                            color = ForestGreen,
+                            shape = CircleShape,
+                            modifier = Modifier.matchParentSize().zIndex(0f)
+                        )
+                    } else {
+                        Box(
+                            modifier = Modifier
+                                .matchParentSize()
+                                .clip(CircleShape)
+                                .background(ForestGreen)
+                        )
+                    }
+                    Icon(
+                        imageVector = Icons.Default.Call,
+                        contentDescription = null,
+                        tint = glassColoredButtonContentColor(ForestGreen),
+                        modifier = Modifier.zIndex(1f).size(22.dp)
+                    )
+                }
+            }
+            Spacer(Modifier.height(4.dp))
+            Text(
+                "Swipe up",
+                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+
+        // Right: Decline
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Box(modifier = Modifier.size(36.dp), contentAlignment = Alignment.Center) {
+                if (isGlass) {
+                    GlassColoredButtonBackdrop(
+                        color = EndRed,
+                        shape = CircleShape,
+                        modifier = Modifier.matchParentSize().zIndex(0f)
+                    )
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .matchParentSize()
+                            .clip(CircleShape)
+                            .background(EndRed)
+                    )
+                }
+                Icon(
+                    imageVector = Icons.Default.CallEnd,
+                    contentDescription = null,
+                    tint = glassColoredButtonContentColor(EndRed),
+                    modifier = Modifier.zIndex(1f).size(16.dp)
+                )
+            }
+            Spacer(Modifier.height(4.dp))
+            Text(
+                "Decline",
+                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
 

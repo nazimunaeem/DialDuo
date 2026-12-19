@@ -255,6 +255,8 @@ internal fun MinimalIncomingCallContent(
     isTrueName: Boolean = false,
     isSpam: Boolean = false,
     spamScore: Int = 0,
+    isForwarded: Boolean = false,
+    forwardedNumber: String = "",
     onAnswer: () -> Unit,
     onDecline: () -> Unit
 ) {
@@ -515,6 +517,24 @@ internal fun MinimalIncomingCallContent(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
+            }
+            if (isForwarded) {
+                Spacer(Modifier.height(6.dp))
+                ForwardedCallBadge(
+                    forwardedNumber = forwardedNumber,
+                    photoMode = false
+                )
+                if (forwardedNumber.isNotBlank()) {
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = "Forwarded from $forwardedNumber",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = secondaryTextColor,
+                        textAlign = TextAlign.Center,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
             if (isSpam) {
                 Spacer(Modifier.height(6.dp))

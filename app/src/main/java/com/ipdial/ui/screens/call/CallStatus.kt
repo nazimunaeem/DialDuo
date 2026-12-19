@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Hd
+import androidx.compose.material.icons.filled.PhoneForwarded
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -132,6 +133,111 @@ fun CompactHdBadge(modifier: Modifier = Modifier) {
             softWrap = false,
             modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
         )
+    }
+}
+
+@Composable
+fun ForwardedCallBadge(
+    label: String = "Forwarded",
+    forwardedNumber: String = "",
+    photoMode: Boolean = false,
+    modifier: Modifier = Modifier
+) {
+    val containerColor = if (photoMode) {
+        Color.White.copy(alpha = 0.22f)
+    } else {
+        MaterialTheme.colorScheme.tertiaryContainer
+    }
+    val contentColor = if (photoMode) {
+        Color.White
+    } else {
+        MaterialTheme.colorScheme.onTertiaryContainer
+    }
+    val border = if (photoMode) {
+        BorderStroke(1.dp, Color.White.copy(alpha = 0.45f))
+    } else {
+        BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.4f))
+    }
+    val a11yDescription = com.ipdial.service.sim.CallForwardingHelper.detailLabel(
+        isForwarded = true,
+        forwardedNumber = forwardedNumber
+    ) ?: "Forwarded call"
+
+    Surface(
+        modifier = modifier
+            .testTag("forwarded_call_badge")
+            .semantics { contentDescription = a11yDescription },
+        shape = RoundedCornerShape(8.dp),
+        color = containerColor,
+        border = border
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Default.PhoneForwarded,
+                contentDescription = null,
+                tint = contentColor,
+                modifier = Modifier.size(13.dp)
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 0.3.sp
+                ),
+                color = contentColor,
+                maxLines = 1,
+                softWrap = false
+            )
+        }
+    }
+}
+
+@Composable
+fun CompactForwardedBadge(
+    forwardedNumber: String = "",
+    modifier: Modifier = Modifier
+) {
+    val a11yDescription = com.ipdial.service.sim.CallForwardingHelper.detailLabel(
+        isForwarded = true,
+        forwardedNumber = forwardedNumber
+    ) ?: "Forwarded call"
+
+    Surface(
+        modifier = modifier
+            .testTag("call_history_forwarded_badge")
+            .semantics { contentDescription = a11yDescription },
+        shape = RoundedCornerShape(4.dp),
+        color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.85f),
+        border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.4f))
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Default.PhoneForwarded,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onTertiaryContainer,
+                modifier = Modifier.size(10.dp)
+            )
+            Text(
+                text = "FWD",
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontSize = 10.sp,
+                    lineHeight = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 0.3.sp
+                ),
+                color = MaterialTheme.colorScheme.onTertiaryContainer,
+                maxLines = 1,
+                softWrap = false
+            )
+        }
     }
 }
 

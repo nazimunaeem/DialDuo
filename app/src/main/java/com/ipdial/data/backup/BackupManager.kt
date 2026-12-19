@@ -746,7 +746,9 @@ object BackupManager {
         val disconnectReason: String? = null,
         val transport: String? = null,
         val lineLabel: String? = null,
-        val isHdAudio: Boolean? = null
+        val isHdAudio: Boolean? = null,
+        val isForwarded: Boolean? = null,
+        val forwardedNumber: String? = null
     )
 
     internal fun parseCallHistoryJson(text: String): List<CallLogEntry> {
@@ -787,7 +789,9 @@ object BackupManager {
                 disconnectReason = raw.disconnectReason,
                 transport = parsedTransport,
                 lineLabel = raw.lineLabel?.trim().orEmpty(),
-                isHdAudio = raw.isHdAudio ?: false
+                isHdAudio = raw.isHdAudio ?: false,
+                isForwarded = raw.isForwarded ?: false,
+                forwardedNumber = raw.forwardedNumber?.trim().orEmpty()
             )
         }
     }

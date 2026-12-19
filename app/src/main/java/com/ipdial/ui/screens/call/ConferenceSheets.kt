@@ -630,6 +630,9 @@ fun ConferenceParticipantsSheet(
                                             fontWeight = FontWeight.Bold,
                                             modifier = Modifier.weight(1f, fill = false)
                                         )
+                                        if (leg.transport == CallTransport.SIM && leg.isForwarded) {
+                                            CompactForwardedBadge(forwardedNumber = leg.forwardedNumber)
+                                        }
                                         if (leg.isHdAudio) {
                                             CompactHdBadge()
                                         }

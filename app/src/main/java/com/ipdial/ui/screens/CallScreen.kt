@@ -84,6 +84,7 @@ import com.ipdial.ui.screens.call.CallBottomActionRow
 import com.ipdial.ui.screens.call.CallControls
 import com.ipdial.ui.screens.call.CallWaitingBanner
 import com.ipdial.ui.screens.call.ConferenceParticipantsSheet
+import com.ipdial.ui.screens.call.ForwardedCallBadge
 import com.ipdial.ui.screens.call.HdAudioBadge
 import com.ipdial.ui.screens.call.InCallDialpad
 import com.ipdial.ui.screens.call.PulsingStateLabel
@@ -295,6 +296,8 @@ fun CallScreen(
 
     val isActive = activeSession.state == CallState.CONFIRMED
     val hdBadgeLabel = com.ipdial.service.CallAudioQualityHelper.hdBadgeText(activeSession)
+    val isForwardedSimCall = activeSession.transport == CallTransport.SIM && activeSession.isForwarded
+    val forwardedNumber = if (isForwardedSimCall) activeSession.forwardedNumber else ""
 
     val configuration = LocalConfiguration.current
     val isLandscape = configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
@@ -411,6 +414,8 @@ fun CallScreen(
                         number = headerSubtitle,
                         simLabel = simLabel,
                         hdBadgeLabel = hdBadgeLabel,
+                        isForwarded = isForwardedSimCall,
+                        forwardedNumber = forwardedNumber,
                         isActive = isActive,
                         isOnHold = activeSession.isOnHold,
                         isConference = isForegroundConference,
@@ -547,6 +552,8 @@ fun CallScreen(
                     number = headerSubtitle,
                     simLabel = simLabel,
                     hdBadgeLabel = hdBadgeLabel,
+                    isForwarded = isForwardedSimCall,
+                    forwardedNumber = forwardedNumber,
                     isActive = isActive,
                     isOnHold = activeSession.isOnHold,
                     isConference = isForegroundConference,
@@ -718,6 +725,8 @@ private fun CallHeader(
     number: String,
     simLabel: String,
     hdBadgeLabel: String? = null,
+    isForwarded: Boolean = false,
+    forwardedNumber: String = "",
     isActive: Boolean,
     isOnHold: Boolean = false,
     isConference: Boolean = false,
@@ -895,6 +904,12 @@ private fun CallHeader(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
+                        if (isForwarded) {
+                            ForwardedCallBadge(
+                                forwardedNumber = forwardedNumber,
+                                photoMode = true
+                            )
+                        }
                         if (!hdBadgeLabel.isNullOrBlank()) {
                             HdAudioBadge(label = hdBadgeLabel, photoMode = true)
                         }
@@ -926,17 +941,29 @@ private fun CallHeader(
                             style = MaterialTheme.typography.labelMedium.copy(shadow = textShadow),
                             color = subtitleColor
                         )
+                        if (isForwarded) {
+                            ForwardedCallBadge(
+                                forwardedNumber = forwardedNumber,
+                                photoMode = false
+                            )
+                        }
                         if (!hdBadgeLabel.isNullOrBlank()) {
                             HdAudioBadge(label = hdBadgeLabel, photoMode = false)
                         }
                     }
                 }
             } else {
-                val hasHdBadge = !hdBadgeLabel.isNullOrBlank()
+                val hasLeadingBadge = !hdBadgeLabel.isNullOrBlank() || isForwarded
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
+                    if (isForwarded) {
+                        ForwardedCallBadge(
+                            forwardedNumber = forwardedNumber,
+                            photoMode = photoMode
+                        )
+                    }
                     if (!hdBadgeLabel.isNullOrBlank()) {
                         HdAudioBadge(label = hdBadgeLabel, photoMode = photoMode)
                     }
@@ -944,9 +971,20 @@ private fun CallHeader(
                         state = state,
                         showShadow = photoMode,
                         textColor = if (photoMode) Color.White else null,
-                        showLeadingSpacer = !hasHdBadge
+                        showLeadingSpacer = !hasLeadingBadge
                     )
                 }
+            }
+            if (isForwarded && forwardedNumber.isNotBlank()) {
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = "Forwarded from $forwardedNumber",
+                    style = MaterialTheme.typography.labelSmall.copy(shadow = textShadow),
+                    color = subtitleColor,
+                    maxLines = 1,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center
+                )
             }
 
             val showManageParticipants = !photoMode && isActive && isConference && participantCount >= 2

@@ -174,6 +174,8 @@ data class CallSession(
     val transport: CallTransport = CallTransport.SIP,
     val lineLabel: String = "",
     val isHdAudio: Boolean = false,
+    val isForwarded: Boolean = false,
+    val forwardedNumber: String = "",
     val isConference: Boolean = false,
     val participantCount: Int = 1,
 )
@@ -193,6 +195,8 @@ data class CallLegInfo(
     val canDrop: Boolean = true,
     val transport: CallTransport = CallTransport.SIP,
     val isHdAudio: Boolean = false,
+    val isForwarded: Boolean = false,
+    val forwardedNumber: String = "",
     val negotiatedCodec: String? = null,
     val connectedAtMs: Long = 0L,
     val startedAtMs: Long = System.currentTimeMillis(),
@@ -234,6 +238,8 @@ data class CallLogEntry(
     val transport: CallTransport = CallTransport.SIP,
     val lineLabel: String = "",
     val isHdAudio: Boolean = false,
+    val isForwarded: Boolean = false,
+    val forwardedNumber: String = "",
 )
 
 enum class CallState {
@@ -248,7 +254,7 @@ enum class CallState {
 
 enum class KeypadDesign { Grid, Rounded, Ring, OneHandLeft, OneHandRight }
 
-enum class IncomingCallMode { Slider, Buttons, MinimalWhite, PebbleSwipe }
+enum class IncomingCallMode { Slider, Buttons, MinimalWhite, PebbleSwipe, OmniSwipe, TriAction }
 
 enum class InCallStyle { Classic, RedPillEight }
 

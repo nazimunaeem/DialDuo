@@ -1,10 +1,13 @@
 package com.ipdial.ui.screens
 
+import android.content.Intent
 import android.net.Uri
 import android.util.Log
+import android.widget.Toast
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
@@ -12,8 +15,10 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Message
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.CallEnd
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -48,8 +53,11 @@ import com.ipdial.data.model.ThemeMode
 import com.ipdial.ui.SipViewModel
 import com.ipdial.ui.components.CallerNameWithTrueNameFlag
 import com.ipdial.ui.components.TrueNameSpamBadge
+import com.ipdial.ui.screens.call.ForwardedCallBadge
 import com.ipdial.ui.screens.call.HdAudioBadge
+import com.ipdial.ui.screens.call.OmniSwipeButtonsControls
 import com.ipdial.ui.screens.call.PulsingStateLabel
+import com.ipdial.ui.screens.call.TriActionCenterSwipeControls
 import com.ipdial.ui.screens.call.resolveFullScreenPhotoHeaderSpec
 import com.ipdial.ui.theme.EndRed
 import com.ipdial.ui.theme.ForestGreen
@@ -108,6 +116,8 @@ fun IncomingCallScreen(
     
     val effectiveSession = liveSession ?: session
     val hdBadgeLabel = com.ipdial.service.CallAudioQualityHelper.hdBadgeText(effectiveSession)
+    val isForwardedSimCall = effectiveSession.transport == com.ipdial.data.model.CallTransport.SIM && effectiveSession.isForwarded
+    val forwardedNumber = if (isForwardedSimCall) effectiveSession.forwardedNumber else ""
     val account = accounts.firstOrNull { it.id == effectiveSession.accountId }
     val viaLine = effectiveSession.lineLabel.ifBlank {
         account?.label?.ifBlank { account.domain }
@@ -181,6 +191,8 @@ fun IncomingCallScreen(
             isTrueName = callerDisplay.isTrueName,
             isSpam = callerDisplay.isSpam,
             spamScore = callerDisplay.spamScore,
+            isForwarded = isForwardedSimCall,
+            forwardedNumber = forwardedNumber,
             onAnswer = { vm.answerCall() },
             onDecline = { vm.hangup() }
         )
@@ -302,11 +314,17 @@ fun IncomingCallScreen(
 
                 Spacer(Modifier.height(8.dp))
 
-                val hasHdBadge = !hdBadgeLabel.isNullOrBlank()
+                val hasLeadingBadge = !hdBadgeLabel.isNullOrBlank() || isForwardedSimCall
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
+                    if (isForwardedSimCall) {
+                        ForwardedCallBadge(
+                            forwardedNumber = forwardedNumber,
+                            photoMode = true
+                        )
+                    }
                     if (!hdBadgeLabel.isNullOrBlank()) {
                         HdAudioBadge(label = hdBadgeLabel, photoMode = true)
                     }
@@ -314,7 +332,17 @@ fun IncomingCallScreen(
                         state = CallState.INCOMING,
                         showShadow = true,
                         textColor = Color.White,
-                        showLeadingSpacer = !hasHdBadge
+                        showLeadingSpacer = !hasLeadingBadge
+                    )
+                }
+                if (isForwardedSimCall && forwardedNumber.isNotBlank()) {
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = "Forwarded from $forwardedNumber",
+                        style = MaterialTheme.typography.labelSmall.copy(shadow = textShadow),
+                        color = subtitleColor,
+                        maxLines = 1,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
                     )
                 }
             } else {
@@ -329,9 +357,25 @@ fun IncomingCallScreen(
                         style = MaterialTheme.typography.titleMedium.copy(shadow = textShadow),
                         color = subtitleColor,
                     )
+                    if (isForwardedSimCall) {
+                        ForwardedCallBadge(
+                            forwardedNumber = forwardedNumber,
+                            photoMode = false
+                        )
+                    }
                     if (!hdBadgeLabel.isNullOrBlank()) {
                         HdAudioBadge(label = hdBadgeLabel, photoMode = false)
                     }
+                }
+                if (isForwardedSimCall && forwardedNumber.isNotBlank()) {
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = "Forwarded from $forwardedNumber",
+                        style = MaterialTheme.typography.labelSmall.copy(shadow = textShadow),
+                        color = subtitleColor,
+                        maxLines = 1,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                    )
                 }
 
                 Spacer(Modifier.height(40.dp))
@@ -693,6 +737,165 @@ fun IncomingCallScreen(
                             color = buttonLabelColor
                         )
                     }
+                }
+            }
+        }
+
+        if (incomingCallMode == IncomingCallMode.OmniSwipe) {
+            OmniSwipeButtonsControls(
+                showFullScreenPhoto = showFullScreenPhoto,
+                onAnswer = { vm.answerCall() },
+                onDecline = { vm.hangup() },
+                modifier = Modifier.align(Alignment.BottomCenter)
+            )
+        }
+
+        if (incomingCallMode == IncomingCallMode.TriAction) {
+            var showQuickReplySheet by remember { mutableStateOf(false) }
+            val cleanCallerNumber = remember(effectiveSession.remoteUri) {
+                vm.cleanUri(effectiveSession.remoteUri)
+            }
+            TriActionCenterSwipeControls(
+                showFullScreenPhoto = showFullScreenPhoto,
+                onAnswer = { vm.answerCall() },
+                onDecline = { vm.hangup() },
+                onMessage = { showQuickReplySheet = true },
+                modifier = Modifier.align(Alignment.BottomCenter)
+            )
+            if (showQuickReplySheet) {
+                IncomingQuickReplySheet(
+                    callerName = displayName,
+                    callerNumber = cleanCallerNumber,
+                    onDismiss = { showQuickReplySheet = false },
+                    onSendReply = { messageText ->
+                        showQuickReplySheet = false
+                        val target = cleanCallerNumber.trim()
+                        if (target.isBlank()) {
+                            Toast.makeText(context, "No phone number to message", Toast.LENGTH_SHORT).show()
+                        } else {
+                            val smsIntent = Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:${Uri.encode(target)}")).apply {
+                                if (!messageText.isNullOrBlank()) {
+                                    putExtra("sms_body", messageText)
+                                }
+                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            }
+                            val launched = runCatching { context.startActivity(smsIntent) }.isSuccess
+                            if (launched) {
+                                vm.hangup()
+                            } else {
+                                Toast.makeText(context, "No messaging app found", Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    }
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun IncomingQuickReplySheet(
+    callerName: String,
+    callerNumber: String,
+    onDismiss: () -> Unit,
+    onSendReply: (String?) -> Unit
+) {
+    val quickReplies = remember {
+        listOf(
+            "I'll call you right back",
+            "Can't talk right now, please text",
+            "On my way"
+        )
+    }
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(
+                text = "Reply with message",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            if (callerNumber.isNotBlank()) {
+                Text(
+                    text = if (callerName.isNotBlank() && callerName != callerNumber) {
+                        "$callerName • $callerNumber"
+                    } else {
+                        callerNumber
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Spacer(Modifier.height(4.dp))
+            quickReplies.forEachIndexed { index, reply ->
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .clickable { onSendReply(reply) }
+                        .testTag("incoming_quick_reply_$index")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.Message,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = reply,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                }
+            }
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .clickable { onSendReply(null) }
+                    .testTag("incoming_quick_reply_custom")
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Edit,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = "Write a custom message",
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer
+                    )
                 }
             }
         }

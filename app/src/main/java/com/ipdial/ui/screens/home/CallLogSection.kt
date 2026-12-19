@@ -81,6 +81,7 @@ import com.ipdial.ui.components.filterHistoryForTarget
 import com.ipdial.ui.screens.cleanDisplayName
 import com.ipdial.ui.screens.cleanUri
 import com.ipdial.ui.screens.resolveCallbackTarget
+import com.ipdial.ui.screens.call.CompactForwardedBadge
 import com.ipdial.ui.screens.call.CompactHdBadge
 import com.ipdial.ui.screens.call.formatHistoryDurationSuffix
 import com.ipdial.ui.theme.GlassDropdownMenu
@@ -340,6 +341,9 @@ fun CallLogItem(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false)
                     )
+                    if (entry.transport == CallTransport.SIM && entry.isForwarded) {
+                        CompactForwardedBadge(forwardedNumber = entry.forwardedNumber)
+                    }
                     if (entry.isHdAudio) {
                         CompactHdBadge()
                     }
@@ -780,9 +784,21 @@ fun CallHistoryDetailDialog(
                                                 overflow = TextOverflow.Ellipsis,
                                                 modifier = Modifier.weight(1f, fill = false)
                                             )
+                                            if (entry.transport == CallTransport.SIM && entry.isForwarded) {
+                                                CompactForwardedBadge(forwardedNumber = entry.forwardedNumber)
+                                            }
                                             if (entry.isHdAudio) {
                                                 CompactHdBadge()
                                             }
+                                        }
+                                        if (entry.transport == CallTransport.SIM && entry.isForwarded && entry.forwardedNumber.isNotBlank()) {
+                                            Text(
+                                                text = "Forwarded from ${entry.forwardedNumber}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
                                         }
                                     }
                                     if (onDeleteEntry != null) {

@@ -41,7 +41,9 @@ class CallLogRepository private constructor(context: Context) {
                 disconnectReason = raw.disconnectReason,
                 transport = (raw.transport as com.ipdial.data.model.CallTransport?) ?: com.ipdial.data.model.CallTransport.SIP,
                 lineLabel = (raw.lineLabel as String?).orEmpty(),
-                isHdAudio = raw.isHdAudio
+                isHdAudio = raw.isHdAudio,
+                isForwarded = raw.isForwarded,
+                forwardedNumber = (raw.forwardedNumber as String?).orEmpty()
             )
             dao.insert(CallLogEntity.fromCallLogEntry(sanitized))
         }

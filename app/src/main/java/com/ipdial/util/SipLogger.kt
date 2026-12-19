@@ -20,10 +20,10 @@ object SipLogger {
         try {
             val timestamp = timeFormat.get()?.format(Date()) ?: ""
             val logLine = "[$timestamp] [$tag] $message"
-            // Keep last 500 lines of logs
+            // Keep last 2000 lines of logs so full INVITE/183/488 exchanges stay intact
             _logs.update { current ->
-                if (current.size >= 500) {
-                    current.drop(current.size - 499) + logLine
+                if (current.size >= 2000) {
+                    current.drop(current.size - 1999) + logLine
                 } else {
                     current + logLine
                 }

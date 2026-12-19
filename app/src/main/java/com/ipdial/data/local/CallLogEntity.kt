@@ -20,7 +20,9 @@ data class CallLogEntity(
     val disconnectReason: String?,
     val transport: CallTransport = CallTransport.SIP,
     val lineLabel: String = "",
-    val isHdAudio: Boolean = false
+    val isHdAudio: Boolean = false,
+    val isForwarded: Boolean = false,
+    val forwardedNumber: String = ""
 ) {
     fun toCallLogEntry(): CallLogEntry = CallLogEntry(
         id = id,
@@ -35,7 +37,9 @@ data class CallLogEntity(
         disconnectReason = disconnectReason,
         transport = transport,
         lineLabel = lineLabel,
-        isHdAudio = isHdAudio
+        isHdAudio = isHdAudio,
+        isForwarded = isForwarded,
+        forwardedNumber = forwardedNumber
     )
 
     companion object {
@@ -52,7 +56,9 @@ data class CallLogEntity(
             disconnectReason = entry.disconnectReason,
             transport = entry.transport,
             lineLabel = entry.lineLabel,
-            isHdAudio = entry.isHdAudio
+            isHdAudio = entry.isHdAudio,
+            isForwarded = entry.isForwarded,
+            forwardedNumber = entry.forwardedNumber
         )
     }
 }
