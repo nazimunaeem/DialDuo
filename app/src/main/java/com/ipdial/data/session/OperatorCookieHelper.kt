@@ -157,31 +157,107 @@ internal object OperatorCookieHelper {
         return stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
     }
 
+    private val NEXT_SCRIPT_SRC_REGEX = Regex(
+        """<script[^>]+src=["']([^"']*/_next/static/chunks/[^"']+\.js(?:\?[^"']*)?)["']""",
+        RegexOption.IGNORE_CASE
+    )
+    private val CREATE_SERVER_REF_REGEX = Regex(
+        """createServerReference\)?\(\s*["']([0-9a-f]{40,42})["'][^;)\n]{0,200}?["']([A-Za-z0-9_$]+)["']"""
+    )
+
     /**
      * Looks for a newer Next.js server action ID inside `/en/dashboard` HTML or serialized RSC scripts
      * when a hardcoded action hash returns a stale-action failure.
      */
     fun discoverActionIdFromHtml(html: String, fallbackActionId: String): String {
-        if (html.isBlank()) return fallbackActionId
-        val matches = NEXT_ACTION_HASH_REGEX.findAll(html).map { it.groupValues[1] }.distinct().toList()
-        if (matches.isEmpty()) return fallbackActionId
-        // Prefer an action hash closest to balance/dashboard keywords if present
-        val keywords = listOf("balance", "dashboard", "getBalance", "subscriber")
+        return discoverActionIdFromSource(
+            source = html,
+            fallbackActionId = fallbackActionId,
+            keywords = listOf("balance", "dashboard", "getBalance", "subscriber")
+        ) ?: fallbackActionId
+    }
+
+    /**
+     * Extracts same-origin Next.js static chunk URLs referenced by an HTML page,
+     * prioritizing chunks likely to contain auth/OTP/dashboard server actions.
+     */
+    fun extractNextScriptUrls(html: String, pageBaseUrl: String, maxUrls: Int = 6): List<String> {
+        if (html.isBlank() || maxUrls <= 0) return emptyList()
+        val cleanBase = pageBaseUrl.trim().trimEnd('/')
+        val resolved = NEXT_SCRIPT_SRC_REGEX.findAll(html)
+            .map { it.groupValues[1].trim() }
+            .filter { it.isNotEmpty() }
+            .map { raw ->
+                when {
+                    raw.startsWith("http://") || raw.startsWith("https://") -> raw
+                    raw.startsWith("//") -> "https:$raw"
+                    raw.startsWith("/") -> "$cleanBase$raw"
+                    else -> "$cleanBase/$raw"
+                }
+            }
+            .distinct()
+            .toList()
+
+        val priorityTerms = listOf("page", "otp", "auth", "login", "signin", "dashboard", "app", "layout")
+        return resolved
+            .sortedByDescending { url ->
+                val lower = url.lowercase(Locale.US)
+                var score = 0
+                priorityTerms.forEachIndexed { idx, term ->
+                    if (lower.contains(term)) score += (priorityTerms.size - idx)
+                }
+                score
+            }
+            .take(maxUrls)
+    }
+
+    /**
+     * Searches HTML or JS bundle text for a Next.js Server Action hash matching [keywords],
+     * preferring explicit `createServerReference("<hash>", ..., "<exportName>")` bindings.
+     */
+    fun discoverActionIdFromSource(
+        source: String,
+        fallbackActionId: String,
+        keywords: List<String>,
+        excludeIds: Set<String> = emptySet()
+    ): String? {
+        if (source.isBlank()) return null
+        val excluded = excludeIds + fallbackActionId
+        val lowerKeywords = keywords.map { it.lowercase(Locale.US) }
+
+        // 1. Prefer explicit createServerReference bindings where the action name matches a keyword.
+        for (match in CREATE_SERVER_REF_REGEX.findAll(source)) {
+            val hash = match.groupValues[1]
+            val name = match.groupValues[2].lowercase(Locale.US)
+            if (hash !in excluded && lowerKeywords.any { name.contains(it) }) {
+                return hash
+            }
+        }
+
+        // 2. Fallback: find the action hash closest to any keyword.
         for (kw in keywords) {
-            var idx = html.indexOf(kw, ignoreCase = true)
+            var idx = source.indexOf(kw, ignoreCase = true)
             while (idx >= 0) {
                 val windowStart = (idx - 350).coerceAtLeast(0)
-                val windowEnd = (idx + 350).coerceAtMost(html.length)
-                val slice = html.substring(windowStart, windowEnd)
+                val windowEnd = (idx + 350).coerceAtMost(source.length)
+                val slice = source.substring(windowStart, windowEnd)
                 val relIdx = idx - windowStart
                 val nearest = NEXT_ACTION_HASH_REGEX.findAll(slice)
+                    .filter { it.groupValues[1] !in excluded }
                     .minByOrNull { kotlin.math.abs(it.range.first - relIdx) }
                     ?.groupValues
                     ?.getOrNull(1)
                 if (!nearest.isNullOrBlank()) return nearest
-                idx = html.indexOf(kw, startIndex = idx + kw.length, ignoreCase = true)
+                idx = source.indexOf(kw, startIndex = idx + kw.length, ignoreCase = true)
             }
         }
-        return matches.firstOrNull { it != fallbackActionId } ?: fallbackActionId
+
+        // 3. Only return an unmatched hash when explicitly requested for balance fallback compatibility.
+        val allMatches = NEXT_ACTION_HASH_REGEX.findAll(source)
+            .map { it.groupValues[1] }
+            .distinct()
+            .filter { it !in excluded }
+            .toList()
+        return if (allMatches.size == 1) allMatches.first() else null
     }
 }

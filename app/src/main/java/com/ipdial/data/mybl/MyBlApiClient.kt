@@ -12,6 +12,7 @@ import java.util.concurrent.ConcurrentHashMap
 object MyBlApiClient {
 
     const val BASE_URL = "https://myblapi.banglalink.net/api/v1"
+    const val REFRESH_TOKEN_URL = "$BASE_URL/refresh"
     const val VERIFY_OTP_URL = "https://myblapi.banglalink.net/api/v2/verify-otp"
     const val BALANCE_DETAILS_URL = "$BASE_URL/balance/details/all"
     const val BALANCE_INTERNET_URL = "$BASE_URL/balance/details/internet"
@@ -70,74 +71,228 @@ object MyBlApiClient {
         "/password-login"
     )
 
-    suspend fun fetchAllBalanceDetails(accessToken: String): MyBlApiResult<MyBlBalanceSummary> =
-        withContext(Dispatchers.IO) {
-            val cleanToken = accessToken.trim()
-                .removePrefix("Bearer ")
-                .removePrefix("bearer ")
-                .trim()
-            if (cleanToken.isBlank()) {
-                return@withContext MyBlApiResult.Failure(
-                    message = "Please sign in with your Banglalink number first.",
-                    isUnauthorized = true
+    internal interface MyBlHttpTransport {
+        fun get(
+            urlString: String,
+            cookies: MutableMap<String, String>?,
+            extraHeaders: Map<String, String>
+        ): HttpRawResult
+
+        fun post(
+            urlString: String,
+            payload: JsonObject,
+            cookies: MutableMap<String, String>?,
+            extraHeaders: Map<String, String>
+        ): HttpRawResult
+    }
+
+    private val defaultTransport = object : MyBlHttpTransport {
+        override fun get(
+            urlString: String,
+            cookies: MutableMap<String, String>?,
+            extraHeaders: Map<String, String>
+        ): HttpRawResult = executeGetJsonRaw(urlString, cookies, extraHeaders)
+
+        override fun post(
+            urlString: String,
+            payload: JsonObject,
+            cookies: MutableMap<String, String>?,
+            extraHeaders: Map<String, String>
+        ): HttpRawResult = executePostJson(urlString, payload, cookies, extraHeaders)
+    }
+
+    @Volatile
+    internal var transport: MyBlHttpTransport = defaultTransport
+
+    internal fun resetTransportForTests() {
+        transport = defaultTransport
+    }
+
+    private fun normalizeBearerToken(raw: String): String =
+        raw.trim()
+            .removePrefix("Bearer ")
+            .removePrefix("bearer ")
+            .trim()
+
+    suspend fun refreshAccessToken(
+        refreshToken: String,
+        currentAccessToken: String = "",
+        fallbackMsisdn: String = ""
+    ): MyBlApiResult<MyBlAuthTokens> = withContext(Dispatchers.IO) {
+        refreshAccessTokenInternal(refreshToken, currentAccessToken, fallbackMsisdn)
+    }
+
+    private fun refreshAccessTokenInternal(
+        refreshToken: String,
+        currentAccessToken: String = "",
+        fallbackMsisdn: String = ""
+    ): MyBlApiResult<MyBlAuthTokens> {
+        val cleanRefreshToken = refreshToken.trim()
+        if (cleanRefreshToken.isBlank()) {
+            return MyBlApiResult.Failure(
+                message = "Session expired or unauthorized. Please log in again.",
+                isUnauthorized = true
+            )
+        }
+        val cleanAccessToken = normalizeBearerToken(currentAccessToken)
+        val payload = JsonObject().apply {
+            addProperty("refresh_token", cleanRefreshToken)
+        }
+        val headers = if (cleanAccessToken.isNotBlank()) {
+            mapOf("Authorization" to "Bearer $cleanAccessToken")
+        } else {
+            emptyMap()
+        }
+        return when (val res = postJson(REFRESH_TOKEN_URL, payload, extraHeaders = headers)) {
+            is HttpRawResult.Success -> {
+                val tokens = MyBlBalanceParser.extractAuthTokens(res.body, fallbackMsisdn)
+                if (tokens == null) {
+                    val serverMsg = MyBlBalanceParser.extractMessage(res.body)
+                    MyBlApiResult.Failure(
+                        message = serverMsg ?: "Session expired or unauthorized. Please log in again.",
+                        isUnauthorized = true,
+                        httpCode = res.code
+                    )
+                } else {
+                    val resolved = tokens.copy(
+                        accessToken = normalizeBearerToken(tokens.accessToken),
+                        refreshToken = tokens.refreshToken.trim().ifBlank { cleanRefreshToken }
+                    )
+                    MyBlApiResult.Success(resolved, resolved.message)
+                }
+            }
+            is HttpRawResult.Error -> {
+                val serverMsg = MyBlBalanceParser.extractMessage(res.body)
+                MyBlApiResult.Failure(
+                    message = serverMsg ?: "Session expired or unauthorized. Please log in again.",
+                    isUnauthorized = res.code == 401 || res.code == 403,
+                    httpCode = res.code
                 )
+            }
+            is HttpRawResult.NetworkError -> {
+                MyBlApiResult.Failure(res.message)
+            }
+        }
+    }
+
+    suspend fun fetchAllBalanceDetails(
+        accessToken: String,
+        refreshToken: String = "",
+        fallbackMsisdn: String = "",
+        onTokensRefreshed: (suspend (MyBlAuthTokens) -> Unit)? = null
+    ): MyBlApiResult<MyBlBalanceSummary> =
+        withContext(Dispatchers.IO) {
+            var activeToken = normalizeBearerToken(accessToken)
+            var activeRefreshToken = refreshToken.trim()
+            var hasAttemptedRefresh = false
+
+            if (activeToken.isBlank()) {
+                if (activeRefreshToken.isBlank()) {
+                    return@withContext MyBlApiResult.Failure(
+                        message = "Please sign in with your Banglalink number first.",
+                        isUnauthorized = true
+                    )
+                }
+                hasAttemptedRefresh = true
+                when (val refreshed = refreshAccessTokenInternal(activeRefreshToken, "", fallbackMsisdn)) {
+                    is MyBlApiResult.Success -> {
+                        activeToken = refreshed.data.accessToken
+                        activeRefreshToken = refreshed.data.refreshToken.ifBlank { activeRefreshToken }
+                        onTokensRefreshed?.invoke(
+                            refreshed.data.copy(
+                                accessToken = activeToken,
+                                refreshToken = activeRefreshToken
+                            )
+                        )
+                    }
+                    is MyBlApiResult.Failure -> return@withContext refreshed
+                }
             }
 
             val candidates = listOf(
                 BALANCE_DETAILS_URL to BALANCE_INTERNET_URL,
                 WEB_API_BALANCE_ALL_URL to WEB_API_BALANCE_INTERNET_URL
             )
-            var lastFailure: MyBlApiResult.Failure? = null
 
-            for ((allUrl, internetUrl) in candidates) {
-                when (val res = getJsonWithBearer(allUrl, cleanToken)) {
-                    is HttpRawResult.Success -> {
-                        var parsed = MyBlBalanceParser.parseBalanceDetails(res.body)
-                            ?: return@withContext MyBlApiResult.Failure(
-                                message = MyBlBalanceParser.extractMessage(res.body)
-                                    ?: "No balance details were returned by MyBL.",
-                                httpCode = res.code
-                            )
+            var shouldRetryAfterRefresh: Boolean
+            var finalFailure: MyBlApiResult.Failure? = null
 
-                        if (parsed.internetTotalText.isBlank()) {
-                            val inetRes = getJsonWithBearer(internetUrl, cleanToken)
-                            if (inetRes is HttpRawResult.Success) {
-                                val inetParsed = MyBlBalanceParser.parseBalanceDetails(inetRes.body)
-                                if (inetParsed != null) {
-                                    parsed = parsed.copy(
-                                        internetTotalText = inetParsed.internetTotalText,
-                                        packs = (parsed.packs + inetParsed.packs).distinctBy { it.title to it.amountText }
-                                    )
+            do {
+                shouldRetryAfterRefresh = false
+                var lastFailure: MyBlApiResult.Failure? = null
+
+                for ((allUrl, internetUrl) in candidates) {
+                    when (val res = getJsonWithBearer(allUrl, activeToken)) {
+                        is HttpRawResult.Success -> {
+                            var parsed = MyBlBalanceParser.parseBalanceDetails(res.body)
+                                ?: return@withContext MyBlApiResult.Failure(
+                                    message = MyBlBalanceParser.extractMessage(res.body)
+                                        ?: "No balance details were returned by MyBL.",
+                                    httpCode = res.code
+                                )
+
+                            if (parsed.internetTotalText.isBlank()) {
+                                val inetRes = getJsonWithBearer(internetUrl, activeToken)
+                                if (inetRes is HttpRawResult.Success) {
+                                    val inetParsed = MyBlBalanceParser.parseBalanceDetails(inetRes.body)
+                                    if (inetParsed != null) {
+                                        parsed = parsed.copy(
+                                            internetTotalText = inetParsed.internetTotalText,
+                                            packs = (parsed.packs + inetParsed.packs).distinctBy { it.title to it.amountText }
+                                        )
+                                    }
                                 }
                             }
-                        }
 
-                        return@withContext MyBlApiResult.Success(parsed)
-                    }
-                    is HttpRawResult.Error -> {
-                        val serverMsg = MyBlBalanceParser.extractMessage(res.body)
-                        if (res.code == 401 || res.code == 403) {
-                            return@withContext MyBlApiResult.Failure(
-                                message = serverMsg ?: "Session expired or unauthorized. Please log in again.",
-                                isUnauthorized = true,
+                            return@withContext MyBlApiResult.Success(parsed)
+                        }
+                        is HttpRawResult.Error -> {
+                            val serverMsg = MyBlBalanceParser.extractMessage(res.body)
+                            if (res.code == 401 && !hasAttemptedRefresh && activeRefreshToken.isNotBlank()) {
+                                hasAttemptedRefresh = true
+                                when (val refreshed = refreshAccessTokenInternal(activeRefreshToken, activeToken, fallbackMsisdn)) {
+                                    is MyBlApiResult.Success -> {
+                                        activeToken = refreshed.data.accessToken
+                                        activeRefreshToken = refreshed.data.refreshToken.ifBlank { activeRefreshToken }
+                                        onTokensRefreshed?.invoke(
+                                            refreshed.data.copy(
+                                                accessToken = activeToken,
+                                                refreshToken = activeRefreshToken
+                                            )
+                                        )
+                                        shouldRetryAfterRefresh = true
+                                        break
+                                    }
+                                    is MyBlApiResult.Failure -> {
+                                        return@withContext refreshed
+                                    }
+                                }
+                            }
+                            if (res.code == 401 || res.code == 403) {
+                                return@withContext MyBlApiResult.Failure(
+                                    message = serverMsg ?: "Session expired or unauthorized. Please log in again.",
+                                    isUnauthorized = true,
+                                    httpCode = res.code
+                                )
+                            }
+                            lastFailure = MyBlApiResult.Failure(
+                                message = serverMsg ?: "Unable to fetch Banglalink balance (HTTP ${res.code}).",
                                 httpCode = res.code
                             )
+                            if (res.code !in setOf(404, 405)) {
+                                return@withContext lastFailure
+                            }
                         }
-                        lastFailure = MyBlApiResult.Failure(
-                            message = serverMsg ?: "Unable to fetch Banglalink balance (HTTP ${res.code}).",
-                            httpCode = res.code
-                        )
-                        if (res.code !in setOf(404, 405)) {
-                            return@withContext lastFailure
+                        is HttpRawResult.NetworkError -> {
+                            return@withContext MyBlApiResult.Failure(res.message)
                         }
-                    }
-                    is HttpRawResult.NetworkError -> {
-                        return@withContext MyBlApiResult.Failure(res.message)
                     }
                 }
-            }
 
-            lastFailure ?: MyBlApiResult.Failure("Unable to fetch Banglalink balance.")
+                finalFailure = lastFailure
+            } while (shouldRetryAfterRefresh)
+
+            finalFailure ?: MyBlApiResult.Failure("Unable to fetch Banglalink balance.")
         }
 
     suspend fun sendOtp(rawMsisdn: String): MyBlApiResult<String> = withContext(Dispatchers.IO) {
@@ -520,7 +675,7 @@ object MyBlApiClient {
         return firstGrantError ?: lastFailure ?: MyBlApiResult.Failure(defaultError)
     }
 
-    private sealed interface HttpRawResult {
+    internal sealed interface HttpRawResult {
         data class Success(val code: Int, val body: String) : HttpRawResult
         data class Error(val code: Int, val body: String) : HttpRawResult
         data class NetworkError(val message: String) : HttpRawResult
@@ -533,6 +688,19 @@ object MyBlApiClient {
         )
 
     private fun getJsonRaw(
+        urlString: String,
+        cookies: MutableMap<String, String>? = null,
+        extraHeaders: Map<String, String> = emptyMap()
+    ): HttpRawResult = transport.get(urlString, cookies, extraHeaders)
+
+    private fun postJson(
+        urlString: String,
+        payload: JsonObject,
+        cookies: MutableMap<String, String>? = null,
+        extraHeaders: Map<String, String> = emptyMap()
+    ): HttpRawResult = transport.post(urlString, payload, cookies, extraHeaders)
+
+    private fun executeGetJsonRaw(
         urlString: String,
         cookies: MutableMap<String, String>? = null,
         extraHeaders: Map<String, String> = emptyMap()
@@ -568,10 +736,11 @@ object MyBlApiClient {
         }
     }
 
-    private fun postJson(
+    private fun executePostJson(
         urlString: String,
         payload: JsonObject,
-        cookies: MutableMap<String, String>? = null
+        cookies: MutableMap<String, String>? = null,
+        extraHeaders: Map<String, String> = emptyMap()
     ): HttpRawResult {
         var conn: HttpURLConnection? = null
         return try {
@@ -585,6 +754,7 @@ object MyBlApiClient {
                 if (!cookies.isNullOrEmpty()) {
                     setRequestProperty("Cookie", cookies.entries.joinToString("; ") { "${it.key}=${it.value}" })
                 }
+                extraHeaders.forEach { (k, v) -> setRequestProperty(k, v) }
                 doOutput = true
                 setFixedLengthStreamingMode(bodyBytes.size)
                 connectTimeout = TIMEOUT_MS

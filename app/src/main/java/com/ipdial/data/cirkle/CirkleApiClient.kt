@@ -35,7 +35,56 @@ object CirkleApiClient {
     )
 
     private val pendingOtpSessions = ConcurrentHashMap<String, PendingOtpSession>()
+    private val discoveredSendOtpActionByBase = ConcurrentHashMap<String, String>()
+    private val discoveredVerifyOtpActionByBase = ConcurrentHashMap<String, String>()
     private val discoveredBalanceActionByBase = ConcurrentHashMap<String, String>()
+
+    internal interface CirkleHttpTransport {
+        fun get(urlString: String, cookiesToSend: Map<String, String>): RawHttpResult
+        fun post(
+            urlString: String,
+            actionId: String,
+            routerState: String,
+            body: String,
+            cookiesToSend: Map<String, String>,
+            originUrl: String,
+            accessToken: String
+        ): RawHttpResult
+    }
+
+    private val defaultTransport = object : CirkleHttpTransport {
+        override fun get(urlString: String, cookiesToSend: Map<String, String>): RawHttpResult =
+            executeGetPage(urlString, cookiesToSend)
+
+        override fun post(
+            urlString: String,
+            actionId: String,
+            routerState: String,
+            body: String,
+            cookiesToSend: Map<String, String>,
+            originUrl: String,
+            accessToken: String
+        ): RawHttpResult = executePostAction(
+            urlString = urlString,
+            actionId = actionId,
+            routerState = routerState,
+            body = body,
+            cookiesToSend = cookiesToSend,
+            originUrl = originUrl,
+            accessToken = accessToken
+        )
+    }
+
+    @Volatile
+    internal var transport: CirkleHttpTransport = defaultTransport
+
+    internal fun resetTransportForTests() {
+        transport = defaultTransport
+        pendingOtpSessions.clear()
+        discoveredSendOtpActionByBase.clear()
+        discoveredVerifyOtpActionByBase.clear()
+        discoveredBalanceActionByBase.clear()
+    }
 
     suspend fun sendOtp(
         rawMsisdn: String,
@@ -47,12 +96,27 @@ object CirkleApiClient {
             )
         val cleanBase = CirkleBalanceParser.normalizeBaseUrl(baseUrl)
         val sessionCookies = LinkedHashMap<String, String>()
+        var loginPageHtml = ""
+        var activeOrigin = cleanBase
+        var loginPageUrl = "$cleanBase$PATH_EN"
 
-        when (val initRes = getPage("$cleanBase$PATH_EN", sessionCookies)) {
-            is RawHttpResult.Success -> OperatorCookieHelper.applySetCookieHeaders(initRes.rawCookies, sessionCookies)
+        when (val initRes = getPage(loginPageUrl, sessionCookies)) {
+            is RawHttpResult.Success -> {
+                OperatorCookieHelper.applySetCookieHeaders(initRes.rawCookies, sessionCookies)
+                loginPageHtml = initRes.body
+                if (initRes.finalUrl.isNotBlank()) {
+                    loginPageUrl = initRes.finalUrl
+                    activeOrigin = extractOrigin(initRes.finalUrl, cleanBase)
+                }
+            }
             is RawHttpResult.HttpError -> {
+                val msg = extractErrorFromActionOrBody(
+                    body = initRes.body,
+                    code = initRes.code,
+                    fallback = "Failed to open Cirkle login page (HTTP ${initRes.code})."
+                )
                 return@withContext CirkleApiResult.Failure(
-                    message = "Failed to open Cirkle login page (HTTP ${initRes.code}).",
+                    message = msg,
                     httpCode = initRes.code
                 )
             }
@@ -65,7 +129,34 @@ object CirkleApiClient {
             add(JsonObject().apply { addProperty("msisdn", local) })
         }.toString()
 
-        when (val res = postAction("$cleanBase$PATH_EN", SEND_OTP_ACTION, ROUTER_STATE_EN, payload, sessionCookies, cleanBase)) {
+        val initialActionId = discoveredSendOtpActionByBase[cleanBase] ?: SEND_OTP_ACTION
+        var usedActionId = initialActionId
+        var res = postAction(loginPageUrl, usedActionId, ROUTER_STATE_EN, payload, sessionCookies, activeOrigin)
+
+        if (shouldRetryWithDiscoveredAction(res)) {
+            val discovered = discoverActionFromPageAndChunks(
+                pageHtml = loginPageHtml,
+                pageUrl = loginPageUrl,
+                baseOrigin = activeOrigin,
+                cookies = sessionCookies,
+                fallbackActionId = usedActionId,
+                keywords = listOf("sendOtp", "requestOtp", "send_otp", "request_otp", "otp"),
+                excludeIds = setOf(VERIFY_OTP_ACTION, GET_BALANCE_ACTION)
+            )
+            if (discovered != null && discovered != usedActionId) {
+                usedActionId = discovered
+                res = postAction(loginPageUrl, usedActionId, ROUTER_STATE_EN, payload, sessionCookies, activeOrigin)
+                if (res is RawHttpResult.Success &&
+                    CirkleBalanceParser.parseActionResponse(res.body, res.code) is CirkleActionParseResult.Success
+                ) {
+                    discoveredSendOtpActionByBase[cleanBase] = usedActionId
+                } else if (shouldRetryWithDiscoveredAction(res)) {
+                    discoveredSendOtpActionByBase.remove(cleanBase)
+                }
+            }
+        }
+
+        when (res) {
             is RawHttpResult.Success -> {
                 OperatorCookieHelper.applySetCookieHeaders(res.rawCookies, sessionCookies)
                 when (val parsed = CirkleBalanceParser.parseActionResponse(res.body, res.code)) {
@@ -91,7 +182,12 @@ object CirkleApiClient {
                 }
             }
             is RawHttpResult.HttpError -> {
-                val msg = extractErrorFromActionOrBody(res.body, res.code, "Failed to send OTP (HTTP ${res.code}).")
+                val fallback = if (res.code == 409) {
+                    "Cirkle rejected the OTP request (HTTP 409 Conflict). If an OTP was already sent recently, wait a moment and try again; otherwise Cirkle may have updated its login flow."
+                } else {
+                    "Failed to send OTP (HTTP ${res.code})."
+                }
+                val msg = extractErrorFromActionOrBody(res.body, res.code, fallback)
                 CirkleApiResult.Failure(message = msg, httpCode = res.code)
             }
             is RawHttpResult.NetworkError -> CirkleApiResult.Failure(res.message)
@@ -128,7 +224,33 @@ object CirkleApiClient {
 
         val verifyMsg: String
         var cookieExpiryMs = 0L
-        when (val verifyRes = postAction("$cleanBase$PATH_EN", VERIFY_OTP_ACTION, ROUTER_STATE_EN, verifyPayload, sessionCookies, cleanBase)) {
+        var verifyActionId = discoveredVerifyOtpActionByBase[cleanBase] ?: VERIFY_OTP_ACTION
+        var verifyRes = postAction("$cleanBase$PATH_EN", verifyActionId, ROUTER_STATE_EN, verifyPayload, sessionCookies, cleanBase)
+
+        if (shouldRetryWithDiscoveredAction(verifyRes)) {
+            val discovered = discoverActionFromPageAndChunks(
+                pageHtml = "",
+                pageUrl = "$cleanBase$PATH_EN",
+                baseOrigin = cleanBase,
+                cookies = sessionCookies,
+                fallbackActionId = verifyActionId,
+                keywords = listOf("verifyOtp", "validateOtp", "verify_otp", "submitOtp"),
+                excludeIds = setOf(SEND_OTP_ACTION, GET_BALANCE_ACTION, discoveredSendOtpActionByBase[cleanBase].orEmpty())
+            )
+            if (discovered != null && discovered != verifyActionId) {
+                verifyActionId = discovered
+                verifyRes = postAction("$cleanBase$PATH_EN", verifyActionId, ROUTER_STATE_EN, verifyPayload, sessionCookies, cleanBase)
+                if (verifyRes is RawHttpResult.Success &&
+                    CirkleBalanceParser.parseActionResponse(verifyRes.body, verifyRes.code) is CirkleActionParseResult.Success
+                ) {
+                    discoveredVerifyOtpActionByBase[cleanBase] = verifyActionId
+                } else if (shouldRetryWithDiscoveredAction(verifyRes)) {
+                    discoveredVerifyOtpActionByBase.remove(cleanBase)
+                }
+            }
+        }
+
+        when (verifyRes) {
             is RawHttpResult.Success -> {
                 cookieExpiryMs = OperatorCookieHelper.combineEarliestExpiry(
                     cookieExpiryMs,
@@ -373,15 +495,134 @@ object CirkleApiClient {
 
     private fun shouldDiscoverNewActionId(res: RawHttpResult): Boolean = when (res) {
         is RawHttpResult.Success -> CirkleBalanceParser.parseActionResponse(res.body, res.code) is CirkleActionParseResult.Unreadable
-        is RawHttpResult.HttpError -> res.code == 400 || res.code == 404
+        is RawHttpResult.HttpError -> res.code == 400 || res.code == 404 || res.code == 409
         is RawHttpResult.NetworkError -> false
     }
+
+    internal fun shouldRetryWithDiscoveredAction(res: RawHttpResult): Boolean {
+        if (res is RawHttpResult.NetworkError) return false
+        val headers = when (res) {
+            is RawHttpResult.Success -> res.headers
+            is RawHttpResult.HttpError -> res.headers
+            is RawHttpResult.NetworkError -> emptyMap()
+        }
+        val actionNotFoundHeader = headers.entries.firstOrNull { (k, _) ->
+            k.equals("x-nextjs-action-not-found", ignoreCase = true) ||
+                k.equals("x-action-not-found", ignoreCase = true)
+        }?.value?.trim().orEmpty()
+        if (actionNotFoundHeader.isNotEmpty() &&
+            !actionNotFoundHeader.equals("0", ignoreCase = true) &&
+            !actionNotFoundHeader.equals("false", ignoreCase = true)
+        ) {
+            return true
+        }
+
+        val body = when (res) {
+            is RawHttpResult.Success -> res.body
+            is RawHttpResult.HttpError -> res.body
+            is RawHttpResult.NetworkError -> ""
+        }
+        val code = when (res) {
+            is RawHttpResult.Success -> res.code
+            is RawHttpResult.HttpError -> res.code
+            is RawHttpResult.NetworkError -> 0
+        }
+
+        val lowerBody = body.lowercase()
+        val mentionsStaleAction = lowerBody.contains("server action") ||
+            lowerBody.contains("action not found") ||
+            lowerBody.contains("unrecognized action") ||
+            lowerBody.contains("deployment skew")
+        if (mentionsStaleAction) return true
+
+        if (res is RawHttpResult.Success) {
+            return CirkleBalanceParser.parseActionResponse(body, code) is CirkleActionParseResult.Unreadable
+        }
+
+        if (code in setOf(400, 404, 409)) {
+            val parsed = CirkleBalanceParser.parseActionResponse(body, code)
+            if (parsed is CirkleActionParseResult.ActionError) {
+                return false
+            }
+            val extracted = CirkleBalanceParser.extractErrorMessage(body)?.lowercase().orEmpty()
+            val isBackendConflict = listOf(
+                "already sent",
+                "please wait",
+                "cooldown",
+                "too many",
+                "rate limit",
+                "try again in",
+                "blocked",
+                "locked",
+                "invalid number",
+                "not a valid",
+                "invalid mobile",
+                "invalid otp",
+                "expired otp",
+                "incorrect otp"
+            ).any { it in extracted }
+            return !isBackendConflict
+        }
+        return false
+    }
+
+    private fun discoverActionFromPageAndChunks(
+        pageHtml: String,
+        pageUrl: String,
+        baseOrigin: String,
+        cookies: MutableMap<String, String>,
+        fallbackActionId: String,
+        keywords: List<String>,
+        excludeIds: Set<String>
+    ): String? {
+        val htmlToScan = if (pageHtml.isNotBlank()) {
+            pageHtml
+        } else {
+            val fetched = getPage(pageUrl, cookies)
+            if (fetched is RawHttpResult.Success) {
+                OperatorCookieHelper.applySetCookieHeaders(fetched.rawCookies, cookies)
+                fetched.body
+            } else {
+                ""
+            }
+        }
+        if (htmlToScan.isBlank()) return null
+
+        OperatorCookieHelper.discoverActionIdFromSource(
+            source = htmlToScan,
+            fallbackActionId = fallbackActionId,
+            keywords = keywords,
+            excludeIds = excludeIds
+        )?.let { return it }
+
+        val chunkUrls = OperatorCookieHelper.extractNextScriptUrls(htmlToScan, baseOrigin, maxUrls = 6)
+        for (chunkUrl in chunkUrls) {
+            val chunkRes = getPage(chunkUrl, cookies)
+            if (chunkRes is RawHttpResult.Success) {
+                val found = OperatorCookieHelper.discoverActionIdFromSource(
+                    source = chunkRes.body,
+                    fallbackActionId = fallbackActionId,
+                    keywords = keywords,
+                    excludeIds = excludeIds
+                )
+                if (!found.isNullOrBlank()) return found
+            }
+        }
+        return null
+    }
+
+    private fun extractOrigin(urlString: String, fallback: String): String =
+        runCatching {
+            val parsed = URL(urlString)
+            val portPart = if (parsed.port != -1 && parsed.port != parsed.defaultPort) ":${parsed.port}" else ""
+            "${parsed.protocol}://${parsed.host}$portPart"
+        }.getOrDefault(fallback)
 
     private fun extractErrorFromActionOrBody(body: String, code: Int, fallback: String): String {
         return when (val parsed = CirkleBalanceParser.parseActionResponse(body, code)) {
             is CirkleActionParseResult.ActionError -> parsed.message
             is CirkleActionParseResult.Success -> CirkleBalanceParser.extractMessage(parsed.payload) ?: fallback
-            is CirkleActionParseResult.Unreadable -> CirkleBalanceParser.extractMessage(body) ?: fallback
+            is CirkleActionParseResult.Unreadable -> CirkleBalanceParser.extractErrorMessage(body) ?: fallback
         }
     }
 
@@ -397,13 +638,42 @@ object CirkleApiClient {
             lower.contains("403")
     }
 
-    private sealed interface RawHttpResult {
-        data class Success(val code: Int, val body: String, val rawCookies: List<String>) : RawHttpResult
-        data class HttpError(val code: Int, val body: String, val rawCookies: List<String>) : RawHttpResult
+    internal sealed interface RawHttpResult {
+        data class Success(
+            val code: Int,
+            val body: String,
+            val rawCookies: List<String>,
+            val finalUrl: String = "",
+            val headers: Map<String, String> = emptyMap()
+        ) : RawHttpResult
+
+        data class HttpError(
+            val code: Int,
+            val body: String,
+            val rawCookies: List<String>,
+            val finalUrl: String = "",
+            val headers: Map<String, String> = emptyMap()
+        ) : RawHttpResult
+
         data class NetworkError(val message: String, val isTimeout: Boolean = false) : RawHttpResult
     }
 
     private fun getPage(
+        urlString: String,
+        cookiesToSend: Map<String, String>
+    ): RawHttpResult = transport.get(urlString, cookiesToSend)
+
+    private fun postAction(
+        urlString: String,
+        actionId: String,
+        routerState: String,
+        body: String,
+        cookiesToSend: Map<String, String>,
+        originUrl: String,
+        accessToken: String = ""
+    ): RawHttpResult = transport.post(urlString, actionId, routerState, body, cookiesToSend, originUrl, accessToken)
+
+    private fun executeGetPage(
         urlString: String,
         cookiesToSend: Map<String, String>
     ): RawHttpResult {
@@ -422,11 +692,13 @@ object CirkleApiClient {
             }
             val code = conn.responseCode
             val cookies = OperatorCookieHelper.extractSetCookieHeaders(conn)
+            val headers = extractFlatHeaders(conn)
+            val finalUrl = conn.url?.toString().orEmpty()
             val body = OperatorCookieHelper.readResponseBody(conn, code)
             if (code in 200..299) {
-                RawHttpResult.Success(code, body, cookies)
+                RawHttpResult.Success(code, body, cookies, finalUrl, headers)
             } else {
-                RawHttpResult.HttpError(code, body, cookies)
+                RawHttpResult.HttpError(code, body, cookies, finalUrl, headers)
             }
         } catch (_: SocketTimeoutException) {
             try { conn?.disconnect() } catch (_: Exception) {}
@@ -440,7 +712,7 @@ object CirkleApiClient {
         }
     }
 
-    private fun postAction(
+    private fun executePostAction(
         urlString: String,
         actionId: String,
         routerState: String,
@@ -476,11 +748,13 @@ object CirkleApiClient {
             }
             val code = conn.responseCode
             val responseCookies = OperatorCookieHelper.extractSetCookieHeaders(conn)
+            val headers = extractFlatHeaders(conn)
+            val finalUrl = conn.url?.toString().orEmpty()
             val responseBody = OperatorCookieHelper.readResponseBody(conn, code)
             if (code in 200..299) {
-                RawHttpResult.Success(code, responseBody, responseCookies)
+                RawHttpResult.Success(code, responseBody, responseCookies, finalUrl, headers)
             } else {
-                RawHttpResult.HttpError(code, responseBody, responseCookies)
+                RawHttpResult.HttpError(code, responseBody, responseCookies, finalUrl, headers)
             }
         } catch (_: SocketTimeoutException) {
             try { conn?.disconnect() } catch (_: Exception) {}
@@ -492,6 +766,16 @@ object CirkleApiClient {
             try { conn?.disconnect() } catch (_: Exception) {}
             RawHttpResult.NetworkError(e.message ?: "Network error connecting to Cirkle.")
         }
+    }
+
+    private fun extractFlatHeaders(conn: HttpURLConnection): Map<String, String> {
+        val map = LinkedHashMap<String, String>()
+        conn.headerFields?.forEach { (name, values) ->
+            if (!name.isNullOrBlank() && !values.isNullOrEmpty()) {
+                map[name] = values.joinToString(", ")
+            }
+        }
+        return map
     }
 
     private fun percentEncode(value: String): String =

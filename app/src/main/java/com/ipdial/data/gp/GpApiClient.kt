@@ -429,6 +429,7 @@ object GpApiClient {
 
         var accountTitle = cachedAccountTitle
         var connectionType = cachedConnectionType
+        var accountFallbackBalance: Double? = null
         var earliestCookieExp = 0L
         var accountAuthFailure: GpApiResult.Failure? = null
 
@@ -467,6 +468,7 @@ object GpApiClient {
                         val parsedMeta = GpDashboardParser.parseAccountMetadata(accountJson)
                         accountTitle = parsedMeta.first
                         connectionType = parsedMeta.second
+                        accountFallbackBalance = GpDashboardParser.extractFallbackBalance(accountJson)
                     }
                 }
             }
@@ -492,14 +494,52 @@ object GpApiClient {
                     OperatorCookieHelper.applySetCookieHeaders(dashRes.setCookies, sessionCookies).earliestExpiryMs
                 )
                 outCookieExpiryMs[0] = earliestCookieExp
-                parseDashboardHttpResponse(
+                val firstParsed = parseDashboardHttpResponse(
                     dashRes = dashRes,
                     accountTitle = accountTitle,
                     connectionType = connectionType,
                     sessionCookies = sessionCookies,
                     earliestCookieExp = earliestCookieExp,
-                    fallbackAuthFailure = accountAuthFailure
+                    fallbackAuthFailure = accountAuthFailure,
+                    fallbackBalance = accountFallbackBalance
                 )
+                if (allowTimeoutRetry && shouldRetryDashboardForNullBalance(firstParsed)) {
+                    delay(350L)
+                    val retryCookies = LinkedHashMap(sessionCookies)
+                    val retryRes = executeChecked(
+                        method = "GET",
+                        url = DEFAULT_GP_DASHBOARD_URL,
+                        sessionCookies = retryCookies,
+                        headers = mapOf(
+                            "Authorization" to "Bearer $token",
+                            "channelId" to "weblogin",
+                            "Accept" to "text/html,application/xhtml+xml"
+                        )
+                    )
+                    if (retryRes is GpHttpResponse.Response) {
+                        sessionCookies.putAll(retryCookies)
+                        val retryExpiry = OperatorCookieHelper.combineEarliestExpiry(
+                            earliestCookieExp,
+                            OperatorCookieHelper.applySetCookieHeaders(retryRes.setCookies, sessionCookies).earliestExpiryMs
+                        )
+                        outCookieExpiryMs[0] = retryExpiry
+                        val retryParsed = parseDashboardHttpResponse(
+                            dashRes = retryRes,
+                            accountTitle = accountTitle,
+                            connectionType = connectionType,
+                            sessionCookies = sessionCookies,
+                            earliestCookieExp = retryExpiry,
+                            fallbackAuthFailure = accountAuthFailure,
+                            fallbackBalance = accountFallbackBalance
+                        )
+                        if (retryParsed is GpApiResult.Success &&
+                            (retryParsed.data.mainBalance != null || firstParsed !is GpApiResult.Success)
+                        ) {
+                            return@coroutineScope retryParsed
+                        }
+                    }
+                }
+                firstParsed
             }
         }
     }
@@ -545,13 +585,17 @@ object GpApiClient {
         )
     }
 
+    private fun shouldRetryDashboardForNullBalance(result: GpApiResult<GpBalanceSummary>): Boolean =
+        result is GpApiResult.Success && result.data.mainBalance == null
+
     private fun parseDashboardHttpResponse(
         dashRes: GpHttpResponse.Response,
         accountTitle: String,
         connectionType: String,
         sessionCookies: MutableMap<String, String>,
         earliestCookieExp: Long,
-        fallbackAuthFailure: GpApiResult.Failure?
+        fallbackAuthFailure: GpApiResult.Failure?,
+        fallbackBalance: Double? = null
     ): GpApiResult<GpBalanceSummary> {
         if (dashRes.code >= 400) {
             val unauth = dashRes.code == 401 || dashRes.code == 403
@@ -586,7 +630,8 @@ object GpApiClient {
             val parsed = GpDashboardParser.parseDashboardHtml(
                 pageHtml = dashRes.body,
                 accountTitle = accountTitle,
-                connectionType = connectionType
+                connectionType = connectionType,
+                fallbackBalance = fallbackBalance
             )
         ) {
             is GpDashboardParseResult.Success -> GpApiResult.Success(parsed.summary)

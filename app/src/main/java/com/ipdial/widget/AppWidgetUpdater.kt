@@ -105,13 +105,29 @@ object AppWidgetUpdater {
                 val sipAccounts = repo.accounts.first().filter { it.isEnabled }
 
                 val jobs = buildList {
-                    if (myBl.isSignedIn && myBl.accessToken.isNotBlank()) {
+                    if (myBl.accessToken.isNotBlank() || myBl.refreshToken.isNotBlank()) {
                         add(async {
-                            when (val res = MyBlApiClient.fetchAllBalanceDetails(myBl.accessToken)) {
+                            when (
+                                val res = MyBlApiClient.fetchAllBalanceDetails(
+                                    accessToken = myBl.accessToken,
+                                    refreshToken = myBl.refreshToken,
+                                    fallbackMsisdn = myBl.msisdn,
+                                    onTokensRefreshed = { refreshed ->
+                                        repo.updateMyBlTokens(
+                                            accessToken = refreshed.accessToken,
+                                            refreshToken = refreshed.refreshToken
+                                        )
+                                    }
+                                )
+                            ) {
                                 is MyBlApiResult.Success -> {
                                     repo.saveMyBlBalanceSnapshot(res.data.rawJson, res.data.fetchedAtMs)
                                 }
-                                is MyBlApiResult.Failure -> Unit
+                                is MyBlApiResult.Failure -> {
+                                    if (res.isUnauthorized) {
+                                        repo.updateMyBlRequiresReauth(true)
+                                    }
+                                }
                             }
                         })
                     }

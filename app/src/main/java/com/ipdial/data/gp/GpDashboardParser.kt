@@ -233,6 +233,29 @@ object GpDashboardParser {
         return title to connType
     }
 
+    fun extractFallbackBalance(accountObj: JsonObject): Double? {
+        val rootData = accountObj.get("data")?.takeIf { it.isJsonObject }?.asJsonObject
+        return extractBalanceFromObject(rootData) ?: extractBalanceFromObject(accountObj)
+    }
+
+    private fun extractBalanceFromObject(obj: JsonObject?): Double? {
+        if (obj == null) return null
+        val keys = listOf(
+            "balance",
+            "mainBalance",
+            "main_balance",
+            "accountBalance",
+            "account_balance",
+            "availableBalance",
+            "available_balance"
+        )
+        for (key in keys) {
+            val value = parseDoubleElement(obj.get(key))
+            if (value != null) return value
+        }
+        return null
+    }
+
     private fun extractNextDataJson(pageHtml: String): String? {
         val idIdx = pageHtml.indexOf("__NEXT_DATA__")
         if (idIdx >= 0) {
@@ -255,7 +278,8 @@ object GpDashboardParser {
         pageHtml: String,
         accountTitle: String = "",
         connectionType: String = "",
-        fetchedAtMs: Long = System.currentTimeMillis()
+        fetchedAtMs: Long = System.currentTimeMillis(),
+        fallbackBalance: Double? = null
     ): GpDashboardParseResult {
         val nextDataRaw = extractNextDataJson(pageHtml)
             ?: return GpDashboardParseResult.Failure("Dashboard did not include its Next.js data block.")
@@ -280,7 +304,8 @@ object GpDashboardParser {
             return GpDashboardParseResult.Failure("Dashboard did not include page properties.")
         }
 
-        val dashboardEl = pagePropsEl.asJsonObject.get("dashboard_basic_data")
+        val pagePropsObj = pagePropsEl.asJsonObject
+        val dashboardEl = pagePropsObj.get("dashboard_basic_data")
         val dashboardData = if (dashboardEl != null && dashboardEl.isJsonObject) {
             dashboardEl.asJsonObject
         } else {
@@ -288,29 +313,37 @@ object GpDashboardParser {
         }
 
         val requiredFields = listOf("balance", "int_available", "voice_available", "sms_available")
-        val missingFields = requiredFields.filter { field ->
+        val missingKeys = requiredFields.filter { field -> !dashboardData.has(field) }
+        val hasAnyNonNull = requiredFields.any { field ->
             val el = dashboardData.get(field)
-            el == null || el.isJsonNull
+            el != null && !el.isJsonNull
         }
 
-        if (missingFields.isNotEmpty()) {
+        if (missingKeys.isNotEmpty() || (!hasAnyNonNull && fallbackBalance == null)) {
+            val nullOrMissingFields = requiredFields.filter { field ->
+                val el = dashboardData.get(field)
+                el == null || el.isJsonNull
+            }
             val fieldsDesc = describeResponseShape(dashboardData, "dashboard_basic_data")
                 .joinToString("; ")
                 .ifBlank { "(none)" }
             return GpDashboardParseResult.Failure(
                 "Dashboard did not return all expected balance fields. " +
-                    "Missing fields: ${missingFields.joinToString(", ")}. " +
+                    "Missing fields: ${nullOrMissingFields.joinToString(", ")}. " +
                     "Available dashboard fields and types: $fieldsDesc"
             )
         }
 
         val balanceEl = dashboardData.get("balance")
+        val rawBalanceText = elementToDisplayString(balanceEl)
         val numericBalance = parseDoubleElement(balanceEl)
-        val balanceFormatted = when {
-            numericBalance != null -> String.format(Locale.US, "%.2f", numericBalance)
-            else -> elementToDisplayString(balanceEl).ifBlank { "0.00" }
+            ?: extractBalanceFromObject(pagePropsObj)
+            ?: fallbackBalance
+        val mainBalanceText = when {
+            numericBalance != null -> "৳ ${String.format(Locale.US, "%.2f", numericBalance)}"
+            rawBalanceText.isNotBlank() -> "৳ $rawBalanceText"
+            else -> "—"
         }
-        val mainBalanceText = "৳ $balanceFormatted"
 
         val internetStr = elementToDisplayString(dashboardData.get("int_available")).ifBlank { "0 MB" }
         val voiceRaw = formatNumericOrString(dashboardData.get("voice_available")).ifBlank { "0" }

@@ -382,6 +382,18 @@ class AccountRepository(private val context: Context) {
         }
     }
 
+    suspend fun updateMyBlTokens(accessToken: String, refreshToken: String = "") {
+        context.dataStore.edit { prefs ->
+            if (accessToken.isNotBlank()) {
+                prefs[myBlAccessTokenKey] = encryptPassword(accessToken.trim())
+            }
+            if (refreshToken.isNotBlank()) {
+                prefs[myBlRefreshTokenKey] = encryptPassword(refreshToken.trim())
+            }
+            prefs[myBlRequiresReauthKey] = false
+        }
+    }
+
     suspend fun saveMyBlBalanceSnapshot(rawJson: String, fetchedAtMs: Long) {
         context.dataStore.edit { prefs ->
             prefs[myBlLastBalanceJsonKey] = rawJson

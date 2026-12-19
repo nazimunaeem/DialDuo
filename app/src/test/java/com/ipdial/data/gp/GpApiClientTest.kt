@@ -161,4 +161,95 @@ class GpApiClientTest {
         assertTrue(res is GpApiResult.Success)
         assertEquals(listOf(DEFAULT_GP_DASHBOARD_URL), urls)
     }
+
+    @Test
+    fun refreshLine_retriesOnceWhenDashboardBalanceIsNullAndAcceptsPopulatedRetry() = runBlocking {
+        var dashCalls = 0
+        GpApiClient.transport = object : GpHttpTransport {
+            override fun execute(
+                request: GpHttpRequest,
+                sessionCookies: MutableMap<String, String>
+            ): GpHttpResponse {
+                return when (request.url) {
+                    DEFAULT_GP_ACCOUNT_API -> GpHttpResponse.Response(
+                        code = 200,
+                        finalUrl = request.url,
+                        body = """{"status":true,"data":{"customerName":"GP User","connectionType":"Prepaid"}}"""
+                    )
+                    DEFAULT_GP_DASHBOARD_URL -> {
+                        dashCalls++
+                        val body = if (dashCalls == 1) {
+                            """<script id="__NEXT_DATA__">{"props":{"pageProps":{"dashboard_basic_data":{"balance":null,"int_available":null,"voice_available":12,"sms_available":3}}}}</script>"""
+                        } else {
+                            """<script id="__NEXT_DATA__">{"props":{"pageProps":{"dashboard_basic_data":{"balance":44.0,"int_available":"500 MB","voice_available":12,"sms_available":3}}}}</script>"""
+                        }
+                        GpHttpResponse.Response(200, request.url, body)
+                    }
+                    else -> error("Unexpected URL: ${request.url}")
+                }
+            }
+        }
+
+        val res = GpApiClient.refreshLine(
+            line = GpLineAccount(
+                id = "gp_01712345678",
+                msisdn = "01712345678",
+                accessToken = "gp_jwt"
+            ),
+            allowTimeoutRetry = true,
+            skipAccountLookupIfCached = false
+        )
+
+        assertTrue(res is GpApiResult.Success)
+        val summary = (res as GpApiResult.Success).data.summary
+        assertEquals(2, dashCalls)
+        assertEquals("৳ 44.00", summary.mainBalanceText)
+        assertEquals("500 MB", summary.internetAvailable)
+    }
+
+    @Test
+    fun refreshLine_succeedsWithPlaceholderBalanceWhenDashboardStaysNullAfterRetry() = runBlocking {
+        var dashCalls = 0
+        GpApiClient.transport = object : GpHttpTransport {
+            override fun execute(
+                request: GpHttpRequest,
+                sessionCookies: MutableMap<String, String>
+            ): GpHttpResponse {
+                return when (request.url) {
+                    DEFAULT_GP_ACCOUNT_API -> GpHttpResponse.Response(
+                        code = 200,
+                        finalUrl = request.url,
+                        body = """{"status":true,"data":{"customerName":"GP User","connectionType":"Prepaid"}}"""
+                    )
+                    DEFAULT_GP_DASHBOARD_URL -> {
+                        dashCalls++
+                        GpHttpResponse.Response(
+                            code = 200,
+                            finalUrl = request.url,
+                            body = """<script id="__NEXT_DATA__">{"props":{"pageProps":{"dashboard_basic_data":{"balance":null,"int_available":null,"voice_available":0,"sms_available":0}}}}</script>"""
+                        )
+                    }
+                    else -> error("Unexpected URL: ${request.url}")
+                }
+            }
+        }
+
+        val res = GpApiClient.refreshLine(
+            line = GpLineAccount(
+                id = "gp_01712345678",
+                msisdn = "01712345678",
+                accessToken = "gp_jwt"
+            ),
+            allowTimeoutRetry = true,
+            skipAccountLookupIfCached = false
+        )
+
+        assertTrue(res is GpApiResult.Success)
+        val summary = (res as GpApiResult.Success).data.summary
+        assertEquals(2, dashCalls)
+        assertEquals("—", summary.mainBalanceText)
+        assertEquals("0 MB", summary.internetAvailable)
+        assertEquals("0 Min", summary.voiceDisplay)
+        assertEquals("0 SMS", summary.smsDisplay)
+    }
 }

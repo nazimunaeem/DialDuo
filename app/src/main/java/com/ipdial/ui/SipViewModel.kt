@@ -3888,7 +3888,11 @@ class SipViewModel @JvmOverloads constructor(
                         _myBlOtpSentToMsisdn.value = null
                         _myBlStatusMessage.value = null
                         onSuccess()
-                        fetchMyBlBalanceInternal(auth.data.accessToken)
+                        fetchMyBlBalanceInternal(
+                            token = auth.data.accessToken,
+                            refreshToken = auth.data.refreshToken,
+                            msisdn = normalized
+                        )
                     }
                     is MyBlApiResult.Failure -> {
                         _myBlError.value = auth.message
@@ -3917,7 +3921,11 @@ class SipViewModel @JvmOverloads constructor(
                         )
                         _myBlOtpSentToMsisdn.value = null
                         onSuccess()
-                        fetchMyBlBalanceInternal(auth.data.accessToken)
+                        fetchMyBlBalanceInternal(
+                            token = auth.data.accessToken,
+                            refreshToken = auth.data.refreshToken,
+                            msisdn = normalized
+                        )
                     }
                     is MyBlApiResult.Failure -> {
                         _myBlError.value = auth.message
@@ -3930,21 +3938,41 @@ class SipViewModel @JvmOverloads constructor(
     }
 
     fun fetchMyBlBalance() {
-        val token = myBlSession.value.accessToken
-        if (token.isBlank()) return
+        val session = myBlSession.value
+        if (session.accessToken.isBlank() && session.refreshToken.isBlank()) return
         clearMyBlFeedback()
         _myBlLoading.value = true
         viewModelScope.launch {
             try {
-                fetchMyBlBalanceInternal(token)
+                fetchMyBlBalanceInternal(
+                    token = session.accessToken,
+                    refreshToken = session.refreshToken,
+                    msisdn = session.msisdn
+                )
             } finally {
                 _myBlLoading.value = false
             }
         }
     }
 
-    private suspend fun fetchMyBlBalanceInternal(token: String) {
-        when (val result = MyBlApiClient.fetchAllBalanceDetails(token)) {
+    private suspend fun fetchMyBlBalanceInternal(
+        token: String,
+        refreshToken: String = "",
+        msisdn: String = ""
+    ) {
+        when (
+            val result = MyBlApiClient.fetchAllBalanceDetails(
+                accessToken = token,
+                refreshToken = refreshToken,
+                fallbackMsisdn = msisdn,
+                onTokensRefreshed = { refreshed ->
+                    repo.updateMyBlTokens(
+                        accessToken = refreshed.accessToken,
+                        refreshToken = refreshed.refreshToken
+                    )
+                }
+            )
+        ) {
             is MyBlApiResult.Success -> {
                 _myBlBalance.value = result.data
                 _myBlError.value = null

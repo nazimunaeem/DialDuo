@@ -99,6 +99,43 @@ object CirkleBalanceParser {
         )
     }
 
+    /**
+     * Extracts a human-readable error message from a Next.js RSC stream (`1:{...}` or `1:E{...}`),
+     * direct JSON payload, or concise plain-text error response.
+     */
+    fun extractErrorMessage(responseText: String): String? {
+        val trimmed = responseText.trim()
+        if (trimmed.isEmpty()) return null
+
+        for (line in trimmed.lineSequence()) {
+            val sepIdx = line.indexOf(':')
+            if (sepIdx < 0) continue
+            val rawPayload = line.substring(sepIdx + 1).trim()
+            val jsonCandidate = if (rawPayload.startsWith("E{")) rawPayload.drop(1) else rawPayload
+            val obj = parseObject(jsonCandidate) ?: continue
+            val msg = extractMessage(obj)
+                ?: obj.get("data")?.takeIf { it.isJsonObject }?.asJsonObject?.let { extractMessage(it) }
+            if (!msg.isNullOrBlank()) return msg
+        }
+
+        extractMessage(trimmed)?.takeIf { it.isNotBlank() }?.let { return it }
+
+        val looksLikeHtml = trimmed.startsWith("<!", ignoreCase = true) ||
+            trimmed.startsWith("<html", ignoreCase = true) ||
+            trimmed.contains("<body", ignoreCase = true) ||
+            trimmed.contains("<script", ignoreCase = true)
+        if (!looksLikeHtml && trimmed.length <= 240 && !trimmed.startsWith("0:{")) {
+            val cleanPlain = trimmed
+                .replace(Regex("[\\r\\n\\t]+"), " ")
+                .replace(Regex("\\s{2,}"), " ")
+                .trim()
+            if (cleanPlain.isNotEmpty() && cleanPlain.any { it.isLetterOrDigit() }) {
+                return cleanPlain
+            }
+        }
+        return null
+    }
+
     fun parseDashboard(
         jsonBody: String,
         fetchedAtMs: Long = System.currentTimeMillis()
