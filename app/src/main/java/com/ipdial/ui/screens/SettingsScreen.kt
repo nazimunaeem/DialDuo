@@ -682,6 +682,22 @@ fun SettingsScreen(
             }
 
             item {
+                val offlineMissedCallAlerts by vm.offlineMissedCallAlerts.collectAsState()
+                SettingsRow(
+                    icon = Icons.Default.PhoneMissed,
+                    title = "Offline Missed-Call Alerts",
+                    subtitle = "Check AmarIP & Webvoice CDRs after reconnecting",
+                    trailing = {
+                        Switch(
+                            checked = offlineMissedCallAlerts,
+                            onCheckedChange = { vm.setOfflineMissedCallAlerts(it) }
+                        )
+                    },
+                    onClick = { vm.setOfflineMissedCallAlerts(!offlineMissedCallAlerts) }
+                )
+            }
+
+            item {
                 SettingsRow(
                     icon = Icons.Default.HeadsetMic,
                     title = "Call Audio Quality",

@@ -45,6 +45,7 @@ const val NOTIF_ID_INCOMING = 1002
 const val NOTIF_ID_MISSED = 1003
 private const val LEGACY_NOTIF_ID_SIM_MINIMIZED_BANNER = 1004
 const val NOTIF_ID_ONGOING_CALL = 1005
+private const val NOTIF_ID_OFFLINE_MISSED_BASE = 20000
 
 const val ACTION_ANSWER = "com.ipdial.ANSWER"
 const val ACTION_DECLINE = "com.ipdial.DECLINE"
@@ -188,17 +189,17 @@ fun buildServiceNotificationRegistrationSummary(
 ): ServiceNotificationRegistrationSummary {
     if (accounts.isEmpty()) {
         return ServiceNotificationRegistrationSummary(
-            collapsedText = "No active SIP accounts",
-            headerBadge = "No SIP accounts",
-            expandedLines = listOf("SIP: No accounts configured")
+            collapsedText = "No SIP accounts",
+            headerBadge = "",
+            expandedLines = emptyList()
         )
     }
     val enabled = accounts.filter { it.isEnabled }
     if (enabled.isEmpty()) {
         return ServiceNotificationRegistrationSummary(
-            collapsedText = "SIP accounts disabled",
-            headerBadge = "SIP disabled",
-            expandedLines = listOf("SIP: All accounts disabled")
+            collapsedText = "SIP disabled",
+            headerBadge = "",
+            expandedLines = emptyList()
         )
     }
 
@@ -220,64 +221,61 @@ fun buildServiceNotificationRegistrationSummary(
         } else {
             baseName
         }
-        val shortName = baseName.take(12).trim()
+        val shortName = if ((nameCounts[baseName] ?: 0) > 1 && acc.username.isNotBlank()) {
+            acc.username.take(10).trim()
+        } else {
+            baseName.take(12).trim()
+        }
         val statusLabel = formatServiceNotificationSipStatus(acc, isConnected)
         Triple(acc, fullLabel, shortName to statusLabel)
     }
 
-    val expandedLines = entries.map { (acc, fullLabel, pair) ->
-        val indicator = formatServiceNotificationSipStatusEmoji(acc, isConnected)
-        "$indicator $fullLabel — ${pair.second}"
+    val total = entries.size
+    val expandedLines = if (total > 1) {
+        entries.map { (acc, fullLabel, pair) ->
+            val indicator = formatServiceNotificationSipStatusEmoji(acc, isConnected)
+            "$indicator $fullLabel — ${pair.second}"
+        }
+    } else {
+        emptyList()
     }
 
-    val total = entries.size
-    val onlineCount = entries.count { it.first.regStatus == RegStatus.REGISTERED }
+    val onlineCount = entries.count { isConnected && it.first.regStatus == RegStatus.REGISTERED }
+    val registeringCount = entries.count { isConnected && it.first.regStatus == RegStatus.REGISTERING }
+    val downCount = total - onlineCount - registeringCount
     val allOffline = !isConnected || entries.all { it.third.second == "Offline" }
-    val allRegistering = entries.all { it.first.regStatus == RegStatus.REGISTERING }
-    val issues = entries.filter { it.first.regStatus != RegStatus.REGISTERED }
+    val allRegistering = isConnected && registeringCount == total
 
-    val (headerBadge, collapsedText) = when {
+    val collapsedText = when {
         total == 1 -> {
             val (acc, fullLabel, pair) = entries.first()
             val status = pair.second
             val indicator = formatServiceNotificationSipStatusEmoji(acc, isConnected)
-            if (status == "Offline" || !isConnected) {
-                "🔴 Offline" to "🔴 Offline • No internet"
-            } else {
-                "$indicator $fullLabel: $status" to "$indicator $fullLabel: $status"
+            when {
+                !isConnected || status == "Offline" -> "🔴 Offline"
+                acc.regStatus == RegStatus.REGISTERED -> "$indicator $fullLabel"
+                acc.regStatus == RegStatus.REGISTERING -> "$indicator $fullLabel · Registering"
+                else -> "$indicator $fullLabel · $status"
             }
         }
-        allOffline -> {
-            "🔴 Offline" to "🔴 Offline • No internet"
+        allOffline -> "🔴 Offline"
+        total <= 3 -> entries.joinToString("  ") { (acc, _, pair) ->
+            "${formatServiceNotificationSipStatusEmoji(acc, isConnected)} ${pair.first}"
         }
-        onlineCount == total -> {
-            "🟢 Online ($onlineCount/$total)" to "🟢 Online ($onlineCount/$total) • Ready for calls"
-        }
-        onlineCount > 0 -> {
-            val issuePreview = issues.take(2).joinToString(" • ") { (acc, _, pair) ->
-                val indicator = formatServiceNotificationSipStatusEmoji(acc, isConnected)
-                "$indicator ${pair.first}: ${pair.second}"
-            }
-            val badge = if (issues.size == 1) {
-                val (acc, _, pair) = issues.first()
-                val indicator = formatServiceNotificationSipStatusEmoji(acc, isConnected)
-                "🟢 $onlineCount/$total Online • $indicator ${pair.first}: ${pair.second}"
-            } else {
-                val issueIndicator = if (issues.all { it.first.regStatus == RegStatus.REGISTERING }) "🟠" else "🔴"
-                "🟢 $onlineCount/$total Online • $issueIndicator ${issues.size} Unavailable"
-            }
-            badge to "🟢 $onlineCount/$total Online • $issuePreview"
-        }
-        allRegistering -> {
-            "🟠 Registering ($total)…" to "🟠 Registering $total SIP accounts…"
-        }
-        else -> {
-            val preview = entries.take(2).joinToString(" • ") { (acc, _, pair) ->
-                val indicator = formatServiceNotificationSipStatusEmoji(acc, isConnected)
-                "$indicator ${pair.first}: ${pair.second}"
-            }
-            preview to preview
-        }
+        onlineCount == total -> "🟢 $onlineCount/$total online"
+        allRegistering -> "🟠 Registering ($total)"
+        else -> buildList {
+            if (onlineCount > 0) add("🟢 $onlineCount/$total")
+            if (registeringCount > 0) add("🟠 $registeringCount")
+            if (downCount > 0) add("🔴 $downCount")
+        }.joinToString(" · ")
+    }
+
+    val headerBadge = when {
+        allOffline -> "🔴 Offline"
+        onlineCount == total -> "🟢 $onlineCount/$total"
+        allRegistering -> "🟠 Registering"
+        else -> "🟢 $onlineCount/$total"
     }
 
     return ServiceNotificationRegistrationSummary(
@@ -422,7 +420,7 @@ fun buildServiceNotificationBalanceSummary(
 
 fun buildServiceNotification(
     context: Context,
-    balanceSummary: ServiceNotificationBalanceSummary? = null,
+    @Suppress("UNUSED_PARAMETER") balanceSummary: ServiceNotificationBalanceSummary? = null,
     registrationSummary: ServiceNotificationRegistrationSummary? = null
 ): Notification {
     val intent = PendingIntent.getActivity(
@@ -434,32 +432,21 @@ fun buildServiceNotification(
         .setContentTitle(context.getString(R.string.app_name))
         .setSmallIcon(R.drawable.ic_notif_call)
         .setContentIntent(intent)
+        .setPriority(NotificationCompat.PRIORITY_MIN)
+        .setCategory(NotificationCompat.CATEGORY_SERVICE)
+        .setShowWhen(false)
+        .setLocalOnly(true)
         .setOnlyAlertOnce(true)
         .setSilent(true)
         .setOngoing(true)
 
-    if (balanceSummary != null && balanceSummary.collapsedText.isNotBlank()) {
-        val expandedAll = buildList {
-            registrationSummary?.expandedLines?.let { addAll(it) }
-            addAll(balanceSummary.expandedLines)
-        }
-        builder
-            .setContentText(balanceSummary.collapsedText)
-            .setSubText(registrationSummary?.headerBadge ?: "Ready to receive calls")
-            .setStyle(
-                NotificationCompat.BigTextStyle()
-                    .bigText(expandedAll.joinToString("\n"))
-            )
-    } else if (registrationSummary != null) {
-        builder.setContentText(registrationSummary.collapsedText)
-        if (registrationSummary.expandedLines.isNotEmpty()) {
-            builder.setStyle(
-                NotificationCompat.BigTextStyle()
-                    .bigText(registrationSummary.expandedLines.joinToString("\n"))
-            )
-        }
-    } else {
-        builder.setContentText("Ready to receive calls")
+    val text = registrationSummary?.collapsedText?.takeIf { it.isNotBlank() } ?: "Ready"
+    builder.setContentText(text)
+    if (registrationSummary != null && registrationSummary.expandedLines.isNotEmpty()) {
+        builder.setStyle(
+            NotificationCompat.BigTextStyle()
+                .bigText(registrationSummary.expandedLines.joinToString("\n"))
+        )
     }
 
     val notif = builder.build()
@@ -703,6 +690,65 @@ fun showMissedCallNotification(context: Context, callerName: String, remoteUri: 
         nm.notify(NOTIF_ID_MISSED, notif)
     } catch (t: Throwable) {
         Log.w("SipService", "Failed to post missed call notification: ${t.message}")
+    }
+}
+
+fun showOfflineMissedCallNotification(
+    context: Context,
+    accountId: String,
+    callerName: String,
+    callerNumber: String,
+    lineLabel: String,
+    count: Int,
+    timestampMs: Long
+) {
+    if (!hasPostNotificationsPermission(context)) return
+    try {
+        createNotificationChannels(context)
+        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+        val safeLine = lineLabel.trim().ifBlank { "SIP" }
+        val cleanNumber = callerNumber.trim().ifBlank { "Unknown" }
+        val displayName = callerName.trim().takeIf { it.isNotBlank() && it != cleanNumber }
+
+        val title = if (count > 1) {
+            "$count missed calls · $safeLine"
+        } else {
+            "Missed call · $safeLine"
+        }
+        val body = if (count > 1) {
+            val latest = displayName?.let { "$it ($cleanNumber)" } ?: cleanNumber
+            "Latest: $latest while offline"
+        } else {
+            val caller = displayName?.let { "$it ($cleanNumber)" } ?: cleanNumber
+            "$caller may have called while offline"
+        }
+
+        val tapIntent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val notifId = NOTIF_ID_OFFLINE_MISSED_BASE + (accountId.hashCode() and 0x7FFF)
+        val tapPi = PendingIntent.getActivity(
+            context,
+            notifId,
+            tapIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val notif = NotificationCompat.Builder(context, NOTIF_CHANNEL_MISSED)
+            .setContentTitle(title)
+            .setContentText(body)
+            .setSmallIcon(R.drawable.ic_notif_call)
+            .setContentIntent(tapPi)
+            .setWhen(timestampMs)
+            .setShowWhen(true)
+            .setAutoCancel(true)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setCategory(NotificationCompat.CATEGORY_MISSED_CALL)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .build()
+        nm.notify(notifId, notif)
+    } catch (t: Throwable) {
+        Log.w("SipService", "Failed to post offline missed call notification: ${t.message}")
     }
 }
 

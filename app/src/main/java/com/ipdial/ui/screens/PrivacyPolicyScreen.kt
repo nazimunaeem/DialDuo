@@ -201,7 +201,7 @@ fun PrivacyPolicyScreen(
                     title = "Opt-In External Services",
                     isGlass = isGlass,
                     bullets = listOf(
-                        "Your Configured SIP, STUN & TURN Servers: Registration, incoming calls, voice media, and optional balance URLs talk directly to the servers you configure—never via Google or Firebase push relays.",
+                        "Your Configured SIP, STUN & TURN Servers: Registration, calls, voice media, optional balance URLs, and (toggleable for AmarIP/Webvoice) offline missed-call CDR checks talk directly to your own providers—never via Google or Firebase push relays.",
                         "Opt-In TrueName Caller ID: Only if you sign in via OTP in Settings, verification and unknown caller numbers query Truecaller APIs over HTTPS. Your address book is never uploaded.",
                         "Opt-In SIM Operator Balances: Only if you link Banglalink, Grameenphone, Cirkle/Airtel, Robi, or Teletalk in Balance, credentials/tokens talk directly to that carrier's portal over HTTPS.",
                         "GitHub Releases & App Handoffs: Public GitHub APIs check for app updates. External apps, SMS quick-reply drafts (smsto:), and links (WhatsApp, Telegram, Signal, Meet, SupportKori) open only on your tap."

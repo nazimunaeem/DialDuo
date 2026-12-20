@@ -986,6 +986,9 @@ class SipViewModel @JvmOverloads constructor(
     val recordingAnnouncementEnabled: StateFlow<Boolean> = repo.recordingAnnouncementEnabled
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), true)
 
+    val offlineMissedCallAlerts: StateFlow<Boolean> = repo.offlineMissedCallAlerts
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), true)
+
     val globalNoiseCancellation: StateFlow<Boolean> = repo.globalNoiseCancellation
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), true)
 
@@ -1051,6 +1054,18 @@ class SipViewModel @JvmOverloads constructor(
     fun setRecordingAnnouncementEnabled(enabled: Boolean) {
         SipEngine.recordingAnnouncementEnabled = enabled
         viewModelScope.launch { repo.setRecordingAnnouncementEnabled(enabled) }
+    }
+    fun setOfflineMissedCallAlerts(enabled: Boolean) {
+        viewModelScope.launch {
+            repo.setOfflineMissedCallAlerts(enabled)
+            if (enabled) {
+                com.ipdial.service.OfflineMissedCallSyncManager.syncAsync(
+                    context = getApplication(),
+                    isReconnect = false,
+                    force = true
+                )
+            }
+        }
     }
     fun setGlobalNoiseCancellation(context: Context, enabled: Boolean) = viewModelScope.launch { repo.setGlobalNoiseCancellation(enabled) }
     fun setGlobalEcEnabled(context: Context, enabled: Boolean) = viewModelScope.launch {

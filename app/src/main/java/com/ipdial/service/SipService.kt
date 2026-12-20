@@ -298,9 +298,22 @@ class SipService : Service() {
     @Volatile private var latestBalanceSummary: ServiceNotificationBalanceSummary? = null
     @Volatile private var latestRegistrationSummary: ServiceNotificationRegistrationSummary? = null
 
+    @Volatile private var wasOfflineForCdrSync = false
+
     private fun setConnectedState(connected: Boolean) {
+        val previouslyConnected = isConnected
         isConnected = connected
         networkConnectedFlow.value = connected
+        if (!connected) {
+            wasOfflineForCdrSync = true
+        } else if (wasOfflineForCdrSync || !previouslyConnected) {
+            val isTrueReconnect = wasOfflineForCdrSync
+            wasOfflineForCdrSync = false
+            scope.launch(Dispatchers.IO) {
+                kotlinx.coroutines.delay(2_500L)
+                OfflineMissedCallSyncManager.sync(applicationContext, isReconnect = isTrueReconnect)
+            }
+        }
     }
     @Volatile private var isExplicitStop = false
     @Volatile private var lastKeepAliveRefreshAtMs = 0L
@@ -1209,6 +1222,7 @@ class SipService : Service() {
                 scope.launch(Dispatchers.IO) {
                     engineReady.await()
                     checkAndHealRegistrationsNow("resume check")
+                    OfflineMissedCallSyncManager.sync(applicationContext, isReconnect = false)
                 }
             }
             ACTION_RETRY_ACCOUNT -> {
@@ -2396,11 +2410,10 @@ class SipService : Service() {
             }.orEmpty()
             "$mode|$notifId|$primaryType|${session.callId}|${session.state}|${session.isOnHold}|${session.remoteDisplayName}|${session.participantCount}|$confSig"
         } else {
-            val balSig = balanceSummary?.let { "${it.collapsedText}|${it.expandedLines.joinToString("\n")}" }.orEmpty()
             val regSig = registrationSummary?.let {
                 "${it.collapsedText}|${it.headerBadge}|${it.expandedLines.joinToString("\n")}"
             }.orEmpty()
-            "$mode|$notifId|$primaryType|$balSig|$regSig"
+            "$mode|$notifId|$primaryType|$regSig"
         }
         if (!force && signature == lastForegroundSignature) return true
 

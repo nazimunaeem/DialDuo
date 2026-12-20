@@ -126,15 +126,17 @@ class SipServiceNotificationBalanceTest {
     @Test
     fun buildServiceNotificationRegistrationSummary_handlesEmptyDisabledSingleAndMultipleAccounts() {
         val empty = buildServiceNotificationRegistrationSummary(emptyList(), isConnected = true)
-        assertEquals("No active SIP accounts", empty.collapsedText)
-        assertEquals("No SIP accounts", empty.headerBadge)
+        assertEquals("No SIP accounts", empty.collapsedText)
+        assertEquals("", empty.headerBadge)
+        assertTrue(empty.expandedLines.isEmpty())
 
         val disabled = buildServiceNotificationRegistrationSummary(
             listOf(SipAccount(id = "a1", label = "AmarIP", username = "09600", domain = "sip.amarip.net", isEnabled = false)),
             isConnected = true
         )
-        assertEquals("SIP accounts disabled", disabled.collapsedText)
-        assertEquals("SIP disabled", disabled.headerBadge)
+        assertEquals("SIP disabled", disabled.collapsedText)
+        assertEquals("", disabled.headerBadge)
+        assertTrue(disabled.expandedLines.isEmpty())
 
         val singleOnline = buildServiceNotificationRegistrationSummary(
             listOf(
@@ -150,9 +152,26 @@ class SipServiceNotificationBalanceTest {
             ),
             isConnected = true
         )
-        assertEquals("🟢 AmarIP: Online", singleOnline.collapsedText)
-        assertEquals("🟢 AmarIP: Online", singleOnline.headerBadge)
-        assertEquals(listOf("🟢 AmarIP — Online"), singleOnline.expandedLines)
+        assertEquals("🟢 AmarIP", singleOnline.collapsedText)
+        assertEquals("🟢 1/1", singleOnline.headerBadge)
+        assertTrue(singleOnline.expandedLines.isEmpty())
+
+        val singleError = buildServiceNotificationRegistrationSummary(
+            listOf(
+                SipAccount(
+                    id = "a1",
+                    label = "AmarIP",
+                    username = "09600",
+                    domain = "sip.amarip.net",
+                    isEnabled = true,
+                    regStatus = RegStatus.ERROR,
+                    regStatusText = "Error (503): Service Unavailable"
+                )
+            ),
+            isConnected = true
+        )
+        assertEquals("🔴 AmarIP · Server busy (503)", singleError.collapsedText)
+        assertTrue(singleError.expandedLines.isEmpty())
 
         val singleOffline = buildServiceNotificationRegistrationSummary(
             listOf(
@@ -168,9 +187,9 @@ class SipServiceNotificationBalanceTest {
             ),
             isConnected = false
         )
-        assertEquals("🔴 Offline • No internet", singleOffline.collapsedText)
+        assertEquals("🔴 Offline", singleOffline.collapsedText)
         assertEquals("🔴 Offline", singleOffline.headerBadge)
-        assertEquals(listOf("🔴 AmarIP — Offline"), singleOffline.expandedLines)
+        assertTrue(singleOffline.expandedLines.isEmpty())
 
         val multiPartial = buildServiceNotificationRegistrationSummary(
             listOf(
@@ -195,8 +214,7 @@ class SipServiceNotificationBalanceTest {
             ),
             isConnected = true
         )
-        assertTrue(multiPartial.collapsedText.contains("🟢 1/2 Online"))
-        assertTrue(multiPartial.collapsedText.contains("🔴 KS Network: Server busy (503)"))
+        assertEquals("🟢 AmarIP  🔴 KS Network", multiPartial.collapsedText)
         assertEquals(
             listOf("🟢 AmarIP — Online", "🔴 KS Network — Server busy (503)"),
             multiPartial.expandedLines
@@ -223,7 +241,7 @@ class SipServiceNotificationBalanceTest {
             ),
             isConnected = true
         )
-        assertEquals("🟢 1/2 Online • 🟠 Office: Registering…", duplicateLabels.headerBadge)
+        assertEquals("🟢 1001  🟠 1002", duplicateLabels.collapsedText)
         assertEquals(
             listOf("🟢 Office (1001) — Online", "🟠 Office (1002) — Registering…"),
             duplicateLabels.expandedLines
@@ -236,8 +254,20 @@ class SipServiceNotificationBalanceTest {
             ),
             isConnected = true
         )
-        assertEquals("🟠 Registering (2)…", allRegistering.headerBadge)
-        assertEquals("🟠 Registering 2 SIP accounts…", allRegistering.collapsedText)
+        assertEquals("🟠 Registering", allRegistering.headerBadge)
+        assertEquals("🟠 Line 1  🟠 Line 2", allRegistering.collapsedText)
+
+        val fourMixed = buildServiceNotificationRegistrationSummary(
+            listOf(
+                SipAccount(id = "a1", label = "L1", username = "1", domain = "d", isEnabled = true, regStatus = RegStatus.REGISTERED),
+                SipAccount(id = "a2", label = "L2", username = "2", domain = "d", isEnabled = true, regStatus = RegStatus.REGISTERED),
+                SipAccount(id = "a3", label = "L3", username = "3", domain = "d", isEnabled = true, regStatus = RegStatus.REGISTERING),
+                SipAccount(id = "a4", label = "L4", username = "4", domain = "d", isEnabled = true, regStatus = RegStatus.ERROR)
+            ),
+            isConnected = true
+        )
+        assertEquals("🟢 2/4 · 🟠 1 · 🔴 1", fourMixed.collapsedText)
+        assertEquals(4, fourMixed.expandedLines.size)
     }
 
     @Test
