@@ -541,6 +541,15 @@ class SipService : Service() {
                     } catch (t: Throwable) {
                         Log.w("SipService", "Failed to save ended SIP leg call log: ${t.message}")
                     }
+                    if (missed) {
+                        val dialNumber = resolveMissedCallDialNumber(endedLeg.remoteUri, endedLeg.remoteDisplayName)
+                        com.ipdial.data.repository.SystemCallLogRepository.insertMissedCall(
+                            context = applicationContext,
+                            rawNumber = dialNumber,
+                            contactName = endedLeg.remoteDisplayName,
+                            timestampMs = endedLeg.startedAtMs
+                        )
+                    }
                 }
                 if (missed) {
                     showMissedCallNotification(this@SipService, endedLeg.remoteDisplayName, endedLeg.remoteUri)
@@ -714,7 +723,8 @@ class SipService : Service() {
                     cirkleLines = operators.cirkleLines,
                     teletalkLines = operators.teletalkLines,
                     selectedKeys = selections,
-                    isCustomized = customized
+                    isCustomized = customized,
+                    isConnected = online
                 )
                 val registrationSummary = buildServiceNotificationRegistrationSummary(
                     accounts = sipTriple.first,
@@ -2040,6 +2050,18 @@ class SipService : Service() {
                                 } catch (e: Throwable) {
                                     Log.w("SipService", "CallLog insert failed: ${e.message}")
                                 }
+                                if (entry.missed) {
+                                    val dialNumber = resolveMissedCallDialNumber(
+                                        sessionToLog.remoteUri,
+                                        sessionToLog.remoteDisplayName
+                                    )
+                                    com.ipdial.data.repository.SystemCallLogRepository.insertMissedCall(
+                                        context = applicationContext,
+                                        rawNumber = dialNumber,
+                                        contactName = sessionToLog.remoteDisplayName,
+                                        timestampMs = sessionToLog.startedAtMs
+                                    )
+                                }
                             }
                             if (entry.missed) {
                                 showMissedCallNotification(this@SipService, sessionToLog.remoteDisplayName, sessionToLog.remoteUri)
@@ -2410,10 +2432,13 @@ class SipService : Service() {
             }.orEmpty()
             "$mode|$notifId|$primaryType|${session.callId}|${session.state}|${session.isOnHold}|${session.remoteDisplayName}|${session.participantCount}|$confSig"
         } else {
+            val balSig = balanceSummary?.let {
+                "${it.collapsedText}|${it.expandedLines.joinToString("\n")}|${it.unbalancedSipLines.joinToString("\n")}"
+            }.orEmpty()
             val regSig = registrationSummary?.let {
                 "${it.collapsedText}|${it.headerBadge}|${it.expandedLines.joinToString("\n")}"
             }.orEmpty()
-            "$mode|$notifId|$primaryType|$regSig"
+            "$mode|$notifId|$primaryType|$balSig|$regSig"
         }
         if (!force && signature == lastForegroundSignature) return true
 

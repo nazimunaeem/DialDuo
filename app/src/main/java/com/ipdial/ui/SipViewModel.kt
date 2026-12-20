@@ -1565,7 +1565,9 @@ class SipViewModel @JvmOverloads constructor(
                         next
                     }
                     lines.forEach { line ->
-                        val hasCredentials = line.accessToken.isNotBlank() || line.sessionCookie.isNotBlank()
+                        val hasCredentials = line.accessToken.isNotBlank() ||
+                            line.refreshToken.isNotBlank() ||
+                            line.sessionCookie.isNotBlank()
                         if (hasCredentials && !line.requiresReauth && autoRefreshedIds.add(line.id)) {
                             refreshCirkleLine(line.id)
                         }
@@ -1634,12 +1636,7 @@ class SipViewModel @JvmOverloads constructor(
                         }
                         next
                     }
-                    lines.forEach { line ->
-                        val hasCredentials = line.accessToken.isNotBlank()
-                        if (hasCredentials && !line.requiresReauth && autoRefreshedGpIds.add(line.id)) {
-                            refreshGpLine(line.id)
-                        }
-                    }
+                    // Grameenphone balance temporarily unavailable; skip auto-refresh.
                 }
             }
             viewModelScope.launch {
@@ -2986,7 +2983,7 @@ class SipViewModel @JvmOverloads constructor(
         }
         refreshAllCirkleLines()
         refreshAllTeletalkLines()
-        refreshAllGpLines()
+        // Grameenphone balance temporarily unavailable
         // Robi balance temporarily unavailable (OTP disabled)
     }
 
@@ -2997,22 +2994,13 @@ class SipViewModel @JvmOverloads constructor(
      */
     fun refreshStaleOperatorSessionsOnResume() {
         val nowMs = System.currentTimeMillis()
-        gpLines.value.forEach { line ->
-            if (SessionKeepAlivePolicy.shouldRefreshOnResume(
-                    hasCredentials = line.accessToken.isNotBlank(),
-                    requiresReauth = line.requiresReauth,
-                    lastFetchedAtMs = line.lastFetchedAtMs,
-                    sessionExpiresAtMs = line.sessionExpiresAtMs,
-                    nowMs = nowMs
-                )
-            ) {
-                refreshGpLine(line.id, skipAccountLookupIfCached = true)
-            }
-        }
+        // Grameenphone balance temporarily unavailable; skip background refresh.
         // Robi balance temporarily unavailable (OTP disabled); skip background refresh.
         cirkleLines.value.forEach { line ->
             if (SessionKeepAlivePolicy.shouldRefreshOnResume(
-                    hasCredentials = line.accessToken.isNotBlank() || line.sessionCookie.isNotBlank(),
+                    hasCredentials = line.accessToken.isNotBlank() ||
+                        line.refreshToken.isNotBlank() ||
+                        line.sessionCookie.isNotBlank(),
                     requiresReauth = line.requiresReauth,
                     lastFetchedAtMs = line.lastFetchedAtMs,
                     sessionExpiresAtMs = line.sessionExpiresAtMs,
@@ -3060,9 +3048,7 @@ class SipViewModel @JvmOverloads constructor(
         if (sourcePrefixes.any { it == "banglalink" } && myBlSession.value.isSignedIn) {
             fetchMyBlBalance()
         }
-        sourcePrefixes.filter { it.startsWith("gp:") }.forEach {
-            refreshGpLine(it.removePrefix("gp:"))
-        }
+        // Grameenphone balance temporarily unavailable
         // Robi balance temporarily unavailable (OTP disabled)
         sourcePrefixes.filter { it.startsWith("cirkle:") }.forEach {
             refreshCirkleLine(it.removePrefix("cirkle:"))
@@ -3133,6 +3119,7 @@ class SipViewModel @JvmOverloads constructor(
                             label = label.trim().ifBlank { existing?.label.orEmpty() },
                             baseUrl = CirkleBalanceParser.normalizeBaseUrl(baseUrl),
                             accessToken = auth.accessToken.ifBlank { existing?.accessToken.orEmpty() },
+                            refreshToken = auth.refreshToken.ifBlank { existing?.refreshToken.orEmpty() },
                             sessionCookie = auth.sessionCookie.ifBlank { existing?.sessionCookie.orEmpty() },
                             lastDashboardJson = summary?.rawJson ?: existing?.lastDashboardJson.orEmpty(),
                             lastFetchedAtMs = summary?.fetchedAtMs ?: existing?.lastFetchedAtMs ?: 0L,
@@ -3228,7 +3215,10 @@ class SipViewModel @JvmOverloads constructor(
                         ))
                     }
                 }
-                if (savedLine.accessToken.isNotBlank() || savedLine.sessionCookie.isNotBlank()) {
+                if (savedLine.accessToken.isNotBlank() ||
+                    savedLine.refreshToken.isNotBlank() ||
+                    savedLine.sessionCookie.isNotBlank()
+                ) {
                     refreshCirkleLineInternal(savedLine)
                 }
                 onSuccess()
@@ -3272,6 +3262,8 @@ class SipViewModel @JvmOverloads constructor(
                     rawJson = result.data.rawJson,
                     fetchedAtMs = result.data.fetchedAtMs,
                     updatedSessionCookie = result.updatedSessionCookie,
+                    updatedAccessToken = result.updatedAccessToken,
+                    updatedRefreshToken = result.updatedRefreshToken,
                     sessionExpiresAtMs = result.sessionExpiresAtMs
                 )
                 AppWidgetUpdater.refreshBalanceWidgets(getApplication())
@@ -3289,6 +3281,8 @@ class SipViewModel @JvmOverloads constructor(
                 repo.updateCirkleSessionStatus(
                     lineId = line.id,
                     updatedSessionCookie = result.updatedSessionCookie,
+                    updatedAccessToken = result.updatedAccessToken,
+                    updatedRefreshToken = result.updatedRefreshToken,
                     sessionExpiresAtMs = result.sessionExpiresAtMs,
                     requiresReauth = if (result.isUnauthorized) true else null
                 )

@@ -6,6 +6,7 @@ import com.ipdial.data.model.SipAccount
 import com.ipdial.data.mybl.MyBlSession
 import com.ipdial.data.sip.MizuBalanceSource
 import com.ipdial.data.sip.MizuParsedBalance
+import com.ipdial.data.teletalk.TeletalkLineAccount
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -30,67 +31,171 @@ class SipServiceNotificationBalanceTest {
     }
 
     @Test
-    fun buildServiceNotificationBalanceSummary_formatsSipAndOperatorBalances() {
-        val gpJson = """
+    fun buildServiceNotificationBalanceSummary_formatsSipAndOperatorBalancesWithSipStatusEmojis() {
+        val ttJson = """
             {
-              "mainBalanceText": "৳45.50",
-              "internetAvailable": "2.5 GB",
-              "voiceDisplay": "30 Min",
-              "smsDisplay": "10 SMS"
+              "mainBalance": "৳45.50",
+              "remainingData": "2.5 GB"
             }
         """.trimIndent()
-        val summary = buildServiceNotificationBalanceSummary(
-            accounts = listOf(
-                SipAccount(id = "ks", label = "KS Network", username = "09652", domain = "110.76.128.122"),
-                SipAccount(id = "amar", label = "AmarIP", username = "09600", domain = "sip.amarip.net")
+        val accounts = listOf(
+            SipAccount(
+                id = "ks",
+                label = "KS Network",
+                username = "09652",
+                domain = "110.76.128.122",
+                isEnabled = true,
+                regStatus = RegStatus.ERROR,
+                regStatusText = "Error (503): Service Unavailable"
             ),
+            SipAccount(
+                id = "amar",
+                label = "AmarIP",
+                username = "09600",
+                domain = "sip.amarip.net",
+                isEnabled = true,
+                regStatus = RegStatus.REGISTERED,
+                regStatusText = "Registered (200 OK)"
+            ),
+            SipAccount(
+                id = "reg",
+                label = "Webvoice",
+                username = "09699",
+                domain = "sip.webvoice.net",
+                isEnabled = true,
+                regStatus = RegStatus.REGISTERING
+            )
+        )
+        val summary = buildServiceNotificationBalanceSummary(
+            accounts = accounts,
             detectedSipBalances = mapOf(
                 "ks" to MizuParsedBalance(amount = 14.24, currency = "BDT", rawText = "14.24", source = MizuBalanceSource.SIP_REGISTER)
             ),
-            cachedSipBalances = mapOf("amar" to "৳120.00"),
+            cachedSipBalances = mapOf("amar" to "৳120.00", "reg" to "৳50.00"),
             myBlSession = MyBlSession(),
-            gpLines = listOf(GpLineAccount(id = "gp1", msisdn = "01711000000", lastSummaryJson = gpJson, lastFetchedAtMs = 1L)),
+            gpLines = listOf(GpLineAccount(id = "gp1", msisdn = "01711000000", lastSummaryJson = """{"mainBalanceText":"৳99.00"}""", lastFetchedAtMs = 1L)),
             robiLines = emptyList(),
             cirkleLines = emptyList(),
-            teletalkLines = emptyList()
+            teletalkLines = listOf(TeletalkLineAccount(id = "tt1", msisdn = "01511000000", lastSummaryJson = ttJson, lastFetchedAtMs = 1L)),
+            isConnected = true
         )
         assertNotNull(summary)
-        assertTrue(summary!!.collapsedText.contains("GP:"))
-        assertTrue(summary.collapsedText.contains("KSN:"))
-        assertTrue(summary.collapsedText.contains("AMA:"))
-        assertEquals(3, summary.expandedLines.size)
-        assertTrue(summary.expandedLines.any { it.startsWith("Grameenphone:") && it.contains("Data: 2.5 GB") })
-        assertTrue(summary.expandedLines.any { it.startsWith("KS Network:") })
-        assertTrue(summary.expandedLines.any { it.startsWith("AmarIP:") && it.contains("120") })
+        val collapsedParts = summary!!.collapsedText.split(" • ")
+        assertTrue(collapsedParts.none { it.startsWith("GP:") })
+        assertTrue(collapsedParts.any { it.startsWith("TT:") })
+        assertTrue(collapsedParts.any { it.startsWith("🔴 KSN ") && !it.startsWith("🔴 KSN:") })
+        assertTrue(collapsedParts.any { it.startsWith("🟢 AMA ") && !it.startsWith("🟢 AMA:") })
+        assertTrue(collapsedParts.any { it.startsWith("🟠 WEB ") && !it.startsWith("🟠 WEB:") })
+        assertEquals(4, summary.expandedLines.size)
+        assertTrue(summary.expandedLines.any { it.startsWith("Teletalk:") && it.contains("Data: 2.5 GB") })
+        assertTrue(summary.expandedLines.any { it.startsWith("🔴 KSN ") && it.contains("14.24") })
+        assertTrue(summary.expandedLines.any { it.startsWith("🟢 AMA ") && it.contains("120") })
+        assertTrue(summary.expandedLines.any { it.startsWith("🟠 WEB ") && it.contains("50") })
+        assertTrue(summary.unbalancedSipLines.isEmpty())
+
+        val offlineSummary = buildServiceNotificationBalanceSummary(
+            accounts = accounts,
+            detectedSipBalances = mapOf(
+                "ks" to MizuParsedBalance(amount = 14.24, currency = "BDT", rawText = "14.24", source = MizuBalanceSource.SIP_REGISTER)
+            ),
+            cachedSipBalances = mapOf("amar" to "৳120.00", "reg" to "৳50.00"),
+            myBlSession = MyBlSession(),
+            gpLines = emptyList(),
+            robiLines = emptyList(),
+            cirkleLines = emptyList(),
+            teletalkLines = listOf(TeletalkLineAccount(id = "tt1", msisdn = "01511000000", lastSummaryJson = ttJson, lastFetchedAtMs = 1L)),
+            isConnected = false
+        )
+        assertNotNull(offlineSummary)
+        val offlineParts = offlineSummary!!.collapsedText.split(" • ")
+        assertTrue(offlineParts.any { it.startsWith("TT:") })
+        assertTrue(offlineParts.any { it.startsWith("🔴 KSN ") })
+        assertTrue(offlineParts.any { it.startsWith("🔴 AMA ") })
+        assertTrue(offlineParts.any { it.startsWith("🔴 WEB ") })
+        assertTrue(offlineSummary.expandedLines.any { it.startsWith("Teletalk:") })
+        assertTrue(offlineSummary.expandedLines.any { it.startsWith("🔴 AMA ") })
+    }
+
+    @Test
+    fun buildServiceNotificationBalanceSummary_tracksEnabledUnbalancedSipLines() {
+        val summary = buildServiceNotificationBalanceSummary(
+            accounts = listOf(
+                SipAccount(
+                    id = "amar",
+                    label = "AmarIP",
+                    username = "09600",
+                    domain = "sip.amarip.net",
+                    isEnabled = true,
+                    regStatus = RegStatus.REGISTERED
+                ),
+                SipAccount(
+                    id = "ks",
+                    label = "KS Network",
+                    username = "09652",
+                    domain = "110.76.128.122",
+                    isEnabled = true,
+                    regStatus = RegStatus.ERROR,
+                    regStatusText = "Error (503): Service Unavailable"
+                ),
+                SipAccount(
+                    id = "off",
+                    label = "Old Line",
+                    username = "1001",
+                    domain = "old.example.com",
+                    isEnabled = false,
+                    regStatus = RegStatus.UNREGISTERED
+                )
+            ),
+            detectedSipBalances = emptyMap(),
+            cachedSipBalances = mapOf("amar" to "৳120.00"),
+            myBlSession = MyBlSession(),
+            gpLines = emptyList(),
+            robiLines = emptyList(),
+            cirkleLines = emptyList(),
+            teletalkLines = emptyList(),
+            isConnected = true
+        )
+        assertNotNull(summary)
+        assertEquals(listOf("🔴 KSN"), summary!!.unbalancedSipLines)
     }
 
     @Test
     fun buildServiceNotificationBalanceSummary_respectsCustomizedSelectionsForCollapsedLine() {
-        val gpJson = """
+        val ttJson = """
             {
-              "mainBalanceText": "৳45.50",
-              "internetAvailable": "2.5 GB",
-              "voiceDisplay": "",
-              "smsDisplay": ""
+              "mainBalance": "৳45.50",
+              "remainingData": "2.5 GB"
             }
         """.trimIndent()
         val summary = buildServiceNotificationBalanceSummary(
-            accounts = listOf(SipAccount(id = "ks", label = "KS", username = "09652", domain = "110.76.128.122")),
+            accounts = listOf(
+                SipAccount(
+                    id = "ks",
+                    label = "KS",
+                    username = "09652",
+                    domain = "110.76.128.122",
+                    isEnabled = true,
+                    regStatus = RegStatus.REGISTERED
+                )
+            ),
             detectedSipBalances = mapOf(
                 "ks" to MizuParsedBalance(amount = 14.24, currency = "BDT", rawText = "14.24", source = MizuBalanceSource.SIP_REGISTER)
             ),
             cachedSipBalances = emptyMap(),
             myBlSession = MyBlSession(),
-            gpLines = listOf(GpLineAccount(id = "gp1", msisdn = "01711000000", lastSummaryJson = gpJson, lastFetchedAtMs = 1L)),
+            gpLines = emptyList(),
             robiLines = emptyList(),
             cirkleLines = emptyList(),
-            teletalkLines = emptyList(),
-            selectedKeys = setOf("gp:gp1:DATA"),
-            isCustomized = true
+            teletalkLines = listOf(TeletalkLineAccount(id = "tt1", msisdn = "01511000000", lastSummaryJson = ttJson, lastFetchedAtMs = 1L)),
+            selectedKeys = setOf("teletalk:tt1:DATA", "sip:ks:MAIN"),
+            isCustomized = true,
+            isConnected = true
         )
         assertNotNull(summary)
-        assertEquals("GP Data: 2.5G", summary!!.collapsedText)
+        assertTrue(summary!!.collapsedText.startsWith("TT Data: 2.5G • 🟢 KS "))
         assertEquals(2, summary.expandedLines.size)
+        assertTrue(summary.expandedLines.any { it.startsWith("Teletalk:") })
+        assertTrue(summary.expandedLines.any { it.startsWith("🟢 KS ") })
     }
 
     @Test
@@ -287,5 +392,33 @@ class SipServiceNotificationBalanceTest {
         assertEquals("🔴", formatServiceNotificationSipStatusEmoji(acc(RegStatus.ERROR)))
         assertEquals("🔴", formatServiceNotificationSipStatusEmoji(acc(RegStatus.REGISTERED, enabled = false)))
         assertEquals("🔴", formatServiceNotificationSipStatusEmoji(acc(RegStatus.REGISTERED), isConnected = false))
+    }
+
+    @Test
+    fun extractDialableNumberFromSipTarget_parsesCommonFormatsAndRejectsUnknown() {
+        assertEquals("01712345678", extractDialableNumberFromSipTarget("sip:01712345678@sip.amarip.net"))
+        assertEquals("+8801712345678", extractDialableNumberFromSipTarget("<sip:+8801712345678@110.76.128.122;user=phone>"))
+        assertEquals("1001", extractDialableNumberFromSipTarget("sips:1001@pbx.example.com?header=1"))
+        assertEquals("01712345678", extractDialableNumberFromSipTarget("tel:01712345678"))
+        assertEquals("01712345678", extractDialableNumberFromSipTarget("01712345678"))
+        assertEquals("", extractDialableNumberFromSipTarget("sip:anonymous@sip.amarip.net"))
+        assertEquals("", extractDialableNumberFromSipTarget("Unknown"))
+        assertEquals("", extractDialableNumberFromSipTarget("   "))
+    }
+
+    @Test
+    fun resolveMissedCallDialNumber_prefersUriAndSafelyFallsBackToNumericCallerName() {
+        assertEquals(
+            "01712345678",
+            resolveMissedCallDialNumber("sip:01712345678@sip.amarip.net", "Alice")
+        )
+        assertEquals(
+            "01712345678",
+            resolveMissedCallDialNumber("sip:anonymous@sip.amarip.net", "01712345678")
+        )
+        assertEquals(
+            "",
+            resolveMissedCallDialNumber("sip:anonymous@sip.amarip.net", "Alice 2")
+        )
     }
 }

@@ -55,6 +55,55 @@ object CirkleBalanceParser {
     }
 
     /**
+     * Parses `GET https://cirkle.digital/api/auth/session` JSON containing `user.accessToken`,
+     * `user.refreshToken`, and NextAuth's rolling ISO `expires` timestamp.
+     */
+    fun parseAuthSessionResponse(jsonBody: String): CirkleSessionSnapshot? {
+        val root = parseObject(jsonBody) ?: return null
+        val userObj = root.get("user")?.takeIf { it.isJsonObject }?.asJsonObject
+        val accessToken = (userObj?.let { cleanString(it, "accessToken") }.orEmpty())
+            .ifBlank { cleanString(root, "accessToken") }
+            .removePrefix("Bearer ")
+            .removePrefix("bearer ")
+            .trim()
+        val refreshToken = (userObj?.let { cleanString(it, "refreshToken") }.orEmpty())
+            .ifBlank { cleanString(root, "refreshToken") }
+            .trim()
+        val expiresRaw = cleanString(root, "expires")
+        val expiresMs = parseIsoExpiryMs(expiresRaw)
+            .takeIf { it > 0L }
+            ?: if (accessToken.isNotBlank()) {
+                com.ipdial.data.session.OperatorCookieHelper.decodeJwtExpiryMs(accessToken)
+            } else {
+                0L
+            }
+        val name = userObj?.let { cleanString(it, "name") }.orEmpty()
+        val msisdn = userObj?.let { cleanString(it, "msisdn") }.orEmpty()
+        val operator = userObj?.let { cleanString(it, "operator") }.orEmpty()
+        if (accessToken.isBlank() && refreshToken.isBlank() && expiresMs <= 0L) {
+            return null
+        }
+        return CirkleSessionSnapshot(
+            accessToken = accessToken,
+            refreshToken = refreshToken,
+            sessionExpiresAtMs = expiresMs,
+            name = name,
+            msisdn = msisdn,
+            operator = operator
+        )
+    }
+
+    private fun parseIsoExpiryMs(raw: String): Long {
+        val clean = raw.trim()
+        if (clean.isEmpty()) return 0L
+        return runCatching {
+            java.time.Instant.parse(clean).toEpochMilli()
+        }.recoverCatching {
+            java.time.OffsetDateTime.parse(clean).toInstant().toEpochMilli()
+        }.getOrDefault(0L)
+    }
+
+    /**
      * Parses a Next.js App Router RSC `text/x-component` response (`index:json`)
      * or a direct JSON payload containing `"success"`.
      */

@@ -179,7 +179,7 @@ fun BalanceScreen(
             cirkleLines.forEach { add(BalanceCardEntry.Cirkle(it)) }
             if (myBlSession.isSignedIn) add(BalanceCardEntry.Banglalink(myBlSession))
             teletalkLines.forEach { add(BalanceCardEntry.Teletalk(it)) }
-            gpLines.forEach { add(BalanceCardEntry.Grameenphone(it)) }
+            // Grameenphone balance temporarily unavailable (codebase preserved)
             // Robi balance temporarily unavailable (OTP verification disabled; codebase preserved)
             sortedAccounts.forEach { add(BalanceCardEntry.Sip(it)) }
         }

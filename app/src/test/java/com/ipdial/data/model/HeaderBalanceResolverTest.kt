@@ -128,7 +128,7 @@ class HeaderBalanceResolverTest {
         )
 
         val expired = HeaderBalanceResolver.expiredSimGroups(groups)
-        assertEquals(listOf("banglalink", "gp:gp_01711223344", "teletalk:tt-1"), expired.map { it.sourceId })
+        assertEquals(listOf("banglalink", "teletalk:tt-1"), expired.map { it.sourceId })
         assertTrue(expired.all { group -> group.items.all { it.requiresReauth } })
         assertEquals("banglalink", HeaderBalanceResolver.operatorIdForSource("banglalink"))
         assertEquals("grameenphone", HeaderBalanceResolver.operatorIdForSource("gp:gp_01711223344"))

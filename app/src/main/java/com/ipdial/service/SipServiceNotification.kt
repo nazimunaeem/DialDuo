@@ -123,7 +123,8 @@ fun createNotificationChannels(context: Context, force: Boolean = false) {
 
 data class ServiceNotificationBalanceSummary(
     val collapsedText: String,
-    val expandedLines: List<String>
+    val expandedLines: List<String>,
+    val unbalancedSipLines: List<String> = emptyList()
 )
 
 data class ServiceNotificationRegistrationSummary(
@@ -295,7 +296,8 @@ fun buildServiceNotificationBalanceSummary(
     cirkleLines: List<CirkleLineAccount>,
     teletalkLines: List<TeletalkLineAccount>,
     selectedKeys: Set<String> = emptySet(),
-    isCustomized: Boolean = false
+    isCustomized: Boolean = false,
+    isConnected: Boolean = true
 ): ServiceNotificationBalanceSummary? {
     val sipStates = detectedSipBalances.mapValues { (accountId, parsed) ->
         SipAccountBalanceState(
@@ -366,10 +368,23 @@ fun buildServiceNotificationBalanceSummary(
         teletalkStates = teletalkStates
     )
 
+    val sipEmojiByAccountId = accounts.associate { acc ->
+        acc.id to formatServiceNotificationSipStatusEmoji(acc, isConnected)
+    }
+
+    val sipAccountIdsWithBalance = mutableSetOf<String>()
     val duplicateTitles = groups.groupingBy { it.title }.eachCount()
     val expandedLines = groups.mapNotNull { group ->
         val validItems = group.items.filter { it.fullValue.isNotBlank() && it.fullValue != "—" }
         if (validItems.isEmpty()) return@mapNotNull null
+        if (!group.isSim && group.sourceId.startsWith("sip:")) {
+            val accountId = group.sourceId.removePrefix("sip:")
+            sipAccountIdsWithBalance.add(accountId)
+            val mainItem = validItems.firstOrNull { it.metric == HeaderBalanceMetric.MAIN } ?: validItems.first()
+            val emoji = sipEmojiByAccountId[accountId]
+            val amount = mainItem.compactValue
+            return@mapNotNull listOfNotNull(emoji, group.shortTag, amount).joinToString(" ")
+        }
         val metrics = validItems.joinToString(" • ") { item ->
             if (item.metric == HeaderBalanceMetric.MAIN) item.fullValue
             else "${item.metric.label}: ${item.fullValue}"
@@ -383,6 +398,14 @@ fun buildServiceNotificationBalanceSummary(
     }
 
     if (expandedLines.isEmpty()) return null
+
+    val unbalancedSipLines = accounts
+        .filter { it.isEnabled && it.id !in sipAccountIdsWithBalance }
+        .map { acc ->
+            val shortTag = acc.displayName.filter { it.isLetterOrDigit() }.take(3).uppercase().ifBlank { "SIP" }
+            val emoji = formatServiceNotificationSipStatusEmoji(acc, isConnected)
+            "$emoji $shortTag"
+        }
 
     val customizedItems = if (isCustomized && selectedKeys.isNotEmpty()) {
         HeaderBalanceResolver.resolveSelectedItems(
@@ -404,7 +427,10 @@ fun buildServiceNotificationBalanceSummary(
     }
 
     val collapsedText = collapsedItems.joinToString(" • ") { item ->
-        if (item.metric == HeaderBalanceMetric.MAIN) {
+        if (!item.isSim && item.sourceId.startsWith("sip:")) {
+            val emoji = sipEmojiByAccountId[item.sourceId.removePrefix("sip:")]
+            listOfNotNull(emoji, item.shortTag, item.compactValue).joinToString(" ")
+        } else if (item.metric == HeaderBalanceMetric.MAIN) {
             "${item.shortTag}: ${item.compactValue}"
         } else {
             "${item.shortTag} ${item.metric.label}: ${item.compactValue}"
@@ -414,13 +440,14 @@ fun buildServiceNotificationBalanceSummary(
     if (collapsedText.isBlank()) return null
     return ServiceNotificationBalanceSummary(
         collapsedText = collapsedText,
-        expandedLines = expandedLines
+        expandedLines = expandedLines,
+        unbalancedSipLines = unbalancedSipLines
     )
 }
 
 fun buildServiceNotification(
     context: Context,
-    @Suppress("UNUSED_PARAMETER") balanceSummary: ServiceNotificationBalanceSummary? = null,
+    balanceSummary: ServiceNotificationBalanceSummary? = null,
     registrationSummary: ServiceNotificationRegistrationSummary? = null
 ): Notification {
     val intent = PendingIntent.getActivity(
@@ -429,7 +456,7 @@ fun buildServiceNotification(
         PendingIntent.FLAG_IMMUTABLE
     )
     val builder = NotificationCompat.Builder(context, NOTIF_CHANNEL_SIP)
-        .setContentTitle(context.getString(R.string.app_name))
+        .setContentTitle("Keep this for incoming calls")
         .setSmallIcon(R.drawable.ic_notif_call)
         .setContentIntent(intent)
         .setPriority(NotificationCompat.PRIORITY_MIN)
@@ -440,12 +467,21 @@ fun buildServiceNotification(
         .setSilent(true)
         .setOngoing(true)
 
-    val text = registrationSummary?.collapsedText?.takeIf { it.isNotBlank() } ?: "Ready"
+    val text = balanceSummary?.collapsedText?.takeIf { it.isNotBlank() }
+        ?: registrationSummary?.collapsedText?.takeIf { it.isNotBlank() }
+        ?: "Ready"
     builder.setContentText(text)
-    if (registrationSummary != null && registrationSummary.expandedLines.isNotEmpty()) {
+    val expandedLines = when {
+        balanceSummary != null && balanceSummary.expandedLines.isNotEmpty() ->
+            balanceSummary.expandedLines + balanceSummary.unbalancedSipLines
+        registrationSummary != null && registrationSummary.expandedLines.isNotEmpty() ->
+            registrationSummary.expandedLines
+        else -> emptyList()
+    }
+    if (expandedLines.isNotEmpty()) {
         builder.setStyle(
             NotificationCompat.BigTextStyle()
-                .bigText(registrationSummary.expandedLines.joinToString("\n"))
+                .bigText(expandedLines.joinToString("\n"))
         )
     }
 
@@ -660,20 +696,73 @@ private fun hasPostNotificationsPermission(context: Context): Boolean {
     ) == android.content.pm.PackageManager.PERMISSION_GRANTED
 }
 
+internal fun extractDialableNumberFromSipTarget(raw: String): String {
+    val trimmed = raw.trim()
+    if (trimmed.isEmpty()) return ""
+    val insideAngles = Regex("<([^>]+)>").find(trimmed)?.groupValues?.getOrNull(1) ?: trimmed
+    val withoutScheme = insideAngles
+        .removePrefix("sip:")
+        .removePrefix("sips:")
+        .removePrefix("tel:")
+        .removePrefix("voicemail:")
+        .substringBefore("@")
+        .substringBefore(";")
+        .substringBefore("?")
+        .trim()
+    if (withoutScheme.equals("unknown", ignoreCase = true) ||
+        withoutScheme.equals("anonymous", ignoreCase = true) ||
+        withoutScheme.equals("private", ignoreCase = true) ||
+        withoutScheme.equals("unavailable", ignoreCase = true)
+    ) {
+        return ""
+    }
+    return withoutScheme
+}
+
+internal fun resolveMissedCallDialNumber(remoteUri: String, callerName: String = ""): String {
+    val fromUri = extractDialableNumberFromSipTarget(remoteUri)
+    if (fromUri.isNotBlank()) return fromUri
+    val nameCandidate = extractDialableNumberFromSipTarget(callerName)
+    val looksLikePhone = nameCandidate.count(Char::isDigit) >= 3 &&
+        nameCandidate.all { it.isDigit() || it in "+- ()*#" }
+    return if (looksLikePhone) nameCandidate else ""
+}
+
+private fun buildMissedCallTapIntent(
+    context: Context,
+    remoteUri: String,
+    callerName: String = ""
+): Intent {
+    val dialNumber = resolveMissedCallDialNumber(remoteUri, callerName)
+    return Intent(context, MainActivity::class.java).apply {
+        if (dialNumber.isNotBlank()) {
+            action = Intent.ACTION_DIAL
+            data = android.net.Uri.fromParts("tel", dialNumber, null)
+        }
+        flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+            Intent.FLAG_ACTIVITY_CLEAR_TOP or
+            Intent.FLAG_ACTIVITY_SINGLE_TOP
+    }
+}
+
 fun showMissedCallNotification(context: Context, callerName: String, remoteUri: String) {
     if (!hasPostNotificationsPermission(context)) return
     try {
         createNotificationChannels(context)
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
-        val displayName = callerName.trim().ifBlank {
-            remoteUri.removePrefix("sip:").removePrefix("sips:").substringBefore("@").ifBlank { "Unknown" }
+        val dialNumber = resolveMissedCallDialNumber(remoteUri, callerName)
+        val trimmedName = callerName.trim()
+        val displayName = when {
+            trimmedName.isNotBlank() && dialNumber.isNotBlank() && trimmedName != dialNumber ->
+                "$trimmedName ($dialNumber)"
+            trimmedName.isNotBlank() -> trimmedName
+            dialNumber.isNotBlank() -> dialNumber
+            else -> "Unknown"
         }
 
-        val tapIntent = Intent(context, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-        }
+        val tapIntent = buildMissedCallTapIntent(context, remoteUri, callerName)
         val tapPi = PendingIntent.getActivity(
-            context, 0, tapIntent,
+            context, NOTIF_ID_MISSED, tapIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
@@ -723,9 +812,7 @@ fun showOfflineMissedCallNotification(
             "$caller may have called while offline"
         }
 
-        val tapIntent = Intent(context, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-        }
+        val tapIntent = buildMissedCallTapIntent(context, callerNumber, callerName)
         val notifId = NOTIF_ID_OFFLINE_MISSED_BASE + (accountId.hashCode() and 0x7FFF)
         val tapPi = PendingIntent.getActivity(
             context,

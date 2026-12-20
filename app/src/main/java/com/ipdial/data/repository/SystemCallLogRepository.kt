@@ -141,6 +141,42 @@ object SystemCallLogRepository {
         deleteEntries(context, listOf(entryId)) > 0
 
     /**
+     * Records a missed SIP call in Android's system CallLog provider when WRITE_CALL_LOG
+     * permission is granted. Callers should invoke this off the main thread.
+     */
+    fun insertMissedCall(
+        context: Context,
+        rawNumber: String,
+        contactName: String = "",
+        timestampMs: Long = System.currentTimeMillis()
+    ): Boolean {
+        if (!canWrite(context)) return false
+        val cleanNumber = rawNumber.trim()
+        if (cleanNumber.isBlank()) return false
+        return try {
+            val values = android.content.ContentValues().apply {
+                put(CallLog.Calls.NUMBER, cleanNumber)
+                put(CallLog.Calls.DATE, timestampMs)
+                put(CallLog.Calls.DURATION, 0L)
+                put(CallLog.Calls.TYPE, CallLog.Calls.MISSED_TYPE)
+                put(CallLog.Calls.NEW, 1)
+                put(CallLog.Calls.IS_READ, 0)
+                put(CallLog.Calls.PHONE_ACCOUNT_ID, SIP_PHONE_ACCOUNT_ID)
+                if (contactName.isNotBlank()) {
+                    put(CallLog.Calls.CACHED_NAME, contactName.trim())
+                }
+            }
+            context.contentResolver.insert(CallLog.Calls.CONTENT_URI, values) != null
+        } catch (e: SecurityException) {
+            Log.w(TAG, "No permission to insert missed call log: ${e.message}")
+            false
+        } catch (e: Throwable) {
+            Log.w(TAG, "Failed to insert missed call log: ${e.message}")
+            false
+        }
+    }
+
+    /**
      * Deletes the given `sys_<id>` rows from Android's CallLog provider.
      * Returns the deleted row count, or `-1` if write permission is missing/denied.
      */

@@ -132,10 +132,10 @@ enum class SimOperatorOption(
     GRAMEENPHONE(
         id = "grameenphone",
         displayName = "Grameenphone",
-        shortSubtitle = "MyGP • OTP",
-        subtitle = "MyGP OTP balance sync",
+        shortSubtitle = "Unavailable",
+        subtitle = "Temporarily unavailable",
         brandColor = GpAccent,
-        isSupportedNow = true
+        isSupportedNow = false
     ),
     ROBI(
         id = "robi",
@@ -350,22 +350,7 @@ fun OperatorLoginScreen(
                     }
 
                     SimOperatorOption.GRAMEENPHONE -> {
-                        GpVerificationCard(
-                            initialMsisdn = initialMsisdn,
-                            isSendingOtp = gpSendingOtp,
-                            isVerifying = gpVerifyingOtp,
-                            otpPendingMsisdn = gpOtpPendingMsisdn,
-                            statusMessage = gpStatusMessage,
-                            errorMessage = gpError,
-                            isGlass = isGlass,
-                            onSendOtp = { msisdn -> vm.sendGpOtp(msisdn) },
-                            onVerifyOtp = { msisdn, otp ->
-                                vm.verifyGpOtp(msisdn, otp) {
-                                    safeOnBack()
-                                }
-                            },
-                            onResetOtpFlow = { vm.resetGpOtpFlow() }
-                        )
+                        GpUnavailableCard(isGlass = isGlass)
                     }
 
                     SimOperatorOption.ROBI -> {
@@ -886,6 +871,67 @@ private fun RobiUnavailableCard(isGlass: Boolean) {
             }
             Text(
                 text = "Robi balance sync is currently unavailable because OTP verification is not working. It will be enabled again in a future update.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+@Composable
+private fun GpUnavailableCard(isGlass: Boolean) {
+    val cardShape = RoundedCornerShape(20.dp)
+    Surface(
+        shape = cardShape,
+        color = if (isGlass) Color.Transparent else MaterialTheme.colorScheme.surface,
+        tonalElevation = if (isGlass) 0.dp else 1.dp,
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(
+                if (isGlass) Modifier.glass(cardShape)
+                else Modifier.border(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f), cardShape)
+            )
+            .testTag("gp_unavailable_card")
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(CircleShape)
+                        .background(GpAccent.copy(alpha = 0.14f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.SimCard,
+                        contentDescription = "Grameenphone",
+                        tint = GpAccent,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Grameenphone Balance Unavailable",
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = "Temporarily disabled",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = GpAccent
+                    )
+                }
+            }
+            Text(
+                text = "Grameenphone balance sync is currently unavailable. It will be enabled again in a future update.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )

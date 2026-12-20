@@ -51,12 +51,22 @@ data class CirkleBalanceSummary(
         get() = smsBalance?.let { "$it ${smsUnit.ifBlank { "SMS" }}".trim() } ?: "—"
 }
 
+data class CirkleSessionSnapshot(
+    val accessToken: String = "",
+    val refreshToken: String = "",
+    val sessionExpiresAtMs: Long = 0L,
+    val name: String = "",
+    val msisdn: String = "",
+    val operator: String = ""
+)
+
 data class CirkleLineAccount(
     val id: String = "",
     val msisdn: String = "",
     val label: String = "",
     val baseUrl: String = DEFAULT_CIRKLE_BASE_URL,
     val accessToken: String = "",
+    val refreshToken: String = "",
     val sessionCookie: String = "",
     val sessionExpiresAtMs: Long = 0L,
     val requiresReauth: Boolean = false,
@@ -66,6 +76,7 @@ data class CirkleLineAccount(
     val isVerified: Boolean
         get() = msisdn.isNotBlank() && (
             accessToken.isNotBlank() ||
+                refreshToken.isNotBlank() ||
                 sessionCookie.isNotBlank() ||
                 lastDashboardJson.isNotBlank()
             )
@@ -82,6 +93,7 @@ data class CirkleLineUiState(
 data class CirkleAuthResult(
     val normalizedMsisdn: String,
     val accessToken: String = "",
+    val refreshToken: String = "",
     val sessionCookie: String = "",
     val sessionExpiresAtMs: Long = 0L,
     val summary: CirkleBalanceSummary? = null,
@@ -93,6 +105,8 @@ sealed interface CirkleApiResult<out T> {
         val data: T,
         val message: String = "",
         val updatedSessionCookie: String = "",
+        val updatedAccessToken: String = "",
+        val updatedRefreshToken: String = "",
         val sessionExpiresAtMs: Long = 0L
     ) : CirkleApiResult<T>
 
@@ -101,6 +115,8 @@ sealed interface CirkleApiResult<out T> {
         val isUnauthorized: Boolean = false,
         val httpCode: Int = 0,
         val updatedSessionCookie: String = "",
+        val updatedAccessToken: String = "",
+        val updatedRefreshToken: String = "",
         val sessionExpiresAtMs: Long = 0L
     ) : CirkleApiResult<Nothing>
 }

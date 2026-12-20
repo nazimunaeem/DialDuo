@@ -151,7 +151,8 @@ object AppWidgetUpdater {
                         })
                     }
                     cirkleLines.filter {
-                        (it.accessToken.isNotBlank() || it.sessionCookie.isNotBlank()) && !it.requiresReauth
+                        (it.accessToken.isNotBlank() || it.refreshToken.isNotBlank() || it.sessionCookie.isNotBlank()) &&
+                            !it.requiresReauth
                     }.forEach { line ->
                         add(async {
                             when (val res = CirkleApiClient.fetchDashboard(line, allowTimeoutRetry = true)) {
@@ -161,6 +162,8 @@ object AppWidgetUpdater {
                                         rawJson = res.data.rawJson,
                                         fetchedAtMs = res.data.fetchedAtMs,
                                         updatedSessionCookie = res.updatedSessionCookie,
+                                        updatedAccessToken = res.updatedAccessToken,
+                                        updatedRefreshToken = res.updatedRefreshToken,
                                         sessionExpiresAtMs = res.sessionExpiresAtMs
                                     )
                                 }

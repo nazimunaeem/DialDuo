@@ -17,17 +17,23 @@ object CirkleApiClient {
 
     const val TIMEOUT_MS = 25_000
 
-    private const val SEND_OTP_ACTION = "7f363f342ca6f7d606aae3f94c1c2b6de01e49cf22"
+    private const val CHECK_NUMBER_ACTION = "40f5d7b77ba989a60f5067e4497f145a321f940169"
+    private const val SEND_OTP_ACTION = "400f1ccdc796f5df018533a21ceab7bda7adcc1d6d"
     private const val VERIFY_OTP_ACTION = "7f4ff382c15c0353202d1aec5bccbba7d851de2595"
     private const val GET_BALANCE_ACTION = "7fc528431644cd94a8263237f6040a1bdcca3423e9"
+    private const val LAYOUT_ACTION = "6051fafb02c7496ae0de2298b0dee6df02666be1fe"
 
     private const val PATH_EN = "/en"
+    private const val PATH_ACCOUNT_DETAILS = "/en/account-details"
     private const val PATH_DASHBOARD = "/en/dashboard"
+    private const val PATH_AUTH_SESSION = "/api/auth/session"
+
+    private const val ACCESS_TOKEN_REFRESH_LEAD_MS = 5 * 60_000L
 
     private const val ROUTER_STATE_EN =
-        """["",{"children":[["locale","en","d"],{"children":["__PAGE__",{},null,null]},null,null]},null,null,true]"""
+        """["",{"children":[["locale","en","d",null],{"children":["__PAGE__",{},null,null,0]},null,null,0]},null,null,16]"""
     private const val ROUTER_STATE_DASHBOARD =
-        """["",{"children":[["locale","en","d"],{"children":["dashboard",{"children":["__PAGE__",{},null,null]},null,null]},null,null]},null,null,true]"""
+        """["",{"children":[["locale","en","d",null],{"children":["dashboard",{"children":["__PAGE__",{},null,null,0]},null,null,0]},null,null,0]},null,null,16]"""
 
     private data class PendingOtpSession(
         val reference: String,
@@ -41,6 +47,11 @@ object CirkleApiClient {
 
     internal interface CirkleHttpTransport {
         fun get(urlString: String, cookiesToSend: Map<String, String>): RawHttpResult
+        fun getSession(
+            urlString: String,
+            cookiesToSend: Map<String, String>,
+            refererUrl: String
+        ): RawHttpResult = get(urlString, cookiesToSend)
         fun post(
             urlString: String,
             actionId: String,
@@ -55,6 +66,12 @@ object CirkleApiClient {
     private val defaultTransport = object : CirkleHttpTransport {
         override fun get(urlString: String, cookiesToSend: Map<String, String>): RawHttpResult =
             executeGetPage(urlString, cookiesToSend)
+
+        override fun getSession(
+            urlString: String,
+            cookiesToSend: Map<String, String>,
+            refererUrl: String
+        ): RawHttpResult = executeGetJson(urlString, cookiesToSend, refererUrl)
 
         override fun post(
             urlString: String,
@@ -141,7 +158,7 @@ object CirkleApiClient {
                 cookies = sessionCookies,
                 fallbackActionId = usedActionId,
                 keywords = listOf("sendOtp", "requestOtp", "send_otp", "request_otp", "otp"),
-                excludeIds = setOf(VERIFY_OTP_ACTION, GET_BALANCE_ACTION)
+                excludeIds = setOf(CHECK_NUMBER_ACTION, VERIFY_OTP_ACTION, GET_BALANCE_ACTION, LAYOUT_ACTION)
             )
             if (discovered != null && discovered != usedActionId) {
                 usedActionId = discovered
@@ -235,7 +252,13 @@ object CirkleApiClient {
                 cookies = sessionCookies,
                 fallbackActionId = verifyActionId,
                 keywords = listOf("verifyOtp", "validateOtp", "verify_otp", "submitOtp"),
-                excludeIds = setOf(SEND_OTP_ACTION, GET_BALANCE_ACTION, discoveredSendOtpActionByBase[cleanBase].orEmpty())
+                excludeIds = setOf(
+                    CHECK_NUMBER_ACTION,
+                    SEND_OTP_ACTION,
+                    GET_BALANCE_ACTION,
+                    LAYOUT_ACTION,
+                    discoveredSendOtpActionByBase[cleanBase].orEmpty()
+                ).filter { it.isNotBlank() }.toSet()
             )
             if (discovered != null && discovered != verifyActionId) {
                 verifyActionId = discovered
@@ -283,22 +306,41 @@ object CirkleApiClient {
             }
         }
 
+        val sessionSnapshot = fetchAuthSession(
+            baseUrl = cleanBase,
+            sessionCookies = sessionCookies,
+            currentAccessToken = "",
+            currentRefreshToken = "",
+            currentExpiryMs = cookieExpiryMs
+        )
+        var activeAccessToken = sessionSnapshot.accessToken
+        var activeRefreshToken = sessionSnapshot.refreshToken
+        if (sessionSnapshot.sessionExpiresAtMs > 0L) {
+            cookieExpiryMs = sessionSnapshot.sessionExpiresAtMs
+        }
+
         var summary: CirkleBalanceSummary? = null
         when (
             val dash = fetchDashboardWithCookies(
                 baseUrl = cleanBase,
-                accessToken = "",
+                initialAccessToken = activeAccessToken,
+                initialRefreshToken = activeRefreshToken,
                 sessionCookies = sessionCookies,
                 allowTimeoutRetry = true,
-                existingExpiryMs = cookieExpiryMs
+                existingExpiryMs = cookieExpiryMs,
+                sessionAlreadyRefreshed = activeAccessToken.isNotBlank() || activeRefreshToken.isNotBlank()
             )
         ) {
             is CirkleApiResult.Success -> {
                 summary = dash.data
-                cookieExpiryMs = OperatorCookieHelper.combineEarliestExpiry(cookieExpiryMs, dash.sessionExpiresAtMs)
+                activeAccessToken = dash.updatedAccessToken.ifBlank { activeAccessToken }
+                activeRefreshToken = dash.updatedRefreshToken.ifBlank { activeRefreshToken }
+                cookieExpiryMs = mergeSessionExpiry(cookieExpiryMs, dash.sessionExpiresAtMs)
             }
             is CirkleApiResult.Failure -> {
-                cookieExpiryMs = OperatorCookieHelper.combineEarliestExpiry(cookieExpiryMs, dash.sessionExpiresAtMs)
+                activeAccessToken = dash.updatedAccessToken.ifBlank { activeAccessToken }
+                activeRefreshToken = dash.updatedRefreshToken.ifBlank { activeRefreshToken }
+                cookieExpiryMs = mergeSessionExpiry(cookieExpiryMs, dash.sessionExpiresAtMs)
             }
         }
 
@@ -306,7 +348,8 @@ object CirkleApiClient {
         CirkleApiResult.Success(
             data = CirkleAuthResult(
                 normalizedMsisdn = local,
-                accessToken = "",
+                accessToken = activeAccessToken,
+                refreshToken = activeRefreshToken,
                 sessionCookie = cookieHeader,
                 sessionExpiresAtMs = cookieExpiryMs,
                 summary = summary,
@@ -314,8 +357,50 @@ object CirkleApiClient {
             ),
             message = verifyMsg,
             updatedSessionCookie = cookieHeader,
+            updatedAccessToken = activeAccessToken,
+            updatedRefreshToken = activeRefreshToken,
             sessionExpiresAtMs = cookieExpiryMs
         )
+    }
+
+    suspend fun checkNumber(
+        rawMsisdn: String,
+        baseUrl: String = DEFAULT_CIRKLE_BASE_URL
+    ): CirkleApiResult<String> = withContext(Dispatchers.IO) {
+        val local = CirkleBalanceParser.normalizeMsisdn(rawMsisdn)
+            ?: return@withContext CirkleApiResult.Failure(
+                "Enter a valid 11-digit Bangladesh mobile number (e.g. 01XXXXXXXXX)."
+            )
+        val cleanBase = CirkleBalanceParser.normalizeBaseUrl(baseUrl)
+        val payload = JsonArray().apply {
+            add(JsonObject().apply { addProperty("msisdn", local) })
+        }.toString()
+        when (
+            val res = postAction(
+                urlString = "$cleanBase$PATH_EN",
+                actionId = CHECK_NUMBER_ACTION,
+                routerState = ROUTER_STATE_EN,
+                body = payload,
+                cookiesToSend = emptyMap(),
+                originUrl = cleanBase
+            )
+        ) {
+            is RawHttpResult.Success -> {
+                when (val parsed = CirkleBalanceParser.parseActionResponse(res.body, res.code)) {
+                    is CirkleActionParseResult.Success -> {
+                        val msg = CirkleBalanceParser.extractMessage(parsed.payload) ?: "Valid number"
+                        CirkleApiResult.Success(local, msg)
+                    }
+                    is CirkleActionParseResult.ActionError -> CirkleApiResult.Failure(parsed.message)
+                    is CirkleActionParseResult.Unreadable -> CirkleApiResult.Failure(parsed.message, httpCode = res.code)
+                }
+            }
+            is RawHttpResult.HttpError -> {
+                val msg = extractErrorFromActionOrBody(res.body, res.code, "Number validation failed (HTTP ${res.code}).")
+                CirkleApiResult.Failure(message = msg, httpCode = res.code)
+            }
+            is RawHttpResult.NetworkError -> CirkleApiResult.Failure(res.message)
+        }
     }
 
     suspend fun fetchDashboard(
@@ -328,9 +413,10 @@ object CirkleApiClient {
                 .removePrefix("Bearer ")
                 .removePrefix("bearer ")
                 .trim()
+            val cleanRefreshToken = line.refreshToken.trim()
             val cleanCookie = line.sessionCookie.trim()
 
-            if (cleanCookie.isBlank() && cleanToken.isBlank()) {
+            if (cleanCookie.isBlank() && cleanToken.isBlank() && cleanRefreshToken.isBlank()) {
                 return@withContext CirkleApiResult.Failure(
                     message = "One-time OTP verification required to reload live Cirkle balance.",
                     isUnauthorized = true
@@ -340,57 +426,128 @@ object CirkleApiClient {
             val cookies = parseCookieHeader(cleanCookie)
             fetchDashboardWithCookies(
                 baseUrl = cleanBase,
-                accessToken = cleanToken,
+                initialAccessToken = cleanToken,
+                initialRefreshToken = cleanRefreshToken,
                 sessionCookies = cookies,
                 allowTimeoutRetry = allowTimeoutRetry,
-                existingExpiryMs = line.sessionExpiresAtMs
+                existingExpiryMs = line.sessionExpiresAtMs,
+                sessionAlreadyRefreshed = false
             )
         }
 
     private suspend fun fetchDashboardWithCookies(
         baseUrl: String,
-        accessToken: String,
+        initialAccessToken: String,
+        initialRefreshToken: String,
         sessionCookies: MutableMap<String, String>,
         allowTimeoutRetry: Boolean,
-        existingExpiryMs: Long = 0L
+        existingExpiryMs: Long = 0L,
+        sessionAlreadyRefreshed: Boolean = false
     ): CirkleApiResult<CirkleBalanceSummary> {
+        var activeAccessToken = initialAccessToken
+        var activeRefreshToken = initialRefreshToken
+        var activeExpiryMs = existingExpiryMs
+        var refreshedSessionThisCall = sessionAlreadyRefreshed
+
+        if (!refreshedSessionThisCall && sessionCookies.isNotEmpty() && shouldProactivelyRefreshSession(activeAccessToken)) {
+            val snap = fetchAuthSession(
+                baseUrl = baseUrl,
+                sessionCookies = sessionCookies,
+                currentAccessToken = activeAccessToken,
+                currentRefreshToken = activeRefreshToken,
+                currentExpiryMs = activeExpiryMs
+            )
+            activeAccessToken = snap.accessToken
+            activeRefreshToken = snap.refreshToken
+            if (snap.sessionExpiresAtMs > 0L) {
+                activeExpiryMs = snap.sessionExpiresAtMs
+            }
+            refreshedSessionThisCall = true
+        }
+
         val actionId = discoveredBalanceActionByBase[baseUrl] ?: GET_BALANCE_ACTION
-        val firstRes = postDashboardActionWithRetry(
+        var usedActionId = actionId
+        var res = postDashboardActionWithRetry(
             baseUrl = baseUrl,
-            actionId = actionId,
+            actionId = usedActionId,
             sessionCookies = sessionCookies,
-            accessToken = accessToken,
+            accessToken = activeAccessToken,
             allowTimeoutRetry = allowTimeoutRetry
         )
 
-        var res = firstRes
         var retriedActionDiscovery = false
-
         if (shouldDiscoverNewActionId(res)) {
-            val pageRes = getPage("$baseUrl$PATH_DASHBOARD", sessionCookies)
-            if (pageRes is RawHttpResult.Success) {
-                OperatorCookieHelper.applySetCookieHeaders(pageRes.rawCookies, sessionCookies)
-                val discovered = OperatorCookieHelper.discoverActionIdFromHtml(pageRes.body, actionId)
-                if (discovered != actionId) {
-                    discoveredBalanceActionByBase[baseUrl] = discovered
-                    retriedActionDiscovery = true
-                    res = postAction(
-                        urlString = "$baseUrl$PATH_DASHBOARD",
-                        actionId = discovered,
-                        routerState = ROUTER_STATE_DASHBOARD,
-                        body = "[]",
-                        cookiesToSend = sessionCookies,
-                        originUrl = baseUrl,
-                        accessToken = accessToken
-                    )
+            val excludeIds = setOf(
+                CHECK_NUMBER_ACTION,
+                SEND_OTP_ACTION,
+                VERIFY_OTP_ACTION,
+                LAYOUT_ACTION,
+                discoveredSendOtpActionByBase[baseUrl].orEmpty(),
+                discoveredVerifyOtpActionByBase[baseUrl].orEmpty()
+            ).filter { it.isNotBlank() }.toSet()
+            val discovered = discoverActionFromPageAndChunks(
+                pageHtml = "",
+                pageUrl = "$baseUrl$PATH_DASHBOARD",
+                baseOrigin = baseUrl,
+                cookies = sessionCookies,
+                fallbackActionId = usedActionId,
+                keywords = listOf("getBalance", "getDashboard", "dashboard", "balance", "subscriber", "accountSummary"),
+                excludeIds = excludeIds
+            )
+            if (discovered != null && discovered != usedActionId) {
+                usedActionId = discovered
+                retriedActionDiscovery = true
+                res = postAction(
+                    urlString = "$baseUrl$PATH_DASHBOARD",
+                    actionId = usedActionId,
+                    routerState = ROUTER_STATE_DASHBOARD,
+                    body = "[]",
+                    cookiesToSend = sessionCookies,
+                    originUrl = baseUrl,
+                    accessToken = activeAccessToken
+                )
+                if (res is RawHttpResult.Success) {
+                    val parsedRetry = CirkleBalanceParser.parseActionResponse(res.body, res.code)
+                    if (parsedRetry is CirkleActionParseResult.Success &&
+                        parsedRetry.payload.get("data")?.isJsonObject == true
+                    ) {
+                        discoveredBalanceActionByBase[baseUrl] = usedActionId
+                    } else if (parsedRetry is CirkleActionParseResult.Unreadable) {
+                        discoveredBalanceActionByBase.remove(baseUrl)
+                    }
                 }
             }
+        }
+
+        if (isAuthFailureResult(res) && !refreshedSessionThisCall && sessionCookies.isNotEmpty()) {
+            val snap = fetchAuthSession(
+                baseUrl = baseUrl,
+                sessionCookies = sessionCookies,
+                currentAccessToken = activeAccessToken,
+                currentRefreshToken = activeRefreshToken,
+                currentExpiryMs = activeExpiryMs
+            )
+            activeAccessToken = snap.accessToken
+            activeRefreshToken = snap.refreshToken
+            if (snap.sessionExpiresAtMs > 0L) {
+                activeExpiryMs = snap.sessionExpiresAtMs
+            }
+            refreshedSessionThisCall = true
+            res = postAction(
+                urlString = "$baseUrl$PATH_DASHBOARD",
+                actionId = usedActionId,
+                routerState = ROUTER_STATE_DASHBOARD,
+                body = "[]",
+                cookiesToSend = sessionCookies,
+                originUrl = baseUrl,
+                accessToken = activeAccessToken
+            )
         }
 
         return when (res) {
             is RawHttpResult.Success -> {
                 val appliedExp = OperatorCookieHelper.applySetCookieHeaders(res.rawCookies, sessionCookies).earliestExpiryMs
-                val finalExpiry = if (appliedExp > 0L) appliedExp else existingExpiryMs
+                val finalExpiry = mergeSessionExpiry(activeExpiryMs, appliedExp)
                 val updatedCookieHeader = formatCookieHeader(sessionCookies)
                 when (val parsed = CirkleBalanceParser.parseActionResponse(res.body, res.code)) {
                     is CirkleActionParseResult.Success -> {
@@ -401,6 +558,8 @@ object CirkleApiClient {
                                 isUnauthorized = true,
                                 httpCode = res.code,
                                 updatedSessionCookie = updatedCookieHeader,
+                                updatedAccessToken = activeAccessToken,
+                                updatedRefreshToken = activeRefreshToken,
                                 sessionExpiresAtMs = finalExpiry
                             )
                         val summary = CirkleBalanceParser.parseDashboardDataObject(
@@ -410,11 +569,15 @@ object CirkleApiClient {
                             message = "Cirkle returned no balance data.",
                             httpCode = res.code,
                             updatedSessionCookie = updatedCookieHeader,
+                            updatedAccessToken = activeAccessToken,
+                            updatedRefreshToken = activeRefreshToken,
                             sessionExpiresAtMs = finalExpiry
                         )
                         CirkleApiResult.Success(
                             data = summary,
                             updatedSessionCookie = updatedCookieHeader,
+                            updatedAccessToken = activeAccessToken,
+                            updatedRefreshToken = activeRefreshToken,
                             sessionExpiresAtMs = finalExpiry
                         )
                     }
@@ -424,6 +587,8 @@ object CirkleApiClient {
                             isUnauthorized = looksLikeAuthError(parsed.message),
                             httpCode = res.code,
                             updatedSessionCookie = updatedCookieHeader,
+                            updatedAccessToken = activeAccessToken,
+                            updatedRefreshToken = activeRefreshToken,
                             sessionExpiresAtMs = finalExpiry
                         )
                     }
@@ -434,6 +599,8 @@ object CirkleApiClient {
                             isUnauthorized = false,
                             httpCode = res.code,
                             updatedSessionCookie = updatedCookieHeader,
+                            updatedAccessToken = activeAccessToken,
+                            updatedRefreshToken = activeRefreshToken,
                             sessionExpiresAtMs = finalExpiry
                         )
                     }
@@ -441,7 +608,7 @@ object CirkleApiClient {
             }
             is RawHttpResult.HttpError -> {
                 val appliedExp = OperatorCookieHelper.applySetCookieHeaders(res.rawCookies, sessionCookies).earliestExpiryMs
-                val finalExpiry = if (appliedExp > 0L) appliedExp else existingExpiryMs
+                val finalExpiry = mergeSessionExpiry(activeExpiryMs, appliedExp)
                 val updatedCookieHeader = formatCookieHeader(sessionCookies)
                 val unauth = res.code == 401 || res.code == 403
                 val defaultMsg = if (unauth) {
@@ -455,11 +622,100 @@ object CirkleApiClient {
                     isUnauthorized = unauth || looksLikeAuthError(msg),
                     httpCode = res.code,
                     updatedSessionCookie = updatedCookieHeader,
+                    updatedAccessToken = activeAccessToken,
+                    updatedRefreshToken = activeRefreshToken,
                     sessionExpiresAtMs = finalExpiry
                 )
             }
-            is RawHttpResult.NetworkError -> CirkleApiResult.Failure(res.message)
+            is RawHttpResult.NetworkError -> CirkleApiResult.Failure(
+                message = res.message,
+                updatedSessionCookie = formatCookieHeader(sessionCookies),
+                updatedAccessToken = activeAccessToken,
+                updatedRefreshToken = activeRefreshToken,
+                sessionExpiresAtMs = activeExpiryMs
+            )
         }
+    }
+
+    private fun fetchAuthSession(
+        baseUrl: String,
+        sessionCookies: MutableMap<String, String>,
+        currentAccessToken: String,
+        currentRefreshToken: String,
+        currentExpiryMs: Long
+    ): CirkleSessionSnapshot {
+        val res = transport.getSession(
+            urlString = "$baseUrl$PATH_AUTH_SESSION",
+            cookiesToSend = sessionCookies,
+            refererUrl = "$baseUrl$PATH_ACCOUNT_DETAILS"
+        )
+        if (res !is RawHttpResult.Success) {
+            if (res is RawHttpResult.HttpError) {
+                val appliedExp = OperatorCookieHelper.applySetCookieHeaders(res.rawCookies, sessionCookies).earliestExpiryMs
+                return CirkleSessionSnapshot(
+                    accessToken = currentAccessToken,
+                    refreshToken = currentRefreshToken,
+                    sessionExpiresAtMs = mergeSessionExpiry(currentExpiryMs, appliedExp)
+                )
+            }
+            return CirkleSessionSnapshot(
+                accessToken = currentAccessToken,
+                refreshToken = currentRefreshToken,
+                sessionExpiresAtMs = currentExpiryMs
+            )
+        }
+        val cookieAppliedExp = OperatorCookieHelper.applySetCookieHeaders(res.rawCookies, sessionCookies).earliestExpiryMs
+        val parsed = CirkleBalanceParser.parseAuthSessionResponse(res.body)
+        val mergedAccessToken = parsed?.accessToken?.ifBlank { currentAccessToken } ?: currentAccessToken
+        val mergedRefreshToken = parsed?.refreshToken?.ifBlank { currentRefreshToken } ?: currentRefreshToken
+        val mergedExpiry = when {
+            (parsed?.sessionExpiresAtMs ?: 0L) > 0L -> parsed!!.sessionExpiresAtMs
+            cookieAppliedExp > 0L -> mergeSessionExpiry(currentExpiryMs, cookieAppliedExp)
+            else -> currentExpiryMs
+        }
+        return CirkleSessionSnapshot(
+            accessToken = mergedAccessToken,
+            refreshToken = mergedRefreshToken,
+            sessionExpiresAtMs = mergedExpiry,
+            name = parsed?.name.orEmpty(),
+            msisdn = parsed?.msisdn.orEmpty(),
+            operator = parsed?.operator.orEmpty()
+        )
+    }
+
+    private fun shouldProactivelyRefreshSession(
+        accessToken: String,
+        nowMs: Long = System.currentTimeMillis()
+    ): Boolean {
+        if (accessToken.isBlank()) return true
+        val jwtExp = OperatorCookieHelper.decodeJwtExpiryMs(accessToken)
+        return jwtExp in 1L..(nowMs + ACCESS_TOKEN_REFRESH_LEAD_MS)
+    }
+
+    private fun mergeSessionExpiry(existingExpiryMs: Long, candidateExpiryMs: Long): Long = when {
+        candidateExpiryMs <= 0L -> existingExpiryMs
+        existingExpiryMs <= 0L -> candidateExpiryMs
+        candidateExpiryMs > existingExpiryMs -> candidateExpiryMs
+        else -> existingExpiryMs
+    }
+
+    private fun isAuthFailureResult(res: RawHttpResult): Boolean = when (res) {
+        is RawHttpResult.HttpError -> {
+            if (res.code == 401 || res.code == 403) {
+                true
+            } else {
+                val msg = extractErrorFromActionOrBody(res.body, res.code, "")
+                msg.isNotBlank() && looksLikeAuthError(msg)
+            }
+        }
+        is RawHttpResult.Success -> {
+            when (val parsed = CirkleBalanceParser.parseActionResponse(res.body, res.code)) {
+                is CirkleActionParseResult.ActionError -> looksLikeAuthError(parsed.message)
+                is CirkleActionParseResult.Success -> parsed.payload.get("data")?.isJsonObject != true
+                is CirkleActionParseResult.Unreadable -> false
+            }
+        }
+        is RawHttpResult.NetworkError -> false
     }
 
     private suspend fun postDashboardActionWithRetry(
@@ -672,6 +928,50 @@ object CirkleApiClient {
         originUrl: String,
         accessToken: String = ""
     ): RawHttpResult = transport.post(urlString, actionId, routerState, body, cookiesToSend, originUrl, accessToken)
+
+    private fun executeGetJson(
+        urlString: String,
+        cookiesToSend: Map<String, String>,
+        refererUrl: String
+    ): RawHttpResult {
+        var conn: HttpURLConnection? = null
+        return try {
+            conn = (URL(urlString).openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                setRequestProperty("User-Agent", OperatorCookieHelper.BROWSER_USER_AGENT)
+                setRequestProperty("Accept", "*/*")
+                setRequestProperty("Accept-Language", "en-US,en;q=0.6")
+                setRequestProperty("Content-Type", "application/json")
+                if (refererUrl.isNotBlank()) {
+                    setRequestProperty("Referer", refererUrl)
+                }
+                if (cookiesToSend.isNotEmpty()) {
+                    setRequestProperty("Cookie", formatCookieHeader(cookiesToSend))
+                }
+                connectTimeout = TIMEOUT_MS
+                readTimeout = TIMEOUT_MS
+            }
+            val code = conn.responseCode
+            val cookies = OperatorCookieHelper.extractSetCookieHeaders(conn)
+            val headers = extractFlatHeaders(conn)
+            val finalUrl = conn.url?.toString().orEmpty()
+            val body = OperatorCookieHelper.readResponseBody(conn, code)
+            if (code in 200..299) {
+                RawHttpResult.Success(code, body, cookies, finalUrl, headers)
+            } else {
+                RawHttpResult.HttpError(code, body, cookies, finalUrl, headers)
+            }
+        } catch (_: SocketTimeoutException) {
+            try { conn?.disconnect() } catch (_: Exception) {}
+            RawHttpResult.NetworkError(
+                message = "Cirkle request timed out after ${TIMEOUT_MS / 1000} seconds.",
+                isTimeout = true
+            )
+        } catch (e: Exception) {
+            try { conn?.disconnect() } catch (_: Exception) {}
+            RawHttpResult.NetworkError(e.message ?: "Network error connecting to Cirkle.")
+        }
+    }
 
     private fun executeGetPage(
         urlString: String,

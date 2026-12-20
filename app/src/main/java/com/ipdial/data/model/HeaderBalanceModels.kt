@@ -117,31 +117,7 @@ object HeaderBalanceResolver {
             )
         }
 
-        gpLines.forEach { line ->
-            val state = gpStates[line.id]
-            val summary = state?.summary
-            val gpExpired = (state?.requiresReauth == true) || line.requiresReauth
-            val number = GpDashboardParser.formatMsisdnDisplay(line.msisdn)
-            val sourceId = "gp:${line.id}"
-            add(
-                HeaderBalanceSourceGroup(
-                    sourceId = sourceId,
-                    title = "Grameenphone",
-                    shortTag = "GP",
-                    subtitle = number,
-                    accentHex = ACCENT_GP,
-                    isSim = true,
-                    requiresReauth = gpExpired,
-                    rawMsisdn = line.msisdn,
-                    items = listOf(
-                        option(sourceId, "Grameenphone", "GP", HeaderBalanceMetric.MAIN, summary?.mainBalanceText?.ifBlank { "—" } ?: "—", ACCENT_GP, isSim = true, requiresReauth = gpExpired),
-                        option(sourceId, "Grameenphone", "GP", HeaderBalanceMetric.DATA, summary?.internetAvailable?.ifBlank { "—" } ?: "—", ACCENT_GP, isSim = true, requiresReauth = gpExpired),
-                        option(sourceId, "Grameenphone", "GP", HeaderBalanceMetric.MIN, summary?.voiceDisplay?.ifBlank { "—" } ?: "—", ACCENT_GP, isSim = true, requiresReauth = gpExpired),
-                        option(sourceId, "Grameenphone", "GP", HeaderBalanceMetric.SMS, summary?.smsDisplay?.ifBlank { "—" } ?: "—", ACCENT_GP, isSim = true, requiresReauth = gpExpired),
-                    )
-                )
-            )
-        }
+        // Grameenphone balance temporarily unavailable (codebase preserved)
 
         // Robi balance temporarily unavailable (OTP verification disabled; codebase preserved)
 

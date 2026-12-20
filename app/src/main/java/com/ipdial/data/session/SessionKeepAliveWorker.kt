@@ -143,6 +143,8 @@ class SessionKeepAliveWorker(
                                 rawJson = res.data.rawJson,
                                 fetchedAtMs = res.data.fetchedAtMs,
                                 updatedSessionCookie = res.updatedSessionCookie,
+                                updatedAccessToken = res.updatedAccessToken,
+                                updatedRefreshToken = res.updatedRefreshToken,
                                 sessionExpiresAtMs = res.sessionExpiresAtMs
                             )
                         }
@@ -150,6 +152,8 @@ class SessionKeepAliveWorker(
                             repo.updateCirkleSessionStatus(
                                 lineId = line.id,
                                 updatedSessionCookie = res.updatedSessionCookie,
+                                updatedAccessToken = res.updatedAccessToken,
+                                updatedRefreshToken = res.updatedRefreshToken,
                                 sessionExpiresAtMs = res.sessionExpiresAtMs,
                                 requiresReauth = res.isUnauthorized
                             )

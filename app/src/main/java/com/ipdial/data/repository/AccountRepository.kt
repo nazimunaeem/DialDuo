@@ -445,6 +445,8 @@ class AccountRepository(private val context: Context) {
         rawJson: String,
         fetchedAtMs: Long,
         updatedSessionCookie: String = "",
+        updatedAccessToken: String = "",
+        updatedRefreshToken: String = "",
         sessionExpiresAtMs: Long = 0L
     ) {
         val current = cirkleLines.first().toMutableList()
@@ -454,6 +456,8 @@ class AccountRepository(private val context: Context) {
                 lastDashboardJson = rawJson,
                 lastFetchedAtMs = fetchedAtMs,
                 sessionCookie = updatedSessionCookie.ifBlank { current[idx].sessionCookie },
+                accessToken = updatedAccessToken.ifBlank { current[idx].accessToken },
+                refreshToken = updatedRefreshToken.ifBlank { current[idx].refreshToken },
                 sessionExpiresAtMs = if (sessionExpiresAtMs > 0L) sessionExpiresAtMs else current[idx].sessionExpiresAtMs,
                 requiresReauth = false
             )
@@ -464,6 +468,8 @@ class AccountRepository(private val context: Context) {
     suspend fun updateCirkleSessionStatus(
         lineId: String,
         updatedSessionCookie: String = "",
+        updatedAccessToken: String = "",
+        updatedRefreshToken: String = "",
         sessionExpiresAtMs: Long = 0L,
         requiresReauth: Boolean? = null
     ) {
@@ -473,6 +479,8 @@ class AccountRepository(private val context: Context) {
             val prev = current[idx]
             val next = prev.copy(
                 sessionCookie = updatedSessionCookie.ifBlank { prev.sessionCookie },
+                accessToken = updatedAccessToken.ifBlank { prev.accessToken },
+                refreshToken = updatedRefreshToken.ifBlank { prev.refreshToken },
                 sessionExpiresAtMs = if (sessionExpiresAtMs > 0L) sessionExpiresAtMs else prev.sessionExpiresAtMs,
                 requiresReauth = requiresReauth ?: prev.requiresReauth
             )

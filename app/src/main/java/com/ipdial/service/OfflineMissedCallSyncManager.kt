@@ -13,6 +13,7 @@ import com.ipdial.data.model.CallTransport
 import com.ipdial.data.model.SipAccount
 import com.ipdial.data.repository.AccountRepository
 import com.ipdial.data.repository.CallLogRepository
+import com.ipdial.data.repository.SystemCallLogRepository
 import com.ipdial.data.sip.CdrFetchResult
 import com.ipdial.data.sip.CdrLoginResult
 import com.ipdial.data.sip.SipCdrSyncClient
@@ -172,6 +173,12 @@ object OfflineMissedCallSyncManager {
                 lineLabel = missed.lineLabel
             )
             callLogRepo.insert(entry)
+            SystemCallLogRepository.insertMissedCall(
+                context = context,
+                rawNumber = missed.callerNumber,
+                contactName = contactName,
+                timestampMs = missed.timestampMs
+            )
             seenUuids.add(missed.callUuid)
         }
 
