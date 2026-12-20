@@ -41,12 +41,12 @@
 
 ## 🚀 Key Features
 
-- **Unified SIP & SIM Calling (Default Phone App):** Make and receive multi-account SIP/VoIP calls alongside dual-SIM cellular calls with Telecom integration, hold, swap, conference/merge, DTMF keypad, proximity wake lock, and hardware volume-button ringtone silence.
-- **Liquid Glass & Custom Themes:** Switch between **Auto Glass** (default), **Quartz** (light), and **Obsidian** (dark) glass modes, classic themes, custom dialpad styles, and adaptive launcher icon variants.
-- **Resilient Direct SIP Connectivity:** Built-in Echo Cancellation, Noise Suppression, configurable audio codecs (G.722, PCMU/PCMA, G.729, GSM), ICE + STUN/TURN (UDP/TCP/TLS), automatic Wi-Fi ↔ Mobile Data handover recovery, and direct keep-alive without any FCM/Google push dependencies.
+- **Unified SIP & SIM Calling (Default Phone App):** Make and receive multi-account SIP/VoIP calls alongside dual-SIM cellular calls with Telecom integration, hold, swap, conference/merge, DTMF keypad, forwarded SIM call flagging, proximity wake lock, and hardware volume-button ringtone silence.
+- **6 Incoming Call Styles & Liquid Glass Themes:** Choose from **Slider**, **Buttons**, **Pebble Tap**, **Pebble Swipe**, **Swipe Buttons** (any-direction swipe), and **Center Swipe** (swipe up to answer, tap to drop or open quick-reply SMS options), paired with **Auto Glass**, **Quartz** (light), and **Obsidian** (dark) glass modes, custom dialpad styles, and adaptive launcher icons.
+- **Resilient Direct SIP Connectivity:** Built-in Echo Cancellation, Noise Suppression, configurable audio codecs (G.722, PCMU/PCMA, G.729, GSM), ICE + STUN/TURN (UDP/TCP/TLS), IPv6/NAT64 media-address alignment, automatic Wi-Fi ↔ Mobile Data handover recovery, live per-line registration status indicators in the SIP notification, and direct keep-alive without any FCM/Google push dependencies.
 - **Call Recording with Consent Voice:** Record SIP calls manually or automatically into app-private storage with zero broad storage permissions, plus an optional on-device *"This call is now being recorded"* voice announcement.
 - **Unified Balance Tab & Header Pill:** Monitor SIP account balances alongside opt-in carrier portals (Grameenphone, Banglalink, Airtel/Cirkle, Robi, Teletalk) in a reorderable grid and status header.
-- **Smart Contacts, History & Call Statistics:** Grouped call history with all-time filters, universal and per-contact call analytics charts, Contact Details with third-party app handoffs, and opt-in TrueName caller/spam lookup.
+- **Smart Contacts, History & Call Statistics:** Grouped call history with all-time filters and forwarded-call indicators, universal and per-contact call analytics charts, Contact Details with third-party app and SMS handoffs, and opt-in TrueName caller/spam lookup.
 - **Call Scheduler & Home Screen Widgets:** Schedule call reminders with exact alarms and pin Balances, Favorite Contacts, Quick Call Contact, and Quick Dial & Schedule widgets.
 - **Encrypted Storage & Local Folder Backups:** SIP and TURN passwords are encrypted at rest with AES-256-GCM via Android Keystore and excluded from cloud backups; export or schedule backups to any local folder via Android's Storage Access Framework.
 - **Signed In-App Updates:** Check GitHub Releases and install verified APK updates directly from the app.
@@ -59,6 +59,7 @@
 | UI | Jetpack Compose + Material 3 |
 | SIP / Media | PJSIP 2.5 (`pjsua2`) |
 | Persistence | Room + DataStore + Android Keystore (AES-256-GCM) |
+| Networking & Phone Parsing | OkHttp + offline `libphonenumber` (opt-in lookups & formatting) |
 | Calls on Android | Telecom `ConnectionService` (SIP) + `InCallService` (SIM) |
 | Background & Scheduling | Foreground `SipService`, `WorkManager`, `AlarmManager` |
 | Push / Cloud Dependencies | None (direct SIP registration; zero Firebase/FCM or Google Play Services) |

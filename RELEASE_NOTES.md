@@ -1,5 +1,13 @@
 # DialDuo Release Notes
 
+## v2.1.5
+
+### Highlights
+- **Two New Incoming Call Styles**: Added **Swipe Buttons** (red and green rounded buttons supporting any-direction swipe with breathing pulse rings and haptics) and **Center Swipe** (larger green center button with rising chevrons to swipe up and answer, tap red to decline, or tap Message for quick-reply SMS handoff).
+- **SIM Call Forwarding Detection**: Flagged forwarded SIM calls in the call screen, incoming call UI, call history, and Contact Details.
+- **IPv6 / NAT64 SIP Audio Fix**: Aligned SIP media IPv6 configuration with the active transport to resolve `PJ_EAFNOTSUP` / `488` call setup failures on IPv6-only and NAT64 networks, with expanded local SIP logging.
+- **SIP Notification & Docs Polish**: Updated SIP service notification with live per-line status indicators (green registered, amber registering, red unavailable) and refreshed the README and Privacy Policy.
+
 ## v2.1.4.0.1
 
 ### Highlights

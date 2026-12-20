@@ -156,7 +156,7 @@ fun PrivacyPolicyScreen(
                         "SIP and TURN relay passwords are encrypted at rest with AES-256-GCM keys protected by the Android Keystore.",
                         "Android Auto Backup and device-transfer rules explicitly exclude credential storage and call recordings from syncing to cloud backups.",
                         "Manual and scheduled backups write only your chosen categories into the local folder you grant via Android Storage Access Framework.",
-                        "Call history, statistics, TrueName cache, scheduled reminders, and widget snapshots remain strictly on your device."
+                        "Call history (including locally flagged forwarded SIM calls), statistics, TrueName cache, scheduled reminders, widget snapshots, and diagnostic logs remain strictly on your device."
                     )
                 )
 
@@ -191,6 +191,7 @@ fun PrivacyPolicyScreen(
                     bullets = listOf(
                         "Zero Location permissions (GPS/fine/coarse location are never requested).",
                         "Zero Camera permission.",
+                        "Zero SMS permissions (SEND_SMS / READ_SMS are never requested; quick replies open your messaging app with a draft).",
                         "Zero broad External Storage or Media permissions (READ_EXTERNAL_STORAGE / READ_MEDIA_* are never requested)."
                     )
                 )
@@ -203,7 +204,7 @@ fun PrivacyPolicyScreen(
                         "Your Configured SIP, STUN & TURN Servers: Registration, incoming calls, voice media, and optional balance URLs talk directly to the servers you configure—never via Google or Firebase push relays.",
                         "Opt-In TrueName Caller ID: Only if you sign in via OTP in Settings, verification and unknown caller numbers query Truecaller APIs over HTTPS. Your address book is never uploaded.",
                         "Opt-In SIM Operator Balances: Only if you link Banglalink, Grameenphone, Cirkle/Airtel, Robi, or Teletalk in Balance, credentials/tokens talk directly to that carrier's portal over HTTPS.",
-                        "GitHub Releases & App Handoffs: Public GitHub APIs check for app updates, while external apps and links (WhatsApp, Telegram, Signal, Meet, SMS, SupportKori) open only on your tap."
+                        "GitHub Releases & App Handoffs: Public GitHub APIs check for app updates. External apps, SMS quick-reply drafts (smsto:), and links (WhatsApp, Telegram, Signal, Meet, SupportKori) open only on your tap."
                     )
                 )
 
