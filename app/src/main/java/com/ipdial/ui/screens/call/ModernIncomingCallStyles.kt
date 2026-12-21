@@ -146,7 +146,7 @@ internal fun computeChevronWaveFrame(
     if (totalCount <= 0) return ChevronWaveFrame(alpha = 0f, scale = 1f, offsetYDp = 0f)
     val normalizedPhase = ((phase % 1f) + 1f) % 1f
     val clampedIndex = index.coerceIn(0, totalCount - 1)
-    val anchor = if (totalCount == 1) 0.5f else clampedIndex.toFloat() / (totalCount - 1).toFloat()
+    val anchor = if (totalCount == 1) 0.5f else clampedIndex.toFloat() / totalCount.toFloat()
     val rawDist = normalizedPhase - anchor
     val wrappedDist = when {
         rawDist < -0.5f -> rawDist + 1f
