@@ -154,4 +154,28 @@ class TrueNameRepositoryTest {
             ).isEmpty()
         )
     }
+
+    @Test
+    fun formatSearchErrorMessage_handlesHttp426AndDetails() {
+        val json426 = """{"message":"Please update your app"}"""
+        assertEquals(
+            "Truecaller rejected this client version (HTTP 426): Please update your app",
+            TrueNameApiClient.formatSearchErrorMessage(426, json426)
+        )
+        assertTrue(
+            TrueNameApiClient.formatSearchErrorMessage(426, "<html>Upgrade Required</html>")
+                .contains("HTTP 426")
+        )
+        assertTrue(
+            TrueNameApiClient.formatSearchErrorMessage(426, "")
+                .contains("OTP")
+        )
+        assertEquals("HTTP 503", TrueNameApiClient.formatSearchErrorMessage(503, ""))
+        assertEquals(
+            "HTTP 403 - Blocked",
+            TrueNameApiClient.formatSearchErrorMessage(403, """{"error":"Blocked"}""")
+        )
+        assertTrue(TrueNameApiClient.DEFAULT_SEARCH_USER_AGENT.startsWith("Truecaller/26."))
+        assertTrue(TrueNameApiClient.FALLBACK_SEARCH_USER_AGENT != TrueNameApiClient.DEFAULT_SEARCH_USER_AGENT)
+    }
 }

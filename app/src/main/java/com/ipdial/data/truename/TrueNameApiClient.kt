@@ -238,8 +238,45 @@ class TrueNameApiClient(
 
         val userAgent = runCatching {
             appContext.getString(R.string.truecaller_user_agent)
-        }.getOrDefault("Truecaller/14.16.6 (Android;14)")
+        }.getOrDefault(DEFAULT_SEARCH_USER_AGENT)
+            .trim()
+            .ifBlank { DEFAULT_SEARCH_USER_AGENT }
 
+        runCatching {
+            var response = executeSearchCall(url, apiKey, userAgent)
+            if (response.code == HTTP_UPGRADE_REQUIRED && !userAgent.equals(FALLBACK_SEARCH_USER_AGENT, ignoreCase = true)) {
+                response = executeSearchCall(url, apiKey, FALLBACK_SEARCH_USER_AGENT)
+            }
+
+            when (response.code) {
+                401 -> return@withContext TrueNameApiLookupResult.Unauthorized("Session expired. Sign in again with OTP.")
+                429 -> return@withContext TrueNameApiLookupResult.Failure("Too many Truecaller lookups. Try again later.")
+            }
+            if (!response.isSuccessful) {
+                return@withContext TrueNameApiLookupResult.Failure(
+                    formatSearchErrorMessage(response.code, response.bodyText)
+                )
+            }
+            if (response.bodyText.isBlank()) {
+                return@withContext TrueNameApiLookupResult.Failure("Empty response from server.")
+            }
+            parseSearchResponse(response.bodyText, rawHandle, phoneNumber, countryIso)
+        }.getOrElse { err ->
+            TrueNameApiLookupResult.Failure(err.message ?: "Lookup failed.")
+        }
+    }
+
+    private data class RawSearchResponse(
+        val code: Int,
+        val isSuccessful: Boolean,
+        val bodyText: String
+    )
+
+    private fun executeSearchCall(
+        url: String,
+        apiKey: String,
+        userAgent: String
+    ): RawSearchResponse {
         val request = Request.Builder()
             .url(url)
             .addHeader("accept", "application/json")
@@ -248,26 +285,20 @@ class TrueNameApiClient(
             .addHeader("user-agent", userAgent)
             .build()
 
-        runCatching {
-            client.newCall(request).execute().use { response ->
-                when (response.code) {
-                    401 -> return@withContext TrueNameApiLookupResult.Unauthorized("Session expired. Sign in again with OTP.")
-                    429 -> return@withContext TrueNameApiLookupResult.Failure("Too many Truecaller lookups. Try again later.")
-                }
-                if (!response.isSuccessful) {
-                    return@withContext TrueNameApiLookupResult.Failure("HTTP ${response.code}")
-                }
-                val bytes = response.body?.bytes()
-                    ?: return@withContext TrueNameApiLookupResult.Failure("Empty response from server.")
-                val jsonStr = if (TrueNameUtils.isGzipEncoded(bytes)) {
-                    TrueNameUtils.decompressGzip(bytes)
-                } else {
-                    String(bytes, StandardCharsets.UTF_8)
-                }
-                parseSearchResponse(jsonStr, rawHandle, phoneNumber, countryIso)
+        client.newCall(request).execute().use { response ->
+            val bytes = response.body?.bytes()
+            val text = if (bytes == null || bytes.isEmpty()) {
+                ""
+            } else if (TrueNameUtils.isGzipEncoded(bytes)) {
+                TrueNameUtils.decompressGzip(bytes)
+            } else {
+                String(bytes, StandardCharsets.UTF_8)
             }
-        }.getOrElse { err ->
-            TrueNameApiLookupResult.Failure(err.message ?: "Lookup failed.")
+            return RawSearchResponse(
+                code = response.code,
+                isSuccessful = response.isSuccessful,
+                bodyText = text
+            )
         }
     }
 
@@ -303,7 +334,39 @@ class TrueNameApiClient(
         private const val COMPLETE_ONBOARDING_URL = "https://account-noneu.truecaller.com/v1/completeOnboarding"
         private const val SEARCH_URL = "https://search5-noneu.truecaller.com/v2/search"
         private const val ONBOARDING_USER_AGENT = "Truecaller/11.75.5 (Android;10)"
+        internal const val DEFAULT_SEARCH_USER_AGENT = "Truecaller/26.48.6 (Android;15)"
+        internal const val FALLBACK_SEARCH_USER_AGENT = "Truecaller/26.51.5 (Android;16)"
+        internal const val HTTP_UPGRADE_REQUIRED = 426
         private val JSON_MEDIA_TYPE = "application/json; charset=UTF-8".toMediaType()
+
+        internal fun formatSearchErrorMessage(code: Int, bodyText: String): String {
+            val detail = extractErrorDetail(bodyText)
+            if (code == HTTP_UPGRADE_REQUIRED) {
+                return if (detail.isNotBlank()) {
+                    "Truecaller rejected this client version (HTTP 426): $detail"
+                } else {
+                    "Truecaller requires a newer client/session (HTTP 426). Try signing out and signing in again with OTP."
+                }
+            }
+            return if (detail.isNotBlank()) "HTTP $code - $detail" else "HTTP $code"
+        }
+
+        private fun extractErrorDetail(bodyText: String): String {
+            val trimmed = bodyText.trim()
+            if (trimmed.isEmpty() || trimmed.startsWith("<")) return ""
+            val fromJson = runCatching {
+                val obj = com.google.gson.JsonParser.parseString(trimmed).asJsonObject
+                listOf("message", "error", "detail", "title").firstNotNullOfOrNull { key ->
+                    obj.get(key)
+                        ?.takeIf { it.isJsonPrimitive }
+                        ?.asString
+                        ?.trim()
+                        ?.takeIf { it.isNotEmpty() }
+                }
+            }.getOrNull()
+            if (!fromJson.isNullOrBlank()) return fromJson.take(180)
+            return trimmed.replace(Regex("\\s+"), " ").take(180)
+        }
 
         internal fun parseSearchResponse(
             jsonStr: String,
