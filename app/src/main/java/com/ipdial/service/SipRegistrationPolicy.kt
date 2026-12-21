@@ -26,12 +26,21 @@ object SipRegistrationPolicy {
      * aborts the process with SIGABRT on `pj_assert(contact_hdr != NULL)` in
      * pjsua_acc.c:1628 if a registrar/middlebox omits/alters Contact or a mobile
      * interface transition occurs mid-REGISTER. Disabling contactRewriteUse skips
-     * acc_check_nat_addr() completely while viaRewriteUse + contactUseSrcPort +
-     * 15s UDP keep-alives maintain NAT pinhole routing via Via received/rport.
+     * acc_check_nat_addr() completely.
+     *
+     * On 464XLAT/CLAT or NAT64 mobile networks, carrier NAT64/SIP-ALG middleboxes
+     * rewrite Via/received to a synthesized IPv6 literal (e.g. `[64:ff9b::c000:2]`)
+     * even when the app socket is IPv4 CLAT (`192.0.0.2`). Leaving viaRewriteUse = 1
+     * causes PJSIP to copy that IPv6 Via back into subsequent IPv4 REGISTER/INVITE
+     * requests while Contact and destination remain IPv4. Disabling viaRewriteUse on
+     * NAT64/CLAT networks preserves address-family consistency while RFC 3581 `;rport`
+     * and 15s UDP keep-alives maintain symmetric NAT routing.
      */
-    fun resolveAccountNatRewritePolicy(): AccountNatRewritePolicy = AccountNatRewritePolicy(
+    fun resolveAccountNatRewritePolicy(
+        isNat64OrClatNetwork: Boolean = false
+    ): AccountNatRewritePolicy = AccountNatRewritePolicy(
         contactRewriteUse = 0,
-        viaRewriteUse = 1,
+        viaRewriteUse = if (isNat64OrClatNetwork) 0 else 1,
         contactUseSrcPort = 1,
         sipOutboundUse = 0,
         udpKeepAliveIntervalSec = 15
@@ -176,10 +185,11 @@ object SipRegistrationPolicy {
         isIpv6Literal: Boolean,
         isIpv6Only: Boolean,
         isDualStack: Boolean,
-        retryAttempt: Int
+        retryAttempt: Int,
+        hasNat64Fallback: Boolean = false
     ): Boolean {
         if (isIpv6Literal || isIpv6Only) return true
-        if (isDualStack && retryAttempt > 0) {
+        if ((isDualStack || hasNat64Fallback) && retryAttempt > 0) {
             return retryAttempt % 2 == 1
         }
         return false
@@ -395,6 +405,104 @@ object SipRegistrationPolicy {
     }
 
     fun isIpAddressLiteral(host: String): Boolean = isIpv4Literal(host) || isIpv6Literal(host)
+
+    /**
+     * Returns true for RFC 7335 IPv4 service-continuity addresses (`192.0.0.0/29`),
+     * used locally by Android 464XLAT (`clatd`) on IPv6-only cellular networks
+     * (commonly `192.0.0.2` or `192.0.0.4`).
+     */
+    fun isClatIpv4Address(host: String): Boolean {
+        val clean = host.trim().removePrefix("[").removeSuffix("]")
+        if (!isIpv4Literal(clean)) return false
+        val octets = clean.split('.').mapNotNull { it.toIntOrNull() }
+        return octets.size == 4 &&
+            octets[0] == 192 &&
+            octets[1] == 0 &&
+            octets[2] == 0 &&
+            octets[3] in 0..7
+    }
+
+    /**
+     * Returns true when the active Android network uses 464XLAT/CLAT, advertises a
+     * NAT64 prefix, or has only global IPv6 connectivity without a native IPv4 address.
+     */
+    fun isNat64OrClatLink(
+        linkAddressHosts: Collection<String>,
+        hasNat64Prefix: Boolean
+    ): Boolean {
+        if (hasNat64Prefix) return true
+        var hasNativeIpv4 = false
+        var hasGlobalIpv6 = false
+        for (raw in linkAddressHosts) {
+            val clean = raw.trim().removePrefix("[").removeSuffix("]").substringBefore('%')
+            if (clean.isEmpty()) continue
+            when {
+                isClatIpv4Address(clean) -> return true
+                isIpv4Literal(clean) -> {
+                    if (!clean.startsWith("127.")) {
+                        hasNativeIpv4 = true
+                    }
+                }
+                isIpv6Literal(clean) -> {
+                    val lower = clean.lowercase()
+                    if (lower != "::1" && !lower.startsWith("fe80:")) {
+                        hasGlobalIpv6 = true
+                    }
+                }
+            }
+        }
+        return hasGlobalIpv6 && !hasNativeIpv4
+    }
+
+    /**
+     * Synthesizes an RFC 6052 IPv6 address from a `/96` NAT64 prefix (e.g. `64:ff9b::/96`)
+     * and an IPv4 literal (e.g. `103.170.231.10` -> `64:ff9b::67aa:e70a`).
+     */
+    fun synthesizeNat64Ipv6(nat64Prefix: String?, ipv4Address: String): String? {
+        val rawPrefix = nat64Prefix?.trim().orEmpty()
+        val cleanIpv4 = ipv4Address.trim().removePrefix("[").removeSuffix("]")
+        if (rawPrefix.isEmpty() || !isIpv4Literal(cleanIpv4)) return null
+
+        val prefixParts = rawPrefix.split('/')
+        if (prefixParts.size == 2) {
+            val prefixLen = prefixParts[1].toIntOrNull() ?: return null
+            if (prefixLen != 96) return null
+        } else if (prefixParts.size > 2) {
+            return null
+        }
+
+        val prefixHost = prefixParts[0].trim().removePrefix("[").removeSuffix("]")
+        if (!isIpv6Literal(prefixHost)) return null
+
+        val octets = cleanIpv4.split('.').mapNotNull { it.toIntOrNull() }
+        if (octets.size != 4) return null
+
+        val highHextet = ((octets[0] shl 8) or octets[1]).toString(16)
+        val lowHextet = ((octets[2] shl 8) or octets[3]).toString(16)
+        val normalizedPrefix = when {
+            prefixHost.endsWith("::") -> prefixHost
+            prefixHost.endsWith(":") -> "$prefixHost:"
+            else -> {
+                val expanded = expandIpv6PrefixHextets(prefixHost) ?: return null
+                expanded.take(6).joinToString(":") + ":"
+            }
+        }
+        return "$normalizedPrefix$highHextet:$lowHextet"
+    }
+
+    private fun expandIpv6PrefixHextets(ipv6: String): List<String>? {
+        val clean = ipv6.substringBefore('%')
+        val sides = clean.split("::")
+        if (sides.size > 2) return null
+        val left = if (sides[0].isEmpty()) emptyList() else sides[0].split(':')
+        val right = if (sides.size == 2 && sides[1].isNotEmpty()) sides[1].split(':') else emptyList()
+        val missing = 8 - (left.size + right.size)
+        if (missing < 0) return null
+        val zeros = if (sides.size == 2) List(missing) { "0" } else emptyList()
+        val full = left + zeros + right
+        if (full.size != 8) return null
+        return full.map { it.trimStart('0').ifEmpty { "0" }.lowercase() }
+    }
 
     fun formatHostForUri(host: String): String {
         val clean = host.trim()

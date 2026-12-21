@@ -83,6 +83,7 @@ import com.ipdial.ui.screens.call.MinimalDarkBackground
 import com.ipdial.ui.screens.call.MinimalDarkDeclineRed
 import com.ipdial.ui.screens.call.MinimalDeclineBlobShape
 import com.ipdial.ui.screens.call.MinimalDeclineRed
+import com.ipdial.ui.screens.call.computeChevronWaveFrame
 import com.ipdial.ui.theme.EndRed
 import com.ipdial.ui.theme.ForestGreen
 import com.ipdial.ui.theme.GlassBlurredButtonBackdrop
@@ -1083,145 +1084,107 @@ private fun OmniPreviewCircle(
 @Composable
 private fun TriActionPreviewRow(isGlass: Boolean) {
     val density = LocalDensity.current
+    val arrowCount = 4
+    val labelColor = if (isGlass) MaterialTheme.colorScheme.onSurface.copy(alpha = 0.90f) else MaterialTheme.colorScheme.onSurfaceVariant
     val transition = rememberInfiniteTransition(label = "tri_preview")
     val bobDp by transition.animateFloat(
         initialValue = 0f,
-        targetValue = -4f,
+        targetValue = -3.5f,
         animationSpec = infiniteRepeatable(
-            animation = tween(1250, easing = FastOutSlowInEasing),
+            animation = tween(1400, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Reverse
         ),
         label = "tri_prev_bob"
     )
-    val chevronRiseDp by transition.animateFloat(
-        initialValue = 2f,
-        targetValue = -4f,
+    val arrowWavePhase by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
         animationSpec = infiniteRepeatable(
-            animation = tween(1050, easing = FastOutSlowInEasing),
+            animation = tween(1400, easing = LinearEasing),
             repeatMode = RepeatMode.Restart
         ),
-        label = "tri_prev_chevron"
-    )
-    val chevronAlpha by transition.animateFloat(
-        initialValue = 0.25f,
-        targetValue = 0.95f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(1050, easing = LinearEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "tri_prev_chevron_alpha"
-    )
-    val ringScale by transition.animateFloat(
-        initialValue = 1f,
-        targetValue = 1.42f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(1650, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "tri_prev_ring_scale"
-    )
-    val ringAlpha by transition.animateFloat(
-        initialValue = 0.34f,
-        targetValue = 0f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(1650, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "tri_prev_ring_alpha"
+        label = "tri_prev_arrow_wave"
     )
 
     Row(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(22.dp, Alignment.CenterHorizontally),
         verticalAlignment = Alignment.Bottom
     ) {
-        // Left: Message
+        // Left: Message (transparent, no rounded shadow)
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Box(modifier = Modifier.size(36.dp), contentAlignment = Alignment.Center) {
-                if (isGlass) {
-                    GlassBlurredButtonBackdrop(
-                        shape = CircleShape,
-                        modifier = Modifier.matchParentSize().zIndex(0f),
-                        alpha = 0.78f
-                    )
-                } else {
-                    Box(
-                        modifier = Modifier
-                            .matchParentSize()
-                            .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.surfaceVariant)
-                    )
-                }
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(CircleShape)
+                    .background(Color.Transparent)
+                    .border(1.2.dp, labelColor.copy(alpha = 0.44f), CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Filled.Message,
                     contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.zIndex(1f).size(16.dp)
+                    tint = labelColor,
+                    modifier = Modifier.size(16.dp)
                 )
             }
             Spacer(Modifier.height(4.dp))
             Text(
                 "Message",
                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                color = labelColor
             )
         }
 
-        // Center: Larger Green Swipe-Up
+        // Center: Larger transparent green swipe-up with rising chevron wave
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Box(
-                modifier = Modifier.size(width = 50.dp, height = 66.dp),
+                modifier = Modifier.size(width = 48.dp, height = 82.dp),
                 contentAlignment = Alignment.BottomCenter
             ) {
-                Icon(
-                    imageVector = Icons.Default.KeyboardArrowUp,
-                    contentDescription = null,
-                    tint = ForestGreen.copy(alpha = chevronAlpha),
+                Column(
                     modifier = Modifier
                         .align(Alignment.TopCenter)
-                        .size(16.dp)
-                        .graphicsLayer {
-                            translationY = with(density) { chevronRiseDp.dp.toPx() }
-                        }
-                )
-                Box(
-                    modifier = Modifier
-                        .size(48.dp)
-                        .graphicsLayer {
-                            scaleX = ringScale
-                            scaleY = ringScale
-                            alpha = ringAlpha
-                        }
-                        .clip(CircleShape)
-                        .background(ForestGreen)
-                )
-                Box(
-                    modifier = Modifier
-                        .size(48.dp)
-                        .graphicsLayer {
-                            translationY = with(density) { bobDp.dp.toPx() }
-                        },
-                    contentAlignment = Alignment.Center
+                        .padding(top = 1.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy((-8).dp)
                 ) {
-                    if (isGlass) {
-                        GlassColoredButtonBackdrop(
-                            color = ForestGreen,
-                            shape = CircleShape,
-                            modifier = Modifier.matchParentSize().zIndex(0f)
+                    for (row in (arrowCount - 1) downTo 0) {
+                        val wave = computeChevronWaveFrame(
+                            phase = arrowWavePhase,
+                            index = row,
+                            totalCount = arrowCount
                         )
-                    } else {
-                        Box(
+                        Icon(
+                            imageVector = Icons.Default.KeyboardArrowUp,
+                            contentDescription = null,
+                            tint = ForestGreen.copy(alpha = wave.alpha),
                             modifier = Modifier
-                                .matchParentSize()
-                                .clip(CircleShape)
-                                .background(ForestGreen)
+                                .size(14.dp)
+                                .graphicsLayer {
+                                    scaleX = wave.scale
+                                    scaleY = wave.scale
+                                    translationY = with(density) { wave.offsetYDp.dp.toPx() * 0.65f }
+                                }
                         )
                     }
+                }
+                Box(
+                    modifier = Modifier
+                        .size(46.dp)
+                        .graphicsLayer {
+                            translationY = with(density) { bobDp.dp.toPx() }
+                        }
+                        .clip(CircleShape)
+                        .background(ForestGreen.copy(alpha = 0.14f))
+                        .border(1.4.dp, ForestGreen.copy(alpha = 0.78f), CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
                     Icon(
                         imageVector = Icons.Default.Call,
                         contentDescription = null,
-                        tint = glassColoredButtonContentColor(ForestGreen),
-                        modifier = Modifier.zIndex(1f).size(22.dp)
+                        tint = ForestGreen,
+                        modifier = Modifier.size(21.dp)
                     )
                 }
             }
@@ -1229,39 +1192,32 @@ private fun TriActionPreviewRow(isGlass: Boolean) {
             Text(
                 "Swipe up",
                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                color = labelColor
             )
         }
 
-        // Right: Decline
+        // Right: Decline (transparent, no rounded shadow)
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Box(modifier = Modifier.size(36.dp), contentAlignment = Alignment.Center) {
-                if (isGlass) {
-                    GlassColoredButtonBackdrop(
-                        color = EndRed,
-                        shape = CircleShape,
-                        modifier = Modifier.matchParentSize().zIndex(0f)
-                    )
-                } else {
-                    Box(
-                        modifier = Modifier
-                            .matchParentSize()
-                            .clip(CircleShape)
-                            .background(EndRed)
-                    )
-                }
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(CircleShape)
+                    .background(EndRed.copy(alpha = 0.14f))
+                    .border(1.2.dp, EndRed.copy(alpha = 0.76f), CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
                 Icon(
                     imageVector = Icons.Default.CallEnd,
                     contentDescription = null,
-                    tint = glassColoredButtonContentColor(EndRed),
-                    modifier = Modifier.zIndex(1f).size(16.dp)
+                    tint = EndRed,
+                    modifier = Modifier.size(16.dp)
                 )
             }
             Spacer(Modifier.height(4.dp))
             Text(
                 "Decline",
                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                color = labelColor
             )
         }
     }

@@ -595,4 +595,118 @@ class SipRegistrationPolicyTest {
         assertEquals("none", SipRegistrationPolicy.summarizeSdpAddressLines(""))
         assertEquals("none", SipRegistrationPolicy.summarizeSdpAddressLines("v=0\ns=empty"))
     }
+
+    @Test
+    fun isClatIpv4Address_matchesOnlyRfc7335Range() {
+        assertTrue(SipRegistrationPolicy.isClatIpv4Address("192.0.0.0"))
+        assertTrue(SipRegistrationPolicy.isClatIpv4Address("192.0.0.2"))
+        assertTrue(SipRegistrationPolicy.isClatIpv4Address("192.0.0.4"))
+        assertTrue(SipRegistrationPolicy.isClatIpv4Address("192.0.0.7"))
+        assertFalse(SipRegistrationPolicy.isClatIpv4Address("192.0.0.8"))
+        assertFalse(SipRegistrationPolicy.isClatIpv4Address("192.168.1.10"))
+        assertFalse(SipRegistrationPolicy.isClatIpv4Address("10.0.0.2"))
+        assertFalse(SipRegistrationPolicy.isClatIpv4Address("64:ff9b::c000:2"))
+    }
+
+    @Test
+    fun isNat64OrClatLink_detectsClatNat64PrefixAndIpv6OnlyLinks() {
+        assertTrue(
+            SipRegistrationPolicy.isNat64OrClatLink(
+                linkAddressHosts = listOf("192.0.0.2", "2400:c620::1234"),
+                hasNat64Prefix = false
+            )
+        )
+        assertTrue(
+            SipRegistrationPolicy.isNat64OrClatLink(
+                linkAddressHosts = listOf("10.22.33.44"),
+                hasNat64Prefix = true
+            )
+        )
+        assertTrue(
+            SipRegistrationPolicy.isNat64OrClatLink(
+                linkAddressHosts = listOf("fe80::1", "2400:c620::1234"),
+                hasNat64Prefix = false
+            )
+        )
+        assertFalse(
+            SipRegistrationPolicy.isNat64OrClatLink(
+                linkAddressHosts = listOf("192.168.1.10", "fe80::1"),
+                hasNat64Prefix = false
+            )
+        )
+        assertFalse(
+            SipRegistrationPolicy.isNat64OrClatLink(
+                linkAddressHosts = listOf("10.22.33.44", "2400:c620::1234"),
+                hasNat64Prefix = false
+            )
+        )
+    }
+
+    @Test
+    fun resolveAccountNatRewritePolicy_disablesViaRewriteOnNat64OrClatNetwork() {
+        val defaultPolicy = SipRegistrationPolicy.resolveAccountNatRewritePolicy()
+        assertEquals(0, defaultPolicy.contactRewriteUse)
+        assertEquals(1, defaultPolicy.viaRewriteUse)
+
+        val nat64Policy = SipRegistrationPolicy.resolveAccountNatRewritePolicy(isNat64OrClatNetwork = true)
+        assertEquals(0, nat64Policy.contactRewriteUse)
+        assertEquals(0, nat64Policy.viaRewriteUse)
+        assertEquals(1, nat64Policy.contactUseSrcPort)
+        assertEquals(0, nat64Policy.sipOutboundUse)
+        assertEquals(15, nat64Policy.udpKeepAliveIntervalSec)
+    }
+
+    @Test
+    fun synthesizeNat64Ipv6_handlesWellKnownAndCustom96Prefixes() {
+        assertEquals(
+            "64:ff9b::67aa:e70a",
+            SipRegistrationPolicy.synthesizeNat64Ipv6("64:ff9b::/96", "103.170.231.10")
+        )
+        assertEquals(
+            "64:ff9b::c000:2",
+            SipRegistrationPolicy.synthesizeNat64Ipv6("64:ff9b::/96", "192.0.0.2")
+        )
+        assertEquals(
+            "2001:db8:64::c000:2",
+            SipRegistrationPolicy.synthesizeNat64Ipv6("2001:db8:64::/96", "192.0.0.2")
+        )
+        assertEquals(
+            "64:ff9b:0:0:0:0:67aa:e70a",
+            SipRegistrationPolicy.synthesizeNat64Ipv6("64:ff9b::0/96", "103.170.231.10")
+        )
+        assertEquals(null, SipRegistrationPolicy.synthesizeNat64Ipv6("64:ff9b::/64", "103.170.231.10"))
+        assertEquals(null, SipRegistrationPolicy.synthesizeNat64Ipv6("64:ff9b::/96", "sip.amarip.net"))
+        assertEquals(null, SipRegistrationPolicy.synthesizeNat64Ipv6(null, "103.170.231.10"))
+    }
+
+    @Test
+    fun shouldPreferIpv6OnAttempt_alternatesOnNat64FallbackRetries() {
+        assertFalse(
+            SipRegistrationPolicy.shouldPreferIpv6OnAttempt(
+                isIpv6Literal = false,
+                isIpv6Only = false,
+                isDualStack = false,
+                retryAttempt = 0,
+                hasNat64Fallback = true
+            )
+        )
+        assertTrue(
+            SipRegistrationPolicy.shouldPreferIpv6OnAttempt(
+                isIpv6Literal = false,
+                isIpv6Only = false,
+                isDualStack = false,
+                retryAttempt = 1,
+                hasNat64Fallback = true
+            )
+        )
+        assertFalse(
+            SipRegistrationPolicy.shouldPreferIpv6OnAttempt(
+                isIpv6Literal = false,
+                isIpv6Only = false,
+                isDualStack = false,
+                retryAttempt = 2,
+                hasNat64Fallback = true
+            )
+        )
+    }
 }

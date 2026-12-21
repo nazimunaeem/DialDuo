@@ -39,7 +39,8 @@ object SipDnsResolver {
 
     data class HostAddressFamily(
         val hasIpv4: Boolean,
-        val hasIpv6: Boolean
+        val hasIpv6: Boolean,
+        val ipv4Address: String? = null
     ) {
         val isIpv6Only: Boolean get() = hasIpv6 && !hasIpv4
         val isDualStack: Boolean get() = hasIpv4 && hasIpv6
@@ -114,6 +115,13 @@ object SipDnsResolver {
     fun isHostDualStack(host: String): Boolean =
         getHostAddressFamily(host)?.isDualStack == true
 
+    fun getCachedIpv4Address(host: String): String? {
+        val clean = host.trim().removePrefix("[").removeSuffix("]")
+        if (clean.isBlank()) return null
+        if (SipRegistrationPolicy.isIpv4Literal(clean)) return clean
+        return getHostAddressFamily(clean)?.ipv4Address
+    }
+
     fun invalidateForRetry(
         domain: String,
         transport: Transport,
@@ -157,10 +165,11 @@ object SipDnsResolver {
     internal fun recordAddressFamilyResult(host: String, addresses: Array<out InetAddress>) {
         val clean = host.trim().removePrefix("[").removeSuffix("]").lowercase()
         if (clean.isBlank() || SipRegistrationPolicy.isIpAddressLiteral(clean)) return
-        val hasV4 = addresses.any { it is Inet4Address }
+        val firstV4 = addresses.firstOrNull { it is Inet4Address }?.hostAddress
+        val hasV4 = firstV4 != null
         val hasV6 = addresses.any { it is Inet6Address }
         addressFamilyCache[clean] = CachedFamilyEntry(
-            family = HostAddressFamily(hasIpv4 = hasV4, hasIpv6 = hasV6),
+            family = HostAddressFamily(hasIpv4 = hasV4, hasIpv6 = hasV6, ipv4Address = firstV4),
             expiresAtMs = System.currentTimeMillis() + CACHE_TTL_MS
         )
     }

@@ -137,4 +137,23 @@ class ModernIncomingCallStylesTest {
             )
         )
     }
+
+    @Test
+    fun computeChevronWaveFrame_peaksAtMatchingAnchorAndHandlesZeroCount() {
+        val empty = computeChevronWaveFrame(phase = 0.5f, index = 0, totalCount = 0)
+        assertEquals(0f, empty.alpha, 0.001f)
+
+        val bottomAtStart = computeChevronWaveFrame(phase = 0f, index = 0, totalCount = 5)
+        val topAtStart = computeChevronWaveFrame(phase = 0f, index = 4, totalCount = 5)
+        assertTrue(bottomAtStart.alpha > topAtStart.alpha)
+        assertTrue(bottomAtStart.scale > topAtStart.scale)
+        assertTrue(bottomAtStart.offsetYDp < 0f)
+
+        val midAtHalf = computeChevronWaveFrame(phase = 0.5f, index = 2, totalCount = 5)
+        val bottomAtHalf = computeChevronWaveFrame(phase = 0.5f, index = 0, totalCount = 5)
+        assertTrue(midAtHalf.alpha > bottomAtHalf.alpha)
+
+        val wrappedNearZero = computeChevronWaveFrame(phase = 1.0f, index = 0, totalCount = 5)
+        assertEquals(bottomAtStart.alpha, wrappedNearZero.alpha, 0.001f)
+    }
 }

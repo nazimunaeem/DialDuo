@@ -1273,7 +1273,35 @@ object SipEngine {
             }
 
             val cm = appContext?.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
-            val activeNetHandle = try { cm?.activeNetwork?.networkHandle ?: 0L } catch (_: Throwable) { 0L }
+            val activeNet = try { cm?.activeNetwork } catch (_: Throwable) { null }
+            val activeNetHandle = try { activeNet?.networkHandle ?: 0L } catch (_: Throwable) { 0L }
+            val activeLink = try {
+                if (cm != null && activeNet != null) cm.getLinkProperties(activeNet) else null
+            } catch (_: Throwable) {
+                null
+            }
+            val linkAddressHosts = activeLink?.linkAddresses
+                ?.mapNotNull { it.address?.hostAddress }
+                .orEmpty()
+            val advertisedNat64Prefix = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                try {
+                    activeLink?.nat64Prefix?.let { prefix ->
+                        val addr = prefix.address.hostAddress
+                        if (!addr.isNullOrBlank()) "$addr/${prefix.prefixLength}" else null
+                    }
+                } catch (_: Throwable) {
+                    null
+                }
+            } else {
+                null
+            }
+            val isNat64OrClatNetwork = SipRegistrationPolicy.isNat64OrClatLink(
+                linkAddressHosts = linkAddressHosts,
+                hasNat64Prefix = advertisedNat64Prefix != null
+            )
+            val effectiveNat64Prefix = advertisedNat64Prefix
+                ?: if (isNat64OrClatNetwork) "64:ff9b::/96" else null
+
             val retryAttempt = accountRetryAttempts[account.id] ?: 0
             val cachedSrv = if (explicitPort == null && cleanProxy.isBlank() &&
                 !SipRegistrationPolicy.isIpAddressLiteral(cleanDomain)
@@ -1293,15 +1321,36 @@ object SipEngine {
                 cachedSrv != null -> cachedSrv.target
                 else -> cleanDomain.removePrefix("[").removeSuffix("]")
             }
+            val isTargetIpv6Literal = SipRegistrationPolicy.isIpv6Literal(effectiveTargetHost)
+            val isTargetIpv6Only = SipDnsResolver.isHostIpv6Only(effectiveTargetHost)
+            val isTargetDualStack = SipDnsResolver.isHostDualStack(effectiveTargetHost)
+            val nat64FallbackIpv4 = if (cleanProxy.isBlank() &&
+                !isTargetIpv6Literal && !isTargetIpv6Only && !isTargetDualStack &&
+                effectiveNat64Prefix != null
+            ) {
+                SipDnsResolver.getCachedIpv4Address(effectiveTargetHost)
+            } else {
+                null
+            }
+            val nat64FallbackIp = if (nat64FallbackIpv4 != null && effectiveNat64Prefix != null) {
+                SipRegistrationPolicy.synthesizeNat64Ipv6(effectiveNat64Prefix, nat64FallbackIpv4)
+            } else {
+                null
+            }
             val preferIpv6 = SipRegistrationPolicy.shouldPreferIpv6OnAttempt(
-                isIpv6Literal = SipRegistrationPolicy.isIpv6Literal(effectiveTargetHost),
-                isIpv6Only = SipDnsResolver.isHostIpv6Only(effectiveTargetHost),
-                isDualStack = SipDnsResolver.isHostDualStack(effectiveTargetHost),
-                retryAttempt = retryAttempt
+                isIpv6Literal = isTargetIpv6Literal,
+                isIpv6Only = isTargetIpv6Only,
+                isDualStack = isTargetDualStack,
+                retryAttempt = retryAttempt,
+                hasNat64Fallback = nat64FallbackIp != null
             )
 
             var usingIpv6Transport = false
             var enableMediaIpv6 = false
+            var usedNat64Proxy = false
+            val natPolicy = SipRegistrationPolicy.resolveAccountNatRewritePolicy(
+                isNat64OrClatNetwork = isNat64OrClatNetwork
+            )
             val acfg = AccountConfig().apply {
                 idUri = "sip:$cleanUsername@$uriDomain"
 
@@ -1328,22 +1377,6 @@ object SipEngine {
                 val cred = AuthCredInfo("digest", "*", authUser, 0, account.password)
                 sipConfig.authCreds.add(cred)
 
-                if (cleanProxy.isNotBlank()) {
-                    val hasTransportParam = cleanProxy.contains("transport=", ignoreCase = true)
-                    val proxyTransportSuffix = if (hasTransportParam) "" else transportSuffix
-                    val proxyUri = if (cleanProxy.contains(";lr", ignoreCase = true)) {
-                        "sip:$cleanProxy$proxyTransportSuffix"
-                    } else {
-                        "sip:$cleanProxy$proxyTransportSuffix;lr"
-                    }
-                    sipConfig.proxies.add(proxyUri)
-                } else if (cachedSrv != null) {
-                    val srvHost = SipRegistrationPolicy.formatHostForUri(cachedSrv.target)
-                    val srvProxyUri = "sip:$srvHost:${cachedSrv.port}$transportSuffix;lr"
-                    sipConfig.proxies.add(srvProxyUri)
-                    log("Routing ${account.id} via DNS SRV target $srvProxyUri", false)
-                }
-
                 transportManager.createTransport(ep, account.transport, ::log, ipv6 = preferIpv6)
                 var chosenTpId = transportManager.getTransportId(account.transport, ipv6 = preferIpv6)
                 if (chosenTpId == -1 && preferIpv6) {
@@ -1357,6 +1390,34 @@ object SipEngine {
                 usingIpv6Transport = chosenTpId != -1 &&
                     chosenTpId == transportManager.getTransportId(account.transport, ipv6 = true)
                 enableMediaIpv6 = SipRegistrationPolicy.shouldEnableMediaIpv6(usingIpv6Transport)
+
+                if (cleanProxy.isNotBlank()) {
+                    val hasTransportParam = cleanProxy.contains("transport=", ignoreCase = true)
+                    val proxyTransportSuffix = if (hasTransportParam) "" else transportSuffix
+                    val proxyUri = if (cleanProxy.contains(";lr", ignoreCase = true)) {
+                        "sip:$cleanProxy$proxyTransportSuffix"
+                    } else {
+                        "sip:$cleanProxy$proxyTransportSuffix;lr"
+                    }
+                    sipConfig.proxies.add(proxyUri)
+                } else if (usingIpv6Transport && nat64FallbackIp != null) {
+                    val targetPort = when {
+                        explicitPort != null && explicitPort > 0 -> explicitPort
+                        cachedSrv != null -> cachedSrv.port
+                        account.transport == Transport.TLS -> 5061
+                        else -> 5060
+                    }
+                    val nat64ProxyUri = "sip:[$nat64FallbackIp]:$targetPort$transportSuffix;lr"
+                    sipConfig.proxies.add(nat64ProxyUri)
+                    usedNat64Proxy = true
+                    log("Routing ${account.id} via NAT64 IPv6 proxy $nat64ProxyUri (prefix=$effectiveNat64Prefix, ipv4=$nat64FallbackIpv4)", false)
+                } else if (cachedSrv != null) {
+                    val srvHost = SipRegistrationPolicy.formatHostForUri(cachedSrv.target)
+                    val srvProxyUri = "sip:$srvHost:${cachedSrv.port}$transportSuffix;lr"
+                    sipConfig.proxies.add(srvProxyUri)
+                    log("Routing ${account.id} via DNS SRV target $srvProxyUri", false)
+                }
+
                 mediaConfig.apply {
                     srtpUse = if (account.transport == Transport.TLS)
                         pjmedia_srtp_use.PJMEDIA_SRTP_OPTIONAL
@@ -1395,10 +1456,11 @@ object SipEngine {
                         turnEnabled = false
                         mediaStunUse = pjsua_stun_use.PJSUA_STUN_USE_DISABLED
                     }
-                    val natPolicy = SipRegistrationPolicy.resolveAccountNatRewritePolicy()
                     // Rely on registrar Via received/rport + UDP keep-alives instead of STUN or
                     // contactRewriteUse (which triggers PJSIP 2.5.0 pjsua_acc.c:1628 SIGABRT in
-                    // acc_check_nat_addr when Contact headers or mobile interfaces shift).
+                    // acc_check_nat_addr when Contact headers or mobile interfaces shift). On
+                    // 464XLAT/NAT64 networks, viaRewriteUse is disabled to prevent IPv6 Via
+                    // literals (e.g. [64:ff9b::c000:2]) from poisoning IPv4 CLAT sockets.
                     sipStunUse = pjsua_stun_use.PJSUA_STUN_USE_DISABLED
                     contactRewriteUse = natPolicy.contactRewriteUse
                     viaRewriteUse = natPolicy.viaRewriteUse
@@ -1431,7 +1493,12 @@ object SipEngine {
 
                 pjAcc.create(acfg)
                 accountMap[account.id] = pjAcc
-                log("Account added successfully: ${account.id} (${account.username}, ipv6=$preferIpv6, tpIpv6=$usingIpv6Transport, mediaIpv6=$enableMediaIpv6)")
+                log(
+                    "Account added successfully: ${account.id} (${account.username}, " +
+                        "ipv6=$preferIpv6, tpIpv6=$usingIpv6Transport, mediaIpv6=$enableMediaIpv6, " +
+                        "nat64Clat=$isNat64OrClatNetwork, nat64Proxy=$usedNat64Proxy, " +
+                        "viaRewrite=${natPolicy.viaRewriteUse}, contactRewrite=${natPolicy.contactRewriteUse})"
+                )
 
                 currentEcEnabled = account.ecEnabled
                 currentNsEnabled = account.nsEnabled

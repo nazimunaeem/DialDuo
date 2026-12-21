@@ -128,6 +128,42 @@ internal fun shouldTriggerUpwardSwipe(
 ): Boolean = distancePx >= thresholdPx ||
     (distancePx >= minFlickDistancePx && upwardVelocityPxPerSec >= velocityThresholdPxPerSec)
 
+internal data class ChevronWaveFrame(
+    val alpha: Float,
+    val scale: Float,
+    val offsetYDp: Float
+)
+
+/**
+ * Computes one chevron's animation frame in a continuous bottom-to-top traveling wave.
+ * [index] 0 is the bottom chevron (closest to the Answer button) and [totalCount] - 1 is the top.
+ */
+internal fun computeChevronWaveFrame(
+    phase: Float,
+    index: Int,
+    totalCount: Int
+): ChevronWaveFrame {
+    if (totalCount <= 0) return ChevronWaveFrame(alpha = 0f, scale = 1f, offsetYDp = 0f)
+    val normalizedPhase = ((phase % 1f) + 1f) % 1f
+    val clampedIndex = index.coerceIn(0, totalCount - 1)
+    val anchor = if (totalCount == 1) 0.5f else clampedIndex.toFloat() / (totalCount - 1).toFloat()
+    val rawDist = normalizedPhase - anchor
+    val wrappedDist = when {
+        rawDist < -0.5f -> rawDist + 1f
+        rawDist > 0.5f -> rawDist - 1f
+        else -> rawDist
+    }
+    val falloff = 0.34f
+    val intensity = (1f - kotlin.math.abs(wrappedDist) / falloff).coerceIn(0f, 1f)
+    val eased = intensity * intensity * (3f - 2f * intensity)
+    val topTaper = 1f - anchor * 0.22f
+    return ChevronWaveFrame(
+        alpha = ((0.14f + eased * 0.84f) * topTaper).coerceIn(0f, 1f),
+        scale = 0.86f + eased * 0.24f,
+        offsetYDp = -eased * 3.5f
+    )
+}
+
 /**
  * Incoming call style: Red & Green rounded buttons where swiping either button in any direction
  * triggers Decline or Answer. Includes minimal breathing rings, radial threshold feedback,
@@ -480,9 +516,9 @@ private fun OmniSwipeRoundButton(
 /**
  * Incoming call style:
  * - Left: Message button (tap to message / quick reply)
- * - Center: Slightly larger green rounded button (swipe UP to answer)
- * - Right: Red rounded button (tap to decline)
- * Includes minimal breathing bob, rising chevron hint, spring snap-back, and tactile haptics.
+ * - Center: Slightly larger transparent green rounded button (swipe UP to answer)
+ * - Right: Transparent red rounded button (tap to decline)
+ * Shadow-free translucent controls grouped around the center button with a 5-arrow rising wave.
  */
 @Composable
 internal fun TriActionCenterSwipeControls(
@@ -502,6 +538,7 @@ internal fun TriActionCenterSwipeControls(
     val labelColor = resolveIncomingLabelColor(showFullScreenPhoto, isGlass)
     val sideButtonSize = 58.dp
     val centerButtonSize = 78.dp
+    val arrowCount = 5
     val maxUpPx = with(density) { 108.dp.toPx() }
     val maxDownPx = with(density) { 14.dp.toPx() }
     val thresholdPx = with(density) { 54.dp.toPx() }
@@ -527,48 +564,21 @@ internal fun TriActionCenterSwipeControls(
     val idleTransition = rememberInfiniteTransition(label = "tri_action_idle")
     val idleBobDp by idleTransition.animateFloat(
         initialValue = 0f,
-        targetValue = -6f,
+        targetValue = -5f,
         animationSpec = infiniteRepeatable(
-            animation = tween(1350, easing = FastOutSlowInEasing),
+            animation = tween(1450, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Reverse
         ),
         label = "tri_bob"
     )
-    val chevronRiseDp by idleTransition.animateFloat(
-        initialValue = 4f,
-        targetValue = -6f,
+    val arrowWavePhase by idleTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
         animationSpec = infiniteRepeatable(
-            animation = tween(1150, easing = FastOutSlowInEasing),
+            animation = tween(1450, easing = LinearEasing),
             repeatMode = RepeatMode.Restart
         ),
-        label = "tri_chevron_rise"
-    )
-    val chevronAlpha by idleTransition.animateFloat(
-        initialValue = 0.25f,
-        targetValue = 0.95f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(1150, easing = LinearEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "tri_chevron_alpha"
-    )
-    val ringScale by idleTransition.animateFloat(
-        initialValue = 1f,
-        targetValue = 1.46f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(1750, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "tri_ring_scale"
-    )
-    val ringAlpha by idleTransition.animateFloat(
-        initialValue = 0.36f,
-        targetValue = 0f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(1750, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "tri_ring_alpha"
+        label = "tri_arrow_wave"
     )
 
     val centerScale by animateFloatAsState(
@@ -584,38 +594,37 @@ internal fun TriActionCenterSwipeControls(
         label = "tri_center_scale"
     )
 
+    val messageTint = if (showFullScreenPhoto) Color.White.copy(alpha = 0.92f) else labelColor
+    val answerContentTint = if (showFullScreenPhoto) Color.White.copy(alpha = 0.94f) else ForestGreen
+    val declineContentTint = if (showFullScreenPhoto) Color.White.copy(alpha = 0.94f) else EndRed
+
     Column(
         modifier = modifier
             .fillMaxWidth()
             .widthIn(max = 380.dp)
             .navigationBarsPadding()
-            .padding(horizontal = 24.dp)
+            .padding(horizontal = 20.dp)
             .padding(bottom = 58.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
+            horizontalArrangement = Arrangement.spacedBy(32.dp, Alignment.CenterHorizontally),
             verticalAlignment = Alignment.Bottom
         ) {
-            // Left: Message (tap)
+            // Left: Message (tap, transparent, no rounded shadow)
             TriSideTapButton(
                 size = sideButtonSize,
                 icon = Icons.AutoMirrored.Filled.Message,
                 label = "Message",
                 labelColor = labelColor,
                 containerColor = if (showFullScreenPhoto) {
-                    Color.White.copy(alpha = 0.22f)
+                    Color.White.copy(alpha = 0.10f)
                 } else {
-                    MaterialTheme.colorScheme.surfaceVariant
+                    Color.Transparent
                 },
-                iconTint = if (showFullScreenPhoto) {
-                    Color.White
-                } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant
-                },
-                isColored = false,
-                isGlass = isGlass,
+                borderColor = messageTint.copy(alpha = 0.44f),
+                iconTint = messageTint,
                 testTag = "incoming_tri_message_button",
                 onClick = {
                     haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -623,70 +632,51 @@ internal fun TriActionCenterSwipeControls(
                 }
             )
 
-            // Center: Bigger green button (swipe UP to answer)
+            // Center: Bigger transparent green button (swipe UP to answer, no rounded shadow)
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Box(
                     modifier = Modifier
-                        .size(width = centerButtonSize, height = centerButtonSize + 32.dp)
+                        .size(width = centerButtonSize, height = centerButtonSize + 64.dp)
                         .systemGestureExclusion(),
                     contentAlignment = Alignment.BottomCenter
                 ) {
-                    // Minimal rising chevron cue above the center green button
-                    if (!isDragging) {
+                    // Smart cascading 5-arrow upward wave cue above the center green button
+                    val cueFade = (1f - progress * 1.5f).coerceIn(0f, 1f)
+                    if (cueFade > 0.02f) {
                         Column(
                             modifier = Modifier
                                 .align(Alignment.TopCenter)
                                 .padding(top = 2.dp)
                                 .graphicsLayer {
-                                    translationY = with(density) { chevronRiseDp.dp.toPx() }
+                                    alpha = cueFade
                                 },
                             horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy((-8).dp)
+                            verticalArrangement = Arrangement.spacedBy((-13).dp)
                         ) {
-                            Icon(
-                                imageVector = Icons.Default.KeyboardArrowUp,
-                                contentDescription = null,
-                                tint = labelColor.copy(alpha = chevronAlpha * 0.5f),
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Icon(
-                                imageVector = Icons.Default.KeyboardArrowUp,
-                                contentDescription = null,
-                                tint = labelColor.copy(alpha = chevronAlpha),
-                                modifier = Modifier.size(20.dp)
-                            )
+                            for (row in (arrowCount - 1) downTo 0) {
+                                val wave = computeChevronWaveFrame(
+                                    phase = arrowWavePhase,
+                                    index = row,
+                                    totalCount = arrowCount
+                                )
+                                Icon(
+                                    imageVector = Icons.Default.KeyboardArrowUp,
+                                    contentDescription = null,
+                                    tint = if (showFullScreenPhoto) {
+                                        Color.White.copy(alpha = wave.alpha)
+                                    } else {
+                                        ForestGreen.copy(alpha = wave.alpha)
+                                    },
+                                    modifier = Modifier
+                                        .size(22.dp)
+                                        .graphicsLayer {
+                                            scaleX = wave.scale
+                                            scaleY = wave.scale
+                                            translationY = with(density) { wave.offsetYDp.dp.toPx() }
+                                        }
+                                )
+                            }
                         }
-                    }
-
-                    // Faint vertical guide capsule while dragging
-                    if (isDragging || upwardDistance > 1f) {
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.BottomCenter)
-                                .size(width = centerButtonSize + 10.dp, height = centerButtonSize + 68.dp)
-                                .zIndex(0f)
-                                .graphicsLayer {
-                                    alpha = (0.14f + progress * 0.2f).coerceIn(0f, 0.35f)
-                                }
-                                .clip(CircleShape)
-                                .background(ForestGreen)
-                        )
-                    }
-
-                    // Breathing halo when idle
-                    if (!isDragging) {
-                        Box(
-                            modifier = Modifier
-                                .size(centerButtonSize)
-                                .zIndex(0f)
-                                .graphicsLayer {
-                                    scaleX = ringScale
-                                    scaleY = ringScale
-                                    alpha = ringAlpha
-                                }
-                                .clip(CircleShape)
-                                .background(ForestGreen)
-                        )
                     }
 
                     val idleBobPx = if (!isDragging) with(density) { idleBobDp.dp.toPx() } else 0f
@@ -776,32 +766,28 @@ internal fun TriActionCenterSwipeControls(
                             },
                         contentAlignment = Alignment.Center
                     ) {
-                        if (isGlass) {
-                            GlassColoredButtonBackdrop(
-                                color = ForestGreen,
-                                shape = CircleShape,
-                                edgeBlurRadius = 11.dp,
-                                modifier = Modifier.matchParentSize().zIndex(0f)
-                            )
-                        } else {
-                            Box(
-                                modifier = Modifier
-                                    .matchParentSize()
-                                    .zIndex(0f)
-                                    .shadow(elevation = if (isReady) 14.dp else 10.dp, shape = CircleShape)
-                                    .clip(CircleShape)
-                                    .background(ForestGreen)
-                                    .border(
-                                        width = if (isReady) 2.dp else 1.5.dp,
-                                        color = Color.White.copy(alpha = if (isReady) 0.72f else 0.42f),
-                                        shape = CircleShape
-                                    )
-                            )
-                        }
+                        Box(
+                            modifier = Modifier
+                                .matchParentSize()
+                                .zIndex(0f)
+                                .clip(CircleShape)
+                                .background(
+                                    ForestGreen.copy(alpha = if (isReady) 0.28f else 0.14f)
+                                )
+                                .border(
+                                    width = if (isReady) 2.2.dp else 1.6.dp,
+                                    color = if (showFullScreenPhoto && !isReady) {
+                                        Color.White.copy(alpha = 0.78f)
+                                    } else {
+                                        ForestGreen.copy(alpha = if (isReady) 0.96f else 0.78f)
+                                    },
+                                    shape = CircleShape
+                                )
+                        )
                         Icon(
                             imageVector = Icons.Default.Call,
                             contentDescription = null,
-                            tint = glassColoredButtonContentColor(ForestGreen),
+                            tint = answerContentTint,
                             modifier = Modifier.zIndex(1f).size(34.dp)
                         )
                     }
@@ -817,16 +803,19 @@ internal fun TriActionCenterSwipeControls(
                 )
             }
 
-            // Right: Decline (tap)
+            // Right: Decline (tap, transparent, no rounded shadow)
             TriSideTapButton(
                 size = sideButtonSize,
                 icon = Icons.Default.CallEnd,
                 label = "Decline",
                 labelColor = labelColor,
-                containerColor = EndRed,
-                iconTint = glassColoredButtonContentColor(EndRed),
-                isColored = true,
-                isGlass = isGlass,
+                containerColor = EndRed.copy(alpha = 0.14f),
+                borderColor = if (showFullScreenPhoto) {
+                    Color.White.copy(alpha = 0.72f)
+                } else {
+                    EndRed.copy(alpha = 0.76f)
+                },
+                iconTint = declineContentTint,
                 testTag = "incoming_tri_decline_button",
                 onClick = {
                     haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -844,9 +833,8 @@ private fun TriSideTapButton(
     label: String,
     labelColor: Color,
     containerColor: Color,
+    borderColor: Color,
     iconTint: Color,
-    isColored: Boolean,
-    isGlass: Boolean,
     testTag: String,
     onClick: () -> Unit
 ) {
@@ -855,41 +843,17 @@ private fun TriSideTapButton(
             modifier = Modifier.size(size),
             contentAlignment = Alignment.Center
         ) {
-            if (isGlass) {
-                if (isColored) {
-                    GlassColoredButtonBackdrop(
-                        color = containerColor,
-                        shape = CircleShape,
-                        edgeBlurRadius = 9.dp,
-                        modifier = Modifier.matchParentSize().zIndex(0f)
-                    )
-                } else {
-                    GlassBlurredButtonBackdrop(
-                        shape = CircleShape,
-                        modifier = Modifier.matchParentSize().zIndex(0f),
-                        alpha = 0.78f
-                    )
-                }
-            }
             IconButton(
                 onClick = onClick,
                 modifier = Modifier
                     .matchParentSize()
                     .zIndex(1f)
-                    .then(
-                        if (isGlass) {
-                            Modifier.clip(CircleShape)
-                        } else {
-                            Modifier
-                                .shadow(if (isColored) 8.dp else 4.dp, CircleShape)
-                                .clip(CircleShape)
-                                .background(containerColor)
-                                .border(
-                                    1.25.dp,
-                                    Color.White.copy(alpha = if (isColored) 0.38f else 0.25f),
-                                    CircleShape
-                                )
-                        }
+                    .clip(CircleShape)
+                    .background(containerColor)
+                    .border(
+                        width = 1.4.dp,
+                        color = borderColor,
+                        shape = CircleShape
                     )
                     .testTag(testTag)
             ) {

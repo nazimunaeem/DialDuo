@@ -385,7 +385,16 @@ class SipService : Service() {
             ?.joinToString(",")
             .orEmpty()
         val iface = link?.interfaceName.orEmpty()
-        val transportSignature = "${target.networkHandle}|t=$transports|i=$iface|a=$addrs|r=$routes|d=$dns"
+        val nat64Prefix = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            try {
+                link?.nat64Prefix?.toString().orEmpty()
+            } catch (_: Throwable) {
+                ""
+            }
+        } else {
+            ""
+        }
+        val transportSignature = "${target.networkHandle}|t=$transports|i=$iface|a=$addrs|r=$routes|d=$dns|n=$nat64Prefix"
         val fullKey = "$transportSignature|v=$validated"
         return NetworkSnapshot(transportSignature = transportSignature, fullKey = fullKey)
     }

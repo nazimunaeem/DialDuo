@@ -1,5 +1,10 @@
 # DialDuo Release Notes
 
+## v2.1.6
+
+### Highlights
+- **Center Swipe Call Style Polish**: Grouped the Message and Decline buttons closer to the center Answer button, removed rounded drop shadows and expanding halo fills in favor of flat transparent circular controls with crisp borders, and upgraded the upward swipe cue to a staggered five-arrow traveling wave animation (with matching Call Style settings preview).
+
 ## v2.1.5
 
 ### Highlights
