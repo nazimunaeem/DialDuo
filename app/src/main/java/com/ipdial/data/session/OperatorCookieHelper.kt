@@ -158,11 +158,17 @@ internal object OperatorCookieHelper {
     }
 
     private val NEXT_SCRIPT_SRC_REGEX = Regex(
-        """<script[^>]+src=["']([^"']*/_next/static/chunks/[^"']+\.js(?:\?[^"']*)?)["']""",
+        """<(?:script[^>]+src|link[^>]+href)=["']([^"']*/_next/static/chunks/[^"']+\.js(?:\?[^"']*)?)["']""",
         RegexOption.IGNORE_CASE
     )
+    private val NEXT_CHUNK_PATH_REGEX = Regex(
+        """(?:https?://[A-Za-z0-9.\-:]+)?(?:/_next/)?static/chunks/[A-Za-z0-9_.\-/\[\]%@]+\.js(?:\?[^"'\\\s)]*)?"""
+    )
     private val CREATE_SERVER_REF_REGEX = Regex(
-        """createServerReference\)?\(\s*["']([0-9a-f]{40,42})["'][^;)\n]{0,200}?["']([A-Za-z0-9_$]+)["']"""
+        """createServerReference\)?\(\s*["']([0-9a-f]{40,42})["'][^;)\n]{0,260}?["']([A-Za-z0-9_$]+)["']"""
+    )
+    private val CREATE_SERVER_REF_ANY_REGEX = Regex(
+        """createServerReference\)?\(\s*["']([0-9a-f]{40,42})["']"""
     )
 
     /**
@@ -178,14 +184,31 @@ internal object OperatorCookieHelper {
     }
 
     /**
-     * Extracts same-origin Next.js static chunk URLs referenced by an HTML page,
-     * prioritizing chunks likely to contain auth/OTP/dashboard server actions.
+     * Extracts same-origin Next.js static chunk URLs referenced by HTML, RSC flight data,
+     * or JS chunk manifests, prioritizing chunks likely to contain auth/OTP/dashboard server actions.
      */
-    fun extractNextScriptUrls(html: String, pageBaseUrl: String, maxUrls: Int = 6): List<String> {
+    fun extractNextScriptUrls(
+        html: String,
+        pageBaseUrl: String,
+        maxUrls: Int = 6,
+        includeInlineChunkPaths: Boolean = true
+    ): List<String> {
         if (html.isBlank() || maxUrls <= 0) return emptyList()
         val cleanBase = pageBaseUrl.trim().trimEnd('/')
-        val resolved = NEXT_SCRIPT_SRC_REGEX.findAll(html)
-            .map { it.groupValues[1].trim() }
+        val baseHost = runCatching { java.net.URL(cleanBase).host.lowercase(Locale.US) }.getOrDefault("")
+        val unescaped = if (includeInlineChunkPaths) html.replace("\\/", "/") else html
+
+        val rawMatches = LinkedHashSet<String>()
+        NEXT_SCRIPT_SRC_REGEX.findAll(unescaped).forEach { rawMatches.add(it.groupValues[1].trim()) }
+        if (includeInlineChunkPaths) {
+            NEXT_CHUNK_PATH_REGEX.findAll(unescaped).forEach { match ->
+                val raw = match.value.trim()
+                val normalized = if (raw.startsWith("static/chunks/")) "/_next/$raw" else raw
+                rawMatches.add(normalized)
+            }
+        }
+
+        val resolved = rawMatches
             .filter { it.isNotEmpty() }
             .map { raw ->
                 when {
@@ -195,10 +218,16 @@ internal object OperatorCookieHelper {
                     else -> "$cleanBase/$raw"
                 }
             }
+            .filter { url ->
+                if (baseHost.isBlank()) true
+                else runCatching { java.net.URL(url).host.lowercase(Locale.US) == baseHost }.getOrDefault(false)
+            }
             .distinct()
             .toList()
 
-        val priorityTerms = listOf("page", "otp", "auth", "login", "signin", "dashboard", "app", "layout")
+        val priorityTerms = listOf(
+            "verify", "otp", "auth", "login", "signin", "page", "dashboard", "account", "app", "layout"
+        )
         return resolved
             .sortedByDescending { url ->
                 val lower = url.lowercase(Locale.US)
@@ -206,9 +235,91 @@ internal object OperatorCookieHelper {
                 priorityTerms.forEachIndexed { idx, term ->
                     if (lower.contains(term)) score += (priorityTerms.size - idx)
                 }
+                if (lower.contains("polyfills") || lower.contains("framework")) score -= 2
                 score
             }
             .take(maxUrls)
+    }
+
+    /**
+     * Searches HTML or JS bundle text for ranked Next.js Server Action hash candidates matching
+     * [keywords]:
+     * 1. Explicit `createServerReference("<hash>", ..., "<exportName>")` matching a keyword.
+     * 2. Action hashes nearest to any keyword occurrence.
+     * 3. Any other `createServerReference("<hash>", ...)` binding (handles renamed/stripped exports).
+     * 4. Up to 2 remaining standalone action hashes when no higher-confidence match was found.
+     */
+    fun discoverActionCandidatesFromSource(
+        source: String,
+        fallbackActionId: String,
+        keywords: List<String>,
+        excludeIds: Set<String> = emptySet(),
+        includeUnmatched: Boolean = true,
+        exactBindingOnly: Boolean = false
+    ): List<String> {
+        if (source.isBlank()) return emptyList()
+        val excluded = excludeIds + fallbackActionId
+        val lowerKeywords = keywords.map { it.lowercase(Locale.US) }
+
+        val tier1 = LinkedHashSet<String>()
+        val tier2 = LinkedHashSet<String>()
+        val tier3 = LinkedHashSet<String>()
+
+        // 1. Explicit createServerReference bindings where the action name matches a keyword.
+        for (match in CREATE_SERVER_REF_REGEX.findAll(source)) {
+            val hash = match.groupValues[1]
+            val name = match.groupValues[2].lowercase(Locale.US)
+            if (hash !in excluded && lowerKeywords.any { name.contains(it) }) {
+                tier1.add(hash)
+            }
+        }
+        if (exactBindingOnly) return tier1.toList()
+
+        // 2. Action hashes closest to any keyword occurrence (ignoring chunk URL strings).
+        for (kw in keywords) {
+            var idx = source.indexOf(kw, ignoreCase = true)
+            while (idx >= 0) {
+                val contextStart = (idx - 64).coerceAtLeast(0)
+                val contextEnd = (idx + kw.length + 64).coerceAtMost(source.length)
+                val nearContext = source.substring(contextStart, contextEnd).lowercase(Locale.US)
+                val looksLikeChunkPath = nearContext.contains("static/chunks/") && nearContext.contains(".js")
+                if (!looksLikeChunkPath) {
+                    val windowStart = (idx - 450).coerceAtLeast(0)
+                    val windowEnd = (idx + 450).coerceAtMost(source.length)
+                    val slice = source.substring(windowStart, windowEnd)
+                    val relIdx = idx - windowStart
+                    NEXT_ACTION_HASH_REGEX.findAll(slice)
+                        .filter { it.groupValues[1] !in excluded && it.groupValues[1] !in tier1 }
+                        .sortedBy { kotlin.math.abs(it.range.first - relIdx) }
+                        .forEach { tier2.add(it.groupValues[1]) }
+                }
+                idx = source.indexOf(kw, startIndex = idx + kw.length, ignoreCase = true)
+            }
+        }
+
+        val ranked = ArrayList<String>(tier1.size + tier2.size + tier3.size)
+        ranked.addAll(tier1)
+        ranked.addAll(tier2)
+        if (!includeUnmatched) return ranked
+
+        // 3. Any remaining createServerReference hash (handles minified/unnamed server references).
+        for (match in CREATE_SERVER_REF_ANY_REGEX.findAll(source)) {
+            val hash = match.groupValues[1]
+            if (hash !in excluded && hash !in tier1 && hash !in tier2) {
+                tier3.add(hash)
+            }
+        }
+
+        ranked.addAll(tier3)
+        if (ranked.isNotEmpty()) return ranked
+
+        // 4. Fallback: standalone action hashes only when very few exist in the source.
+        val allMatches = NEXT_ACTION_HASH_REGEX.findAll(source)
+            .map { it.groupValues[1] }
+            .distinct()
+            .filter { it !in excluded }
+            .toList()
+        return if (allMatches.size <= 2) allMatches else emptyList()
     }
 
     /**
@@ -220,44 +331,10 @@ internal object OperatorCookieHelper {
         fallbackActionId: String,
         keywords: List<String>,
         excludeIds: Set<String> = emptySet()
-    ): String? {
-        if (source.isBlank()) return null
-        val excluded = excludeIds + fallbackActionId
-        val lowerKeywords = keywords.map { it.lowercase(Locale.US) }
-
-        // 1. Prefer explicit createServerReference bindings where the action name matches a keyword.
-        for (match in CREATE_SERVER_REF_REGEX.findAll(source)) {
-            val hash = match.groupValues[1]
-            val name = match.groupValues[2].lowercase(Locale.US)
-            if (hash !in excluded && lowerKeywords.any { name.contains(it) }) {
-                return hash
-            }
-        }
-
-        // 2. Fallback: find the action hash closest to any keyword.
-        for (kw in keywords) {
-            var idx = source.indexOf(kw, ignoreCase = true)
-            while (idx >= 0) {
-                val windowStart = (idx - 350).coerceAtLeast(0)
-                val windowEnd = (idx + 350).coerceAtMost(source.length)
-                val slice = source.substring(windowStart, windowEnd)
-                val relIdx = idx - windowStart
-                val nearest = NEXT_ACTION_HASH_REGEX.findAll(slice)
-                    .filter { it.groupValues[1] !in excluded }
-                    .minByOrNull { kotlin.math.abs(it.range.first - relIdx) }
-                    ?.groupValues
-                    ?.getOrNull(1)
-                if (!nearest.isNullOrBlank()) return nearest
-                idx = source.indexOf(kw, startIndex = idx + kw.length, ignoreCase = true)
-            }
-        }
-
-        // 3. Only return an unmatched hash when explicitly requested for balance fallback compatibility.
-        val allMatches = NEXT_ACTION_HASH_REGEX.findAll(source)
-            .map { it.groupValues[1] }
-            .distinct()
-            .filter { it !in excluded }
-            .toList()
-        return if (allMatches.size == 1) allMatches.first() else null
-    }
+    ): String? = discoverActionCandidatesFromSource(
+        source = source,
+        fallbackActionId = fallbackActionId,
+        keywords = keywords,
+        excludeIds = excludeIds
+    ).firstOrNull()
 }

@@ -467,4 +467,117 @@ class CirkleApiClientTest {
         assertEquals(newBalanceAction, postedActions[1])
         assertEquals(150.25, (res as CirkleApiResult.Success).data.mainBalance ?: -1.0, 0.01)
     }
+
+    @Test
+    fun verifyOtp_serverActionUnavailableDiscoversNestedLazyChunkOnRedirectedOrigin() = runBlocking {
+        val unrelatedAction1 = "601111111111111111111111111111111111111111"
+        val unrelatedAction2 = "602222222222222222222222222222222222222222"
+        val realVerifyAction = "609999999999999999999999999999999999999999"
+        val verifyPosts = mutableListOf<Triple<String, String, String>>()
+
+        CirkleApiClient.transport = object : CirkleApiClient.CirkleHttpTransport {
+            override fun get(urlString: String, cookiesToSend: Map<String, String>): CirkleApiClient.RawHttpResult {
+                return when (urlString) {
+                    "https://cirkle.digital/en",
+                    "https://www.cirkle.digital/en" -> CirkleApiClient.RawHttpResult.Success(
+                        code = 200,
+                        body = """<html><link rel="preload" as="script" href="/_next/static/chunks/app/en/page-main.js" /></html>""",
+                        rawCookies = listOf("sid=s1; Path=/"),
+                        finalUrl = "https://www.cirkle.digital/en"
+                    )
+                    "https://www.cirkle.digital/_next/static/chunks/app/en/page-main.js" ->
+                        CirkleApiClient.RawHttpResult.Success(
+                            code = 200,
+                            body = """
+                                const x=(0,r.createServerReference)("$unrelatedAction1",r.callServer);
+                                const y=(0,r.createServerReference)("$unrelatedAction2",r.callServer);
+                                const lazy="static/chunks/auth-verify-modal-777.js";
+                            """.trimIndent(),
+                            rawCookies = emptyList()
+                        )
+                    "https://www.cirkle.digital/_next/static/chunks/auth-verify-modal-777.js" ->
+                        CirkleApiClient.RawHttpResult.Success(
+                            code = 200,
+                            body = """const v=(0,r.createServerReference)("$realVerifyAction",r.callServer,void 0,r.findSourceMapURL,"confirmOtp");""",
+                            rawCookies = emptyList()
+                        )
+                    else -> error("Unexpected GET: $urlString")
+                }
+            }
+
+            override fun getSession(
+                urlString: String,
+                cookiesToSend: Map<String, String>,
+                refererUrl: String
+            ): CirkleApiClient.RawHttpResult = CirkleApiClient.RawHttpResult.Success(
+                code = 200,
+                body = """{"user":{"msisdn":"01612345678","accessToken":"tok_v","refreshToken":"ref_v"},"expires":"2027-02-15T00:00:00.000Z"}""",
+                rawCookies = emptyList()
+            )
+
+            override fun post(
+                urlString: String,
+                actionId: String,
+                routerState: String,
+                body: String,
+                cookiesToSend: Map<String, String>,
+                originUrl: String,
+                accessToken: String
+            ): CirkleApiClient.RawHttpResult {
+                return when {
+                    body.contains("\"otp\"") -> {
+                        verifyPosts.add(Triple(urlString, originUrl, actionId))
+                        if (actionId == realVerifyAction) {
+                            CirkleApiClient.RawHttpResult.Success(
+                                code = 200,
+                                body = """1:{"success":true,"message":"OTP verified"}""",
+                                rawCookies = listOf("next-auth.session-token=ok; Path=/")
+                            )
+                        } else {
+                            CirkleApiClient.RawHttpResult.Success(
+                                code = 200,
+                                body = """1:{"success":false,"message":"Server action unavailable"}""",
+                                rawCookies = emptyList()
+                            )
+                        }
+                    }
+                    urlString.endsWith("/en/dashboard") -> CirkleApiClient.RawHttpResult.Success(
+                        code = 200,
+                        body = """1:{"success":true,"data":{"mainBalance":12.5,"balanceUnit":"৳"}}""",
+                        rawCookies = emptyList()
+                    )
+                    else -> CirkleApiClient.RawHttpResult.Success(
+                        code = 200,
+                        body = """1:{"success":true,"ref":"ref_123","message":"OTP sent"}""",
+                        rawCookies = emptyList()
+                    )
+                }
+            }
+        }
+
+        val sendRes = CirkleApiClient.sendOtp("01612345678")
+        assertTrue(sendRes is CirkleApiResult.Success)
+
+        val verifyRes = CirkleApiClient.verifyOtpAndFetchDashboard("01612345678", "654321")
+        assertTrue(verifyRes is CirkleApiResult.Success)
+        assertEquals(2, verifyPosts.size)
+        assertEquals("https://www.cirkle.digital/en", verifyPosts[0].first)
+        assertEquals("https://www.cirkle.digital", verifyPosts[0].second)
+        assertEquals(realVerifyAction, verifyPosts[1].third)
+    }
+
+    @Test
+    fun extractNextScriptUrls_findsPreloadLinksAndEscapedRscChunkPaths() {
+        val html = """
+            <html>
+              <link rel="preload" as="script" href="/_next/static/chunks/polyfills-000.js">
+              <script>self.__next_f.push([1,"/_next\/static\/chunks\/verify-otp-111.js"])</script>
+              <script src="https://evil.example.com/_next/static/chunks/auth-bad.js"></script>
+            </html>
+        """.trimIndent()
+        val urls = OperatorCookieHelper.extractNextScriptUrls(html, "https://cirkle.digital")
+        assertEquals(2, urls.size)
+        assertEquals("https://cirkle.digital/_next/static/chunks/verify-otp-111.js", urls[0])
+        assertEquals("https://cirkle.digital/_next/static/chunks/polyfills-000.js", urls[1])
+    }
 }

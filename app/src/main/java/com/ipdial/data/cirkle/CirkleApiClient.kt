@@ -35,9 +35,22 @@ object CirkleApiClient {
     private const val ROUTER_STATE_DASHBOARD =
         """["",{"children":[["locale","en","d",null],{"children":["dashboard",{"children":["__PAGE__",{},null,null,0]},null,null,0]},null,null,0]},null,null,16]"""
 
+    private const val MAX_VERIFY_ACTION_RETRIES = 4
+    private const val MAX_SCAN_CHUNKS = 16
+    private const val MAX_NESTED_CHUNKS = 6
+
+    private val VERIFY_OTP_KEYWORDS = listOf(
+        "verifyOtp", "validateOtp", "verify_otp", "submitOtp",
+        "confirmOtp", "checkOtp", "otpVerify", "verifyCode",
+        "verifyLogin", "loginWithOtp", "otpLogin", "verify", "signIn"
+    )
+
     private data class PendingOtpSession(
         val reference: String,
-        val cookies: Map<String, String>
+        val cookies: Map<String, String>,
+        val loginPageUrl: String = "",
+        val originUrl: String = "",
+        val loginPageHtml: String = ""
     )
 
     private val pendingOtpSessions = ConcurrentHashMap<String, PendingOtpSession>()
@@ -188,7 +201,10 @@ object CirkleApiClient {
                         }
                         pendingOtpSessions[local] = PendingOtpSession(
                             reference = ref,
-                            cookies = LinkedHashMap(sessionCookies)
+                            cookies = LinkedHashMap(sessionCookies),
+                            loginPageUrl = loginPageUrl,
+                            originUrl = activeOrigin,
+                            loginPageHtml = loginPageHtml
                         )
                         val msg = CirkleBalanceParser.extractMessage(parsed.payload)
                             ?: "6-digit OTP sent to ${CirkleBalanceParser.formatMsisdnDisplay(local)}"
@@ -241,34 +257,46 @@ object CirkleApiClient {
 
         val verifyMsg: String
         var cookieExpiryMs = 0L
+        val verifyUrl = pending.loginPageUrl.ifBlank { "$cleanBase$PATH_EN" }
+        val verifyOrigin = pending.originUrl.ifBlank { cleanBase }
         var verifyActionId = discoveredVerifyOtpActionByBase[cleanBase] ?: VERIFY_OTP_ACTION
-        var verifyRes = postAction("$cleanBase$PATH_EN", verifyActionId, ROUTER_STATE_EN, verifyPayload, sessionCookies, cleanBase)
+        var verifyRes = postAction(verifyUrl, verifyActionId, ROUTER_STATE_EN, verifyPayload, sessionCookies, verifyOrigin)
 
         if (shouldRetryWithDiscoveredAction(verifyRes)) {
-            val discovered = discoverActionFromPageAndChunks(
+            if (discoveredVerifyOtpActionByBase[cleanBase] == verifyActionId) {
+                discoveredVerifyOtpActionByBase.remove(cleanBase)
+            }
+            val excludeIds = setOf(
+                verifyActionId,
+                CHECK_NUMBER_ACTION,
+                SEND_OTP_ACTION,
+                GET_BALANCE_ACTION,
+                LAYOUT_ACTION,
+                discoveredSendOtpActionByBase[cleanBase].orEmpty(),
+                discoveredBalanceActionByBase[cleanBase].orEmpty()
+            ).filter { it.isNotBlank() }.toSet()
+            val candidates = discoverActionCandidatesFromPageAndChunks(
                 pageHtml = "",
-                pageUrl = "$cleanBase$PATH_EN",
-                baseOrigin = cleanBase,
+                fallbackHtml = pending.loginPageHtml,
+                pageUrl = verifyUrl,
+                baseOrigin = verifyOrigin,
                 cookies = sessionCookies,
                 fallbackActionId = verifyActionId,
-                keywords = listOf("verifyOtp", "validateOtp", "verify_otp", "submitOtp"),
-                excludeIds = setOf(
-                    CHECK_NUMBER_ACTION,
-                    SEND_OTP_ACTION,
-                    GET_BALANCE_ACTION,
-                    LAYOUT_ACTION,
-                    discoveredSendOtpActionByBase[cleanBase].orEmpty()
-                ).filter { it.isNotBlank() }.toSet()
+                keywords = VERIFY_OTP_KEYWORDS,
+                excludeIds = excludeIds,
+                maxCandidates = MAX_VERIFY_ACTION_RETRIES
             )
-            if (discovered != null && discovered != verifyActionId) {
-                verifyActionId = discovered
-                verifyRes = postAction("$cleanBase$PATH_EN", verifyActionId, ROUTER_STATE_EN, verifyPayload, sessionCookies, cleanBase)
+            for (candidate in candidates) {
+                verifyActionId = candidate
+                verifyRes = postAction(verifyUrl, verifyActionId, ROUTER_STATE_EN, verifyPayload, sessionCookies, verifyOrigin)
                 if (verifyRes is RawHttpResult.Success &&
                     CirkleBalanceParser.parseActionResponse(verifyRes.body, verifyRes.code) is CirkleActionParseResult.Success
                 ) {
                     discoveredVerifyOtpActionByBase[cleanBase] = verifyActionId
-                } else if (shouldRetryWithDiscoveredAction(verifyRes)) {
-                    discoveredVerifyOtpActionByBase.remove(cleanBase)
+                    break
+                }
+                if (!shouldRetryWithDiscoveredAction(verifyRes)) {
+                    break
                 }
             }
         }
@@ -786,8 +814,10 @@ object CirkleApiClient {
 
         val lowerBody = body.lowercase()
         val mentionsStaleAction = lowerBody.contains("server action") ||
+            lowerBody.contains("action unavailable") ||
             lowerBody.contains("action not found") ||
             lowerBody.contains("unrecognized action") ||
+            lowerBody.contains("invalid server action") ||
             lowerBody.contains("deployment skew")
         if (mentionsStaleAction) return true
 
@@ -830,41 +860,117 @@ object CirkleApiClient {
         fallbackActionId: String,
         keywords: List<String>,
         excludeIds: Set<String>
-    ): String? {
+    ): String? = discoverActionCandidatesFromPageAndChunks(
+        pageHtml = pageHtml,
+        fallbackHtml = "",
+        pageUrl = pageUrl,
+        baseOrigin = baseOrigin,
+        cookies = cookies,
+        fallbackActionId = fallbackActionId,
+        keywords = keywords,
+        excludeIds = excludeIds,
+        maxCandidates = 1
+    ).firstOrNull()
+
+    private fun discoverActionCandidatesFromPageAndChunks(
+        pageHtml: String,
+        fallbackHtml: String,
+        pageUrl: String,
+        baseOrigin: String,
+        cookies: MutableMap<String, String>,
+        fallbackActionId: String,
+        keywords: List<String>,
+        excludeIds: Set<String>,
+        maxCandidates: Int
+    ): List<String> {
         val htmlToScan = if (pageHtml.isNotBlank()) {
             pageHtml
         } else {
             val fetched = getPage(pageUrl, cookies)
             if (fetched is RawHttpResult.Success) {
                 OperatorCookieHelper.applySetCookieHeaders(fetched.rawCookies, cookies)
-                fetched.body
+                fetched.body.ifBlank { fallbackHtml }
             } else {
-                ""
+                fallbackHtml
             }
         }
-        if (htmlToScan.isBlank()) return null
+        if (htmlToScan.isBlank()) return emptyList()
 
-        OperatorCookieHelper.discoverActionIdFromSource(
-            source = htmlToScan,
-            fallbackActionId = fallbackActionId,
-            keywords = keywords,
-            excludeIds = excludeIds
-        )?.let { return it }
+        val exactCandidates = LinkedHashSet<String>()
+        val proximityCandidates = LinkedHashSet<String>()
+        val fallbackCandidates = LinkedHashSet<String>()
+        val scannedUrls = LinkedHashSet<String>()
 
-        val chunkUrls = OperatorCookieHelper.extractNextScriptUrls(htmlToScan, baseOrigin, maxUrls = 6)
-        for (chunkUrl in chunkUrls) {
-            val chunkRes = getPage(chunkUrl, cookies)
-            if (chunkRes is RawHttpResult.Success) {
-                val found = OperatorCookieHelper.discoverActionIdFromSource(
-                    source = chunkRes.body,
+        fun collectFromSource(source: String) {
+            OperatorCookieHelper.discoverActionCandidatesFromSource(
+                source = source,
+                fallbackActionId = fallbackActionId,
+                keywords = keywords,
+                excludeIds = excludeIds,
+                includeUnmatched = false,
+                exactBindingOnly = true
+            ).forEach { exactCandidates.add(it) }
+            if (exactCandidates.size < maxCandidates) {
+                OperatorCookieHelper.discoverActionCandidatesFromSource(
+                    source = source,
                     fallbackActionId = fallbackActionId,
                     keywords = keywords,
-                    excludeIds = excludeIds
-                )
-                if (!found.isNullOrBlank()) return found
+                    excludeIds = excludeIds,
+                    includeUnmatched = false
+                ).filter { it !in exactCandidates }.forEach { proximityCandidates.add(it) }
+                OperatorCookieHelper.discoverActionCandidatesFromSource(
+                    source = source,
+                    fallbackActionId = fallbackActionId,
+                    keywords = keywords,
+                    excludeIds = excludeIds,
+                    includeUnmatched = true
+                ).filter { it !in exactCandidates && it !in proximityCandidates }
+                    .forEach { fallbackCandidates.add(it) }
             }
         }
-        return null
+
+        collectFromSource(htmlToScan)
+
+        val nestedChunkPool = LinkedHashSet<String>()
+        val chunkUrls = OperatorCookieHelper.extractNextScriptUrls(
+            html = htmlToScan,
+            pageBaseUrl = baseOrigin,
+            maxUrls = MAX_SCAN_CHUNKS,
+            includeInlineChunkPaths = true
+        )
+
+        fun scanChunkList(urls: List<String>, collectNested: Boolean) {
+            for (chunkUrl in urls) {
+                if (!scannedUrls.add(chunkUrl)) continue
+                val chunkRes = getPage(chunkUrl, cookies)
+                if (chunkRes !is RawHttpResult.Success) continue
+                collectFromSource(chunkRes.body)
+                if (collectNested && nestedChunkPool.size < MAX_NESTED_CHUNKS * 2) {
+                    OperatorCookieHelper.extractNextScriptUrls(
+                        html = chunkRes.body,
+                        pageBaseUrl = baseOrigin,
+                        maxUrls = MAX_NESTED_CHUNKS,
+                        includeInlineChunkPaths = true
+                    ).filter { it !in scannedUrls }.forEach { nestedChunkPool.add(it) }
+                }
+                if (exactCandidates.size >= maxCandidates) return
+            }
+        }
+
+        if (exactCandidates.size < maxCandidates) {
+            scanChunkList(chunkUrls, collectNested = true)
+        }
+        if (exactCandidates.size < maxCandidates && nestedChunkPool.isNotEmpty()) {
+            scanChunkList(nestedChunkPool.take(MAX_NESTED_CHUNKS), collectNested = false)
+        }
+
+        val combined = LinkedHashSet<String>(
+            exactCandidates.size + proximityCandidates.size + fallbackCandidates.size
+        )
+        combined.addAll(exactCandidates)
+        combined.addAll(proximityCandidates)
+        combined.addAll(fallbackCandidates)
+        return combined.take(maxCandidates)
     }
 
     private fun extractOrigin(urlString: String, fallback: String): String =
