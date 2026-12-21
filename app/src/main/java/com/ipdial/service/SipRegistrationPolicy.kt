@@ -186,9 +186,10 @@ object SipRegistrationPolicy {
         isIpv6Only: Boolean,
         isDualStack: Boolean,
         retryAttempt: Int,
-        hasNat64Fallback: Boolean = false
+        hasNat64Fallback: Boolean = false,
+        forceNat64Ipv6: Boolean = false
     ): Boolean {
-        if (isIpv6Literal || isIpv6Only) return true
+        if (isIpv6Literal || isIpv6Only || forceNat64Ipv6) return true
         if ((isDualStack || hasNat64Fallback) && retryAttempt > 0) {
             return retryAttempt % 2 == 1
         }
@@ -502,6 +503,77 @@ object SipRegistrationPolicy {
         val full = left + zeros + right
         if (full.size != 8) return null
         return full.map { it.trimStart('0').ifEmpty { "0" }.lowercase() }
+    }
+
+    private val nat64SipLineRegex = Regex(
+        """^(?:Via|Contact|c=|o=|a=rtcp:)""",
+        RegexOption.IGNORE_CASE
+    )
+    private val ipv6CandidateRegex = Regex(
+        """\[([0-9a-fA-F:]+)]|IN\s+IP6\s+([0-9a-fA-F:]+)|received=([0-9a-fA-F:]+)""",
+        RegexOption.IGNORE_CASE
+    )
+
+    /**
+     * Extracts a NAT64 IPv6 address (e.g. `64:ff9b::67aa:e70a` or `64:ff9b::c000:2`) from
+     * a raw SIP message or SDP body when a carrier NAT64/SIP-ALG middlebox rewrites `Via`,
+     * `Contact`, `c=`, `o=`, or `a=rtcp:` lines to IPv6.
+     */
+    fun detectNat64Ipv6Rewrite(rawMessageOrSdp: String?, nat64Prefix: String? = null): String? {
+        if (rawMessageOrSdp.isNullOrBlank()) return null
+        val matchPrefixes = buildList {
+            add("64:ff9b:")
+            val clean = nat64Prefix?.trim()?.substringBefore('/')?.trim()?.removePrefix("[")?.removeSuffix("]")
+            if (!clean.isNullOrBlank() && isIpv6Literal(clean)) {
+                val expanded = expandIpv6PrefixHextets(clean)
+                if (expanded != null) {
+                    add(expanded.take(3).joinToString(":") + ":")
+                    val compactPrefix = clean.substringBefore("::").lowercase()
+                    if (compactPrefix.isNotEmpty()) {
+                        add("$compactPrefix:")
+                    }
+                }
+            }
+        }.distinct()
+
+        for (rawLine in rawMessageOrSdp.lineSequence()) {
+            val line = rawLine.trim()
+            if (!nat64SipLineRegex.containsMatchIn(line)) continue
+            for (match in ipv6CandidateRegex.findAll(line)) {
+                val candidate = match.groupValues
+                    .drop(1)
+                    .firstOrNull { it.isNotBlank() }
+                    ?.trim()
+                    ?: continue
+                if (!isIpv6Literal(candidate)) continue
+                val lower = candidate.lowercase()
+                if (matchPrefixes.any { lower.startsWith(it) }) {
+                    return candidate
+                }
+                val expandedCandidate = expandIpv6PrefixHextets(lower)
+                if (expandedCandidate != null) {
+                    val candidateHead = expandedCandidate.take(3).joinToString(":") + ":"
+                    if (matchPrefixes.any { it == candidateHead }) {
+                        return candidate
+                    }
+                }
+            }
+        }
+        return null
+    }
+
+    /**
+     * Returns true when local and remote SDP connection lines (`c=IN IP4` vs `c=IN IP6`)
+     * use different IP address families.
+     */
+    fun hasSdpAddressFamilyMismatch(localSdp: String?, remoteSdp: String?): Boolean {
+        if (localSdp.isNullOrBlank() || remoteSdp.isNullOrBlank()) return false
+        val localIsV4 = localSdp.contains("IN IP4 ", ignoreCase = true)
+        val localIsV6 = localSdp.contains("IN IP6 ", ignoreCase = true)
+        val remoteIsV4 = remoteSdp.contains("IN IP4 ", ignoreCase = true)
+        val remoteIsV6 = remoteSdp.contains("IN IP6 ", ignoreCase = true)
+        return (localIsV4 && !localIsV6 && remoteIsV6 && !remoteIsV4) ||
+            (localIsV6 && !localIsV4 && remoteIsV4 && !remoteIsV6)
     }
 
     fun formatHostForUri(host: String): String {

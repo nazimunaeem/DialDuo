@@ -628,13 +628,21 @@ class SipCallDelegate(
         if (hasScheduledNativeDelete() || SipEngine.endpoint == null) return
         try {
             val callId = try { getId() } catch (_: Throwable) { -1 }
-            val localSummary = SipRegistrationPolicy.summarizeSdpAddressLines(
-                try { prm.sdp?.wholeSdp } catch (_: Throwable) { null }
-            )
-            val remoteSummary = SipRegistrationPolicy.summarizeSdpAddressLines(
-                try { prm.remSdp?.wholeSdp } catch (_: Throwable) { null }
-            )
+            val localWholeSdp = try { prm.sdp?.wholeSdp } catch (_: Throwable) { null }
+            val remoteWholeSdp = try { prm.remSdp?.wholeSdp } catch (_: Throwable) { null }
+            val localSummary = SipRegistrationPolicy.summarizeSdpAddressLines(localWholeSdp)
+            val remoteSummary = SipRegistrationPolicy.summarizeSdpAddressLines(remoteWholeSdp)
             log("SDP callId=$callId local=[$localSummary] remote=[$remoteSummary]", false)
+            if (SipRegistrationPolicy.hasSdpAddressFamilyMismatch(localWholeSdp, remoteWholeSdp)) {
+                log(
+                    "SDP FAMILY MISMATCH callId=$callId local=[$localSummary] remote=[$remoteSummary] — carrier NAT64/SIP-ALG rewrite detected",
+                    true
+                )
+            }
+            val accId = resolveBalanceAccountId()
+            if (!accId.isNullOrBlank() && !remoteWholeSdp.isNullOrBlank()) {
+                SipEngine.onNat64Ipv6RewriteDetected(accId, "SDP", remoteWholeSdp)
+            }
         } catch (_: Throwable) {
         }
     }

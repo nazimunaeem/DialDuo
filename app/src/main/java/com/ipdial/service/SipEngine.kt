@@ -16,10 +16,12 @@ import com.ipdial.data.model.SipAccount
 import com.ipdial.data.sip.MizuBalanceEngine
 import com.ipdial.data.sip.MizuParsedBalance
 import com.ipdial.util.DeviceUtil
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -374,6 +376,12 @@ object SipEngine {
     internal val accountMap = java.util.concurrent.ConcurrentHashMap<String, SipAccountDelegate>()
     internal val accountConfigs = java.util.concurrent.ConcurrentHashMap<String, SipAccount>()
     private val accountRetryAttempts = java.util.concurrent.ConcurrentHashMap<String, Int>()
+    private val accountUsingIpv6 = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
+    private val accountNat64Prefix = java.util.concurrent.ConcurrentHashMap<String, String>()
+    private val accountForceNat64Ipv6 = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    private val accountNat64UpgradeAttempted = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    @Volatile
+    private var lastNat64NetworkHandle: Long = 0L
     internal val callMap = java.util.concurrent.ConcurrentHashMap<Int, SipCallDelegate>()
     internal val registeredThreads = java.util.Collections.synchronizedSet(mutableSetOf<Long>())
 
@@ -382,6 +390,67 @@ object SipEngine {
             accountRetryAttempts.remove(accountId)
         } else {
             accountRetryAttempts[accountId] = attempt
+        }
+    }
+
+    internal fun onNat64Ipv6RewriteDetected(
+        accountId: String,
+        source: String,
+        rawMessageOrSdp: String?
+    ) {
+        if (accountId.isBlank() || rawMessageOrSdp.isNullOrBlank()) return
+        if (accountUsingIpv6[accountId] == true) return
+        val prefix = accountNat64Prefix[accountId]
+        val matchedIp = SipRegistrationPolicy.detectNat64Ipv6Rewrite(rawMessageOrSdp, prefix) ?: return
+        if (!accountNat64UpgradeAttempted.add(accountId)) return
+        accountForceNat64Ipv6.add(accountId)
+        log(
+            "NAT64 SIP-ALG rewrite detected for $accountId via $source (matched=$matchedIp) " +
+                "while on IPv4 — upgrading to native IPv6 NAT64 transport + media",
+            false
+        )
+        if (!hasAnyLiveSipCall()) {
+            triggerNat64UpgradeAsync(accountId)
+        } else {
+            log("Deferring NAT64 IPv6 upgrade for $accountId until active call ends", false)
+        }
+    }
+
+    internal fun onNat64Ipv6RegistrationFailed(accountId: String) {
+        if (accountId.isBlank()) return
+        if (accountUsingIpv6[accountId] == true && accountForceNat64Ipv6.remove(accountId)) {
+            log(
+                "NAT64 IPv6 forced registration failed for $accountId — reverting to IPv4 CLAT for this network",
+                true
+            )
+        }
+    }
+
+    private fun triggerNat64UpgradeAsync(accountId: String) {
+        CoroutineScope(Dispatchers.IO).launch {
+            try {
+                if (hasAnyLiveSipCall()) return@launch
+                if (accountId !in accountForceNat64Ipv6) return@launch
+                if (accountUsingIpv6[accountId] == true) return@launch
+                val account = accountConfigs[accountId] ?: return@launch
+                prewarmDnsHosts(listOf(account))
+                if (hasAnyLiveSipCall()) return@launch
+                if (accountId !in accountForceNat64Ipv6) return@launch
+                if (accountUsingIpv6[accountId] == true) return@launch
+                addAccount(account, forceRecreate = true)
+            } catch (e: Throwable) {
+                log("NAT64 IPv6 upgrade failed for $accountId: ${e.message}", true)
+            }
+        }
+    }
+
+    private fun schedulePendingNat64UpgradesIfAny() {
+        val pending = accountForceNat64Ipv6.filter { accId ->
+            accountUsingIpv6[accId] != true && accountConfigs.containsKey(accId)
+        }
+        pending.forEach { accId ->
+            log("Running deferred NAT64 IPv6 upgrade for $accId after call ended", false)
+            triggerNat64UpgradeAsync(accId)
         }
     }
 
@@ -1275,6 +1344,15 @@ object SipEngine {
             val cm = appContext?.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
             val activeNet = try { cm?.activeNetwork } catch (_: Throwable) { null }
             val activeNetHandle = try { activeNet?.networkHandle ?: 0L } catch (_: Throwable) { 0L }
+            if (activeNetHandle != 0L && lastNat64NetworkHandle != 0L && activeNetHandle != lastNat64NetworkHandle) {
+                accountForceNat64Ipv6.clear()
+                accountNat64UpgradeAttempted.clear()
+                accountUsingIpv6.clear()
+                accountNat64Prefix.clear()
+            }
+            if (activeNetHandle != 0L) {
+                lastNat64NetworkHandle = activeNetHandle
+            }
             val activeLink = try {
                 if (cm != null && activeNet != null) cm.getLinkProperties(activeNet) else null
             } catch (_: Throwable) {
@@ -1298,7 +1376,7 @@ object SipEngine {
             val isNat64OrClatNetwork = SipRegistrationPolicy.isNat64OrClatLink(
                 linkAddressHosts = linkAddressHosts,
                 hasNat64Prefix = advertisedNat64Prefix != null
-            )
+            ) || account.id in accountForceNat64Ipv6
             val effectiveNat64Prefix = advertisedNat64Prefix
                 ?: if (isNat64OrClatNetwork) "64:ff9b::/96" else null
 
@@ -1337,12 +1415,14 @@ object SipEngine {
             } else {
                 null
             }
+            val forceNat64Ipv6 = account.id in accountForceNat64Ipv6 && nat64FallbackIp != null
             val preferIpv6 = SipRegistrationPolicy.shouldPreferIpv6OnAttempt(
                 isIpv6Literal = isTargetIpv6Literal,
                 isIpv6Only = isTargetIpv6Only,
                 isDualStack = isTargetDualStack,
                 retryAttempt = retryAttempt,
-                hasNat64Fallback = nat64FallbackIp != null
+                hasNat64Fallback = nat64FallbackIp != null,
+                forceNat64Ipv6 = forceNat64Ipv6
             )
 
             var usingIpv6Transport = false
@@ -1493,10 +1573,17 @@ object SipEngine {
 
                 pjAcc.create(acfg)
                 accountMap[account.id] = pjAcc
+                accountUsingIpv6[account.id] = usingIpv6Transport
+                if (effectiveNat64Prefix != null) {
+                    accountNat64Prefix[account.id] = effectiveNat64Prefix
+                } else {
+                    accountNat64Prefix.remove(account.id)
+                }
                 log(
                     "Account added successfully: ${account.id} (${account.username}, " +
                         "ipv6=$preferIpv6, tpIpv6=$usingIpv6Transport, mediaIpv6=$enableMediaIpv6, " +
                         "nat64Clat=$isNat64OrClatNetwork, nat64Proxy=$usedNat64Proxy, " +
+                        "forceNat64=$forceNat64Ipv6, " +
                         "viaRewrite=${natPolicy.viaRewriteUse}, contactRewrite=${natPolicy.contactRewriteUse})"
                 )
 
@@ -1532,6 +1619,8 @@ object SipEngine {
             val existing = accountMap.remove(accountId)
             accountConfigs.remove(accountId)
             accountRetryAttempts.remove(accountId)
+            accountUsingIpv6.remove(accountId)
+            accountNat64Prefix.remove(accountId)
             deleteAccountNative(existing)
             log("Account removed: $accountId")
         } catch (e: Throwable) {
@@ -2289,6 +2378,7 @@ object SipEngine {
                     )
                 }
                 _sipConferenceState.value = ConferenceUiState()
+                schedulePendingNat64UpgradesIfAny()
                 return true // Final call — proceed with disconnect grace + audio teardown
             }
         }
@@ -3562,6 +3652,11 @@ object SipEngine {
                     accountMap.clear()
                     accountConfigs.clear()
                     accountRetryAttempts.clear()
+                    accountUsingIpv6.clear()
+                    accountNat64Prefix.clear()
+                    accountForceNat64Ipv6.clear()
+                    accountNat64UpgradeAttempted.clear()
+                    lastNat64NetworkHandle = 0L
                     lastCodecConfigSignature = null
 
                     stopAnnouncementPlayerLocked()

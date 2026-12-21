@@ -708,5 +708,74 @@ class SipRegistrationPolicyTest {
                 hasNat64Fallback = true
             )
         )
+        assertTrue(
+            SipRegistrationPolicy.shouldPreferIpv6OnAttempt(
+                isIpv6Literal = false,
+                isIpv6Only = false,
+                isDualStack = false,
+                retryAttempt = 0,
+                hasNat64Fallback = true,
+                forceNat64Ipv6 = true
+            )
+        )
+    }
+
+    @Test
+    fun detectNat64Ipv6Rewrite_matchesExactSignal183AndRegisterHeadersAndIgnoresIpv4() {
+        val signal183 = """
+            SIP/2.0 183 Session Progress
+            Via: SIP/2.0/UDP [64:ff9b::67aa:e70a]:5060;rport;branch=z9hG4bKPja7558e0e
+            Contact: <sip:gw@[64:ff9b::67aa:e70a]:5060>
+            Server: SIGNAL/1.0
+            Content-Type: application/sdp
+
+            v=0
+            o=SemuxGW 8226040713 4556778122 IN IP6 64:ff9b::67aa:e70a
+            c=IN IP6 64:ff9b::67aa:e70a
+            m=audio 10128 RTP/AVP 8 96
+        """.trimIndent()
+        assertEquals(
+            "64:ff9b::67aa:e70a",
+            SipRegistrationPolicy.detectNat64Ipv6Rewrite(signal183)
+        )
+
+        val reg200 = """
+            SIP/2.0 200 OK
+            Via: SIP/2.0/UDP [64:ff9b::c000:2]:37654;rport;branch=z9hG4bK123
+            Contact: <sip:09649915711@[64:ff9b::c000:2]:37654>;expires=180
+        """.trimIndent()
+        assertEquals(
+            "64:ff9b::c000:2",
+            SipRegistrationPolicy.detectNat64Ipv6Rewrite(reg200)
+        )
+
+        val customPrefix = """
+            v=0
+            c=IN IP6 2001:db8:64::67aa:e70a
+        """.trimIndent()
+        assertEquals(
+            "2001:db8:64::67aa:e70a",
+            SipRegistrationPolicy.detectNat64Ipv6Rewrite(customPrefix, "2001:db8:64::/96")
+        )
+
+        val normalIpv4 = """
+            SIP/2.0 200 OK
+            Via: SIP/2.0/UDP 192.168.1.10:5060;rport;branch=z9hG4bK123
+            Contact: <sip:09649915711@192.168.1.10:5060>;expires=180
+            c=IN IP4 103.170.231.10
+        """.trimIndent()
+        assertEquals(null, SipRegistrationPolicy.detectNat64Ipv6Rewrite(normalIpv4))
+    }
+
+    @Test
+    fun hasSdpAddressFamilyMismatch_flagsIp4LocalWithIp6Remote() {
+        val localV4 = "v=0\no=- 1 1 IN IP4 192.0.0.2\nc=IN IP4 192.0.0.2\nm=audio 4008 RTP/AVP 8"
+        val remoteV6 = "v=0\no=SemuxGW 1 1 IN IP6 64:ff9b::67aa:e70a\nc=IN IP6 64:ff9b::67aa:e70a\nm=audio 10128 RTP/AVP 8"
+        val remoteV4 = "v=0\no=SemuxGW 1 1 IN IP4 103.170.231.10\nc=IN IP4 103.170.231.10\nm=audio 10128 RTP/AVP 8"
+
+        assertTrue(SipRegistrationPolicy.hasSdpAddressFamilyMismatch(localV4, remoteV6))
+        assertFalse(SipRegistrationPolicy.hasSdpAddressFamilyMismatch(localV4, remoteV4))
+        assertFalse(SipRegistrationPolicy.hasSdpAddressFamilyMismatch(remoteV6, remoteV6))
+        assertFalse(SipRegistrationPolicy.hasSdpAddressFamilyMismatch(null, remoteV6))
     }
 }

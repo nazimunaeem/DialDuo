@@ -116,6 +116,13 @@ class SipAccountDelegate(
                 } catch (_: Throwable) {
                     null
                 }
+                if (status == RegStatus.ERROR &&
+                    SipRegistrationPolicy.isTransientTransportFailure(statusCode, regLastErr)
+                ) {
+                    SipEngine.onNat64Ipv6RegistrationFailed(accountId)
+                } else if (!regWholeMsg.isNullOrBlank()) {
+                    SipEngine.onNat64Ipv6RewriteDetected(accountId, "REGISTER", regWholeMsg)
+                }
                 val parsedFromRdata = regWholeMsg?.let { msg ->
                     MizuBalanceEngine.extractFromRawSipMessage(msg, MizuBalanceSource.SIP_REGISTER)
                 }
