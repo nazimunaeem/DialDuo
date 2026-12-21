@@ -40,11 +40,6 @@ class UpdateCheckerTest {
                     browserDownloadUrl = "https://example.com/DialDuo-v2.0.1.aab"
                 ),
                 UpdateChecker.GitHubAsset(
-                    name = "DialDuo-v2.0.1-no-gms.apk",
-                    size = 12_500_000L,
-                    browserDownloadUrl = "https://example.com/DialDuo-v2.0.1-no-gms.apk"
-                ),
-                UpdateChecker.GitHubAsset(
                     name = "DialDuo-v2.0.1.apk",
                     size = 14_000_000L,
                     browserDownloadUrl = "https://example.com/DialDuo-v2.0.1.apk"
@@ -52,8 +47,7 @@ class UpdateCheckerTest {
             )
         )
 
-        assertEquals("DialDuo-v2.0.1.apk", release.findApkAsset(preferNoGms = false)?.name)
-        assertEquals("DialDuo-v2.0.1-no-gms.apk", release.findApkAsset(preferNoGms = true)?.name)
+        assertEquals("DialDuo-v2.0.1.apk", release.findApkAsset()?.name)
     }
 
     @Test
