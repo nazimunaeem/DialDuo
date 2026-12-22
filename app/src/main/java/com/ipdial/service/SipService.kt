@@ -545,23 +545,46 @@ class SipService : Service() {
                     isHdAudio = CallAudioQualityHelper.isSessionHdAudio(endedLeg)
                 )
                 scope.launch(Dispatchers.IO) {
+                    val resolvedCaller = if (missed) {
+                        runCatching {
+                            CallerNameResolver.resolveForNotification(
+                                context = applicationContext,
+                                remoteUri = endedLeg.remoteUri,
+                                existingName = endedLeg.remoteDisplayName,
+                                allowNetworkTrueName = true
+                            )
+                        }.getOrNull()
+                    } else {
+                        null
+                    }
+                    val entryToSave = if (resolvedCaller != null && resolvedCaller.hasResolvedName) {
+                        entry.copy(remoteDisplayName = resolvedCaller.name)
+                    } else {
+                        entry
+                    }
                     try {
-                        com.ipdial.data.repository.CallLogRepository.getInstance(applicationContext).insert(entry)
+                        com.ipdial.data.repository.CallLogRepository.getInstance(applicationContext).insert(entryToSave)
                     } catch (t: Throwable) {
                         Log.w("SipService", "Failed to save ended SIP leg call log: ${t.message}")
                     }
                     if (missed) {
-                        val dialNumber = resolveMissedCallDialNumber(endedLeg.remoteUri, endedLeg.remoteDisplayName)
+                        val dialNumber = resolvedCaller?.dialNumber?.ifBlank { null }
+                            ?: resolveMissedCallDialNumber(endedLeg.remoteUri, endedLeg.remoteDisplayName)
+                        val resolvedName = resolvedCaller?.name?.ifBlank { endedLeg.remoteDisplayName }
+                            ?: endedLeg.remoteDisplayName
                         com.ipdial.data.repository.SystemCallLogRepository.insertMissedCall(
                             context = applicationContext,
                             rawNumber = dialNumber,
-                            contactName = endedLeg.remoteDisplayName,
+                            contactName = resolvedName,
                             timestampMs = endedLeg.startedAtMs
                         )
+                        showMissedCallNotification(
+                            context = this@SipService,
+                            callerName = resolvedName,
+                            remoteUri = endedLeg.remoteUri,
+                            isTrueName = resolvedCaller?.isTrueName == true
+                        )
                     }
-                }
-                if (missed) {
-                    showMissedCallNotification(this@SipService, endedLeg.remoteDisplayName, endedLeg.remoteUri)
                 }
                 syncForegroundNotificationAndType(SipEngine.callSession.value, force = true)
             } catch (t: Throwable) {
@@ -2059,26 +2082,49 @@ class SipService : Service() {
                             }
                             // Use the service scope so the write is tied to the service lifecycle
                             scope.launch(Dispatchers.IO) {
+                                val resolvedCaller = if (entry.missed) {
+                                    runCatching {
+                                        CallerNameResolver.resolveForNotification(
+                                            context = applicationContext,
+                                            remoteUri = sessionToLog.remoteUri,
+                                            existingName = sessionToLog.remoteDisplayName,
+                                            allowNetworkTrueName = true
+                                        )
+                                    }.getOrNull()
+                                } else {
+                                    null
+                                }
+                                val entryToSave = if (resolvedCaller != null && resolvedCaller.hasResolvedName) {
+                                    entry.copy(remoteDisplayName = resolvedCaller.name)
+                                } else {
+                                    entry
+                                }
                                 try {
-                                    com.ipdial.data.repository.CallLogRepository.getInstance(applicationContext).insert(entry)
+                                    com.ipdial.data.repository.CallLogRepository.getInstance(applicationContext).insert(entryToSave)
                                 } catch (e: Throwable) {
                                     Log.w("SipService", "CallLog insert failed: ${e.message}")
                                 }
                                 if (entry.missed) {
-                                    val dialNumber = resolveMissedCallDialNumber(
-                                        sessionToLog.remoteUri,
-                                        sessionToLog.remoteDisplayName
-                                    )
+                                    val dialNumber = resolvedCaller?.dialNumber?.ifBlank { null }
+                                        ?: resolveMissedCallDialNumber(
+                                            sessionToLog.remoteUri,
+                                            sessionToLog.remoteDisplayName
+                                        )
+                                    val resolvedName = resolvedCaller?.name?.ifBlank { sessionToLog.remoteDisplayName }
+                                        ?: sessionToLog.remoteDisplayName
                                     com.ipdial.data.repository.SystemCallLogRepository.insertMissedCall(
                                         context = applicationContext,
                                         rawNumber = dialNumber,
-                                        contactName = sessionToLog.remoteDisplayName,
+                                        contactName = resolvedName,
                                         timestampMs = sessionToLog.startedAtMs
                                     )
+                                    showMissedCallNotification(
+                                        context = this@SipService,
+                                        callerName = resolvedName,
+                                        remoteUri = sessionToLog.remoteUri,
+                                        isTrueName = resolvedCaller?.isTrueName == true
+                                    )
                                 }
-                            }
-                            if (entry.missed) {
-                                showMissedCallNotification(this@SipService, sessionToLog.remoteDisplayName, sessionToLog.remoteUri)
                             }
                         }
                         try { ringtonePlayer.stopRingtone() } catch (_: Throwable) {}

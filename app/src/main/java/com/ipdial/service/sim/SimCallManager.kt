@@ -370,14 +370,33 @@ object SimCallManager {
         if (!isConf && number.isNotBlank()) {
             scope.launch {
                 try {
-                    val contact = ContactsRepository(ctx).lookupDeviceContactByNumber(number)
-                    if (contact != null && trackedCalls.containsKey(call)) {
-                        tracked.resolvedDisplayName = contact.name
+                    val cached = com.ipdial.service.CallerNameResolver.resolveForNotification(
+                        context = ctx,
+                        remoteUri = number,
+                        existingName = tracked.resolvedDisplayName,
+                        allowNetworkTrueName = false
+                    )
+                    if (cached.hasResolvedName && trackedCalls.containsKey(call)) {
+                        tracked.resolvedDisplayName = cached.name
+                        rebuildSimState(ctx)
+                        updateNotificationIfNeeded(ctx)
+                        return@launch
+                    }
+                    val resolved = com.ipdial.service.CallerNameResolver.resolveForNotification(
+                        context = ctx,
+                        remoteUri = number,
+                        existingName = tracked.resolvedDisplayName,
+                        allowNetworkTrueName = true
+                    )
+                    if (resolved.hasResolvedName && trackedCalls.containsKey(call) &&
+                        resolved.name != tracked.resolvedDisplayName
+                    ) {
+                        tracked.resolvedDisplayName = resolved.name
                         rebuildSimState(ctx)
                         updateNotificationIfNeeded(ctx)
                     }
                 } catch (e: Exception) {
-                    Log.w(TAG, "Contact lookup failed for SIM call: ${e.message}")
+                    Log.w(TAG, "Caller lookup failed for SIM call: ${e.message}")
                 }
             }
         }

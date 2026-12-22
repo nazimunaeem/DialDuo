@@ -3,8 +3,6 @@ package com.ipdial.service
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
-import android.net.Uri
-import android.provider.ContactsContract
 import android.util.Log
 import androidx.core.content.ContextCompat
 import com.ipdial.data.model.CallDirection
@@ -179,13 +177,20 @@ object OfflineMissedCallSyncManager {
             return 0
         }
 
-        unseen.forEach { missed ->
-            val contactName = resolveLocalContactName(context, missed.callerNumber)
+        val resolvedByUuid = mutableMapOf<String, ResolvedCallerInfo>()
+        unseen.forEachIndexed { index, missed ->
+            val resolved = CallerNameResolver.resolveForNotification(
+                context = context,
+                remoteUri = missed.callerNumber,
+                existingName = "",
+                allowNetworkTrueName = (index == 0)
+            )
+            resolvedByUuid[missed.callUuid] = resolved
             val entry = CallLogEntry(
                 id = "cdr_${missed.callUuid}",
                 accountId = missed.accountId,
                 remoteUri = "sip:${missed.callerNumber}@${account.domain.ifBlank { account.proxy }}",
-                remoteDisplayName = contactName,
+                remoteDisplayName = resolved.name,
                 direction = CallDirection.INCOMING,
                 missed = true,
                 timestampMs = missed.timestampMs,
@@ -199,14 +204,15 @@ object OfflineMissedCallSyncManager {
             SystemCallLogRepository.insertMissedCall(
                 context = context,
                 rawNumber = missed.callerNumber,
-                contactName = contactName,
+                contactName = resolved.name,
                 timestampMs = missed.timestampMs
             )
             seenUuids.add(missed.callUuid)
         }
 
         val latest = unseen.first()
-        val latestName = resolveLocalContactName(context, latest.callerNumber)
+        val latestResolved = resolvedByUuid[latest.callUuid]
+        val latestName = latestResolved?.name.orEmpty()
         val hasNotifPerm = android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.TIRAMISU ||
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
         if (!hasNotifPerm) {
@@ -219,7 +225,8 @@ object OfflineMissedCallSyncManager {
                 callerNumber = latest.callerNumber,
                 lineLabel = latest.lineLabel,
                 count = unseen.size,
-                timestampMs = latest.timestampMs
+                timestampMs = latest.timestampMs,
+                isTrueName = latestResolved?.isTrueName == true
             )
             logDiag("$lineLabel: notified ${unseen.size} offline missed call(s) (latest: ${latest.callerNumber})")
         }
@@ -275,29 +282,6 @@ object OfflineMissedCallSyncManager {
             }
         }
         return null
-    }
-
-    private fun resolveLocalContactName(context: Context, rawNumber: String): String {
-        val hasPerm = ContextCompat.checkSelfPermission(
-            context,
-            Manifest.permission.READ_CONTACTS
-        ) == PackageManager.PERMISSION_GRANTED
-        if (!hasPerm || rawNumber.isBlank()) return ""
-        return runCatching {
-            val uri = Uri.withAppendedPath(
-                ContactsContract.PhoneLookup.CONTENT_FILTER_URI,
-                Uri.encode(rawNumber)
-            )
-            context.contentResolver.query(
-                uri,
-                arrayOf(ContactsContract.PhoneLookup.DISPLAY_NAME),
-                null,
-                null,
-                null
-            )?.use { cursor ->
-                if (cursor.moveToFirst()) cursor.getString(0)?.trim().orEmpty() else ""
-            }.orEmpty()
-        }.getOrDefault("")
     }
 
     private fun loadSeenUuids(prefs: android.content.SharedPreferences): List<String> {

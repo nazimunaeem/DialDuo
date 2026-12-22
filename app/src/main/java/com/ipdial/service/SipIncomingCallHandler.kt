@@ -2,9 +2,12 @@ package com.ipdial.service
 
 import android.content.Context
 import android.util.Log
+import com.ipdial.data.model.CallDirection
 import com.ipdial.data.model.CallSession
+import com.ipdial.data.model.CallState
 import com.ipdial.data.repository.AccountRepository
 import com.ipdial.data.repository.ContactsRepository
+import com.ipdial.data.truename.TrueNameRepository
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.first
 
@@ -91,8 +94,15 @@ class SipIncomingCallHandler(
                             ?: runCatching { contactsRepo.lookupDeviceContactByNumber(cleanNum) }.getOrNull()
                     }
 
-                    val finalDisplayName = matchedContact?.name ?: cleanNum.ifBlank { displayName }
-                    Log.d(TAG, "Final display name: $finalDisplayName")
+                    val cachedTrueName = if (matchedContact == null && cleanedSessionDigits.length >= 3) {
+                        runCatching { TrueNameRepository.getInstance(context).findCachedSync(cleanNum)?.callerName }.getOrNull()
+                            ?.takeIf { it.isNotBlank() && !CallerNameResolver.isPhoneLikeLabel(it, cleanNum) }
+                    } else {
+                        null
+                    }
+
+                    val finalDisplayName = matchedContact?.name ?: cachedTrueName ?: cleanNum.ifBlank { displayName }
+                    Log.d(TAG, "Final display name: $finalDisplayName (contact=${matchedContact != null}, cachedTrueName=${cachedTrueName != null})")
 
                     SipEngine.updateCallSessionName(finalDisplayName, session.callId)
 
@@ -109,11 +119,39 @@ class SipIncomingCallHandler(
                     }.getOrDefault(false)
                     if (shouldRefreshNotif) {
                         // Refresh the already visible notification with the resolved
-                        // contact name. setOnlyAlertOnce prevents another ring/vibrate.
+                        // contact or cached TrueName. setOnlyAlertOnce prevents another ring/vibrate.
                         try {
                             showIncomingCallNotificationStatic(context, finalDisplayName, session.callId)
                         } catch (t: Throwable) {
                             Log.w(TAG, "Refresh incoming call notification failed: ${t.message}")
+                        }
+                    }
+
+                    if (matchedContact == null && cachedTrueName == null && cleanedSessionDigits.length >= 3) {
+                        scope.launch {
+                            val fetchedName = runCatching {
+                                TrueNameRepository.getInstance(context).lookupIfUnknownForCall(cleanNum)?.callerName
+                            }.getOrNull()
+                                ?.takeIf { it.isNotBlank() && !CallerNameResolver.isPhoneLikeLabel(it, cleanNum) }
+                            if (!fetchedName.isNullOrBlank() && SipEngine.hasActiveCall(session.callId)) {
+                                SipEngine.updateCallSessionName(fetchedName, session.callId)
+                                val current = SipEngine.callSession.value
+                                val isRinging = current?.direction == CallDirection.INCOMING &&
+                                    (current.state == CallState.INCOMING || current.state == CallState.EARLY)
+                                val allowRingingRefresh = !isRinging || runCatching {
+                                    IncomingCallPresentationHelper.shouldPresentIncomingOverLockScreen(
+                                        com.ipdial.AppState.isForeground,
+                                        context
+                                    )
+                                }.getOrDefault(false)
+                                if (allowRingingRefresh) {
+                                    try {
+                                        showCallNotificationStatic(context, fetchedName, session.callId)
+                                    } catch (t: Throwable) {
+                                        Log.w(TAG, "TrueName refresh notification failed: ${t.message}")
+                                    }
+                                }
+                            }
                         }
                     }
 
@@ -157,7 +195,13 @@ class SipIncomingCallHandler(
                     matchedContact = runCatching { contactsRepo.findContactByNumber(cleanNum) }.getOrNull()
                         ?: runCatching { contactsRepo.lookupDeviceContactByNumber(cleanNum) }.getOrNull()
                 }
-                val finalDisplayName = matchedContact?.name ?: cleanNum.ifBlank { displayName }
+                val cachedTrueName = if (matchedContact == null && cleanedDigits.length >= 3) {
+                    runCatching { TrueNameRepository.getInstance(context).findCachedSync(cleanNum)?.callerName }.getOrNull()
+                        ?.takeIf { it.isNotBlank() && !CallerNameResolver.isPhoneLikeLabel(it, cleanNum) }
+                } else {
+                    null
+                }
+                val finalDisplayName = matchedContact?.name ?: cachedTrueName ?: cleanNum.ifBlank { displayName }
                 SipEngine.updateCallSessionName(finalDisplayName, session.callId)
                 try {
                     onResolved()

@@ -498,18 +498,33 @@ fun buildOngoingCallNotification(
 ): Notification {
     val isSimCall = session.transport == com.ipdial.data.model.CallTransport.SIM
     val targetCallId = session.callId
-    val formattedText = if (conferenceState != null && callerNameOverride.isBlank() &&
+    val isConferenceFormatted = conferenceState != null && callerNameOverride.isBlank() &&
         (conferenceState.isInConference || conferenceState.secondaryHeldLeg != null || conferenceState.callWaitingLeg != null)
-    ) {
-        CallConferencePolicy.formatOngoingConferenceNotification(session, conferenceState)
+    val callerInfo = CallerNameResolver.resolveCachedSync(
+        context = context,
+        remoteUri = session.remoteUri,
+        existingName = callerNameOverride.ifBlank { session.remoteDisplayName }
+    )
+    val baseFormattedText = if (isConferenceFormatted) {
+        CallConferencePolicy.formatOngoingConferenceNotification(session, conferenceState!!)
     } else {
+        val effectiveOverride = if (callerInfo.hasResolvedName) {
+            CallerNameResolver.formatPrimaryTitle(callerInfo)
+        } else {
+            callerNameOverride
+        }
         CallPresentationPolicy.formatOngoingCallNotificationText(
             session = session,
-            callerNameOverride = callerNameOverride
+            callerNameOverride = effectiveOverride
         )
     }
+    val secondaryLine = if (!isConferenceFormatted && callerInfo.isTrueName) {
+        "${baseFormattedText.secondaryLine} · TrueName"
+    } else {
+        baseFormattedText.secondaryLine
+    }
 
-    val safeCallerTitle = formattedText.callerTitle.trim().ifBlank { "Unknown" }
+    val safeCallerTitle = baseFormattedText.callerTitle.trim().ifBlank { "Unknown" }
 
     val callerPerson = androidx.core.app.Person.Builder()
         .setName(safeCallerTitle)
@@ -554,7 +569,7 @@ fun buildOngoingCallNotification(
     val builder = NotificationCompat.Builder(context, NOTIF_CHANNEL_ONGOING_CALL)
         .setSmallIcon(R.drawable.ic_notif_call)
         .setContentTitle(safeCallerTitle)
-        .setContentText(formattedText.secondaryLine)
+        .setContentText(secondaryLine)
         .setPriority(NotificationCompat.PRIORITY_DEFAULT)
         .setCategory(NotificationCompat.CATEGORY_CALL)
         .setContentIntent(contentPi)
@@ -594,17 +609,32 @@ fun buildFallbackOngoingCallNotification(
 ): Notification {
     val isSimCall = session.transport == com.ipdial.data.model.CallTransport.SIM
     val targetCallId = session.callId
-    val formattedText = if (conferenceState != null && callerNameOverride.isBlank() &&
+    val isConferenceFormatted = conferenceState != null && callerNameOverride.isBlank() &&
         (conferenceState.isInConference || conferenceState.secondaryHeldLeg != null || conferenceState.callWaitingLeg != null)
-    ) {
-        CallConferencePolicy.formatOngoingConferenceNotification(session, conferenceState)
+    val callerInfo = CallerNameResolver.resolveCachedSync(
+        context = context,
+        remoteUri = session.remoteUri,
+        existingName = callerNameOverride.ifBlank { session.remoteDisplayName }
+    )
+    val baseFormattedText = if (isConferenceFormatted) {
+        CallConferencePolicy.formatOngoingConferenceNotification(session, conferenceState!!)
     } else {
+        val effectiveOverride = if (callerInfo.hasResolvedName) {
+            CallerNameResolver.formatPrimaryTitle(callerInfo)
+        } else {
+            callerNameOverride
+        }
         CallPresentationPolicy.formatOngoingCallNotificationText(
             session = session,
-            callerNameOverride = callerNameOverride
+            callerNameOverride = effectiveOverride
         )
     }
-    val safeCallerTitle = formattedText.callerTitle.trim().ifBlank { "Unknown" }
+    val secondaryLine = if (!isConferenceFormatted && callerInfo.isTrueName) {
+        "${baseFormattedText.secondaryLine} · TrueName"
+    } else {
+        baseFormattedText.secondaryLine
+    }
+    val safeCallerTitle = baseFormattedText.callerTitle.trim().ifBlank { "Unknown" }
 
     val showCallIntent = IncomingCallPresentationHelper.buildActiveCallUiIntent(
         context = context,
@@ -644,7 +674,7 @@ fun buildFallbackOngoingCallNotification(
     val builder = NotificationCompat.Builder(context, NOTIF_CHANNEL_ONGOING_CALL)
         .setSmallIcon(R.drawable.ic_notif_call)
         .setContentTitle(safeCallerTitle)
-        .setContentText(formattedText.secondaryLine)
+        .setContentText(secondaryLine)
         .setPriority(NotificationCompat.PRIORITY_DEFAULT)
         .setCategory(NotificationCompat.CATEGORY_CALL)
         .setContentIntent(contentPi)
@@ -745,28 +775,29 @@ private fun buildMissedCallTapIntent(
     }
 }
 
-fun showMissedCallNotification(context: Context, callerName: String, remoteUri: String) {
+fun showMissedCallNotification(
+    context: Context,
+    callerName: String,
+    remoteUri: String,
+    isTrueName: Boolean = false
+) {
     if (!hasPostNotificationsPermission(context)) return
     try {
         createNotificationChannels(context)
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
-        val dialNumber = resolveMissedCallDialNumber(remoteUri, callerName)
-        val trimmedName = callerName.trim()
-        val displayName = when {
-            trimmedName.isNotBlank() && dialNumber.isNotBlank() && trimmedName != dialNumber ->
-                "$trimmedName ($dialNumber)"
-            trimmedName.isNotBlank() -> trimmedName
-            dialNumber.isNotBlank() -> dialNumber
-            else -> "Unknown"
-        }
+        val resolved = CallerNameResolver.resolveCachedSync(context, remoteUri, callerName)
+        val dialNumber = resolved.dialNumber.ifBlank { resolveMissedCallDialNumber(remoteUri, callerName) }
+        val resolvedName = resolved.name.ifBlank { callerName }
+        val displayName = CallerNameResolver.formatNameWithNumber(resolvedName, dialNumber)
+        val showTrueNameBadge = isTrueName || resolved.isTrueName
 
-        val tapIntent = buildMissedCallTapIntent(context, remoteUri, callerName)
+        val tapIntent = buildMissedCallTapIntent(context, remoteUri, resolvedName)
         val tapPi = PendingIntent.getActivity(
             context, NOTIF_ID_MISSED, tapIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val notif = NotificationCompat.Builder(context, NOTIF_CHANNEL_MISSED)
+        val builder = NotificationCompat.Builder(context, NOTIF_CHANNEL_MISSED)
             .setContentTitle("Missed call")
             .setContentText(displayName)
             .setSmallIcon(R.drawable.ic_notif_call)
@@ -775,8 +806,10 @@ fun showMissedCallNotification(context: Context, callerName: String, remoteUri: 
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setCategory(NotificationCompat.CATEGORY_MISSED_CALL)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-            .build()
-        nm.notify(NOTIF_ID_MISSED, notif)
+        if (showTrueNameBadge) {
+            builder.setSubText("TrueName")
+        }
+        nm.notify(NOTIF_ID_MISSED, builder.build())
     } catch (t: Throwable) {
         Log.w("SipService", "Failed to post missed call notification: ${t.message}")
     }
@@ -789,15 +822,15 @@ fun showOfflineMissedCallNotification(
     callerNumber: String,
     lineLabel: String,
     count: Int,
-    timestampMs: Long
+    timestampMs: Long,
+    isTrueName: Boolean = false
 ) {
     if (!hasPostNotificationsPermission(context)) return
     try {
         createNotificationChannels(context)
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
         val safeLine = lineLabel.trim().ifBlank { "SIP" }
-        val cleanNumber = callerNumber.trim().ifBlank { "Unknown" }
-        val displayName = callerName.trim().takeIf { it.isNotBlank() && it != cleanNumber }
+        val formattedCaller = CallerNameResolver.formatNameWithNumber(callerName, callerNumber)
 
         val title = if (count > 1) {
             "$count missed calls · $safeLine"
@@ -805,11 +838,9 @@ fun showOfflineMissedCallNotification(
             "Missed call · $safeLine"
         }
         val body = if (count > 1) {
-            val latest = displayName?.let { "$it ($cleanNumber)" } ?: cleanNumber
-            "Latest: $latest while offline"
+            "Latest: $formattedCaller while offline"
         } else {
-            val caller = displayName?.let { "$it ($cleanNumber)" } ?: cleanNumber
-            "$caller may have called while offline"
+            "$formattedCaller may have called while offline"
         }
 
         val tapIntent = buildMissedCallTapIntent(context, callerNumber, callerName)
@@ -821,7 +852,7 @@ fun showOfflineMissedCallNotification(
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val notif = NotificationCompat.Builder(context, NOTIF_CHANNEL_MISSED)
+        val builder = NotificationCompat.Builder(context, NOTIF_CHANNEL_MISSED)
             .setContentTitle(title)
             .setContentText(body)
             .setSmallIcon(R.drawable.ic_notif_call)
@@ -832,8 +863,10 @@ fun showOfflineMissedCallNotification(
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setCategory(NotificationCompat.CATEGORY_MISSED_CALL)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-            .build()
-        nm.notify(notifId, notif)
+        if (isTrueName) {
+            builder.setSubText("TrueName")
+        }
+        nm.notify(notifId, builder.build())
     } catch (t: Throwable) {
         Log.w("SipService", "Failed to post offline missed call notification: ${t.message}")
     }
@@ -945,10 +978,25 @@ fun showCallNotificationStatic(
         return
     }
 
+    val callerInfo = CallerNameResolver.resolveCachedSync(
+        context = context,
+        remoteUri = session.remoteUri,
+        existingName = callerName.ifBlank { session.remoteDisplayName }
+    )
+    val effectiveIncomingName = if (callerInfo.hasResolvedName) {
+        CallerNameResolver.formatPrimaryTitle(callerInfo)
+    } else {
+        callerName
+    }
     val formattedIncoming = CallPresentationPolicy.formatIncomingCallNotificationText(
         session = session,
-        callerNameOverride = callerName
+        callerNameOverride = effectiveIncomingName
     )
+    val incomingSecondaryLine = if (callerInfo.isTrueName) {
+        "${formattedIncoming.secondaryLine} · TrueName"
+    } else {
+        formattedIncoming.secondaryLine
+    }
     val safeCallerTitle = formattedIncoming.callerTitle.trim().ifBlank { "Unknown" }
 
     val fullscreenIntent = IncomingCallPresentationHelper.buildActiveCallUiIntent(
@@ -1023,7 +1071,7 @@ fun showCallNotificationStatic(
             .setOnlyAlertOnce(true)
             .setOngoing(true)
             .setContentTitle(safeCallerTitle)
-            .setContentText(formattedIncoming.secondaryLine)
+            .setContentText(incomingSecondaryLine)
             .setFullScreenIntent(contentPi, true)
             .setStyle(NotificationCompat.CallStyle.forIncomingCall(callerPerson, declinePi, answerPi))
             .build()
@@ -1034,7 +1082,7 @@ fun showCallNotificationStatic(
                 context = context,
                 channelId = channelId,
                 callerTitle = safeCallerTitle,
-                secondaryLine = formattedIncoming.secondaryLine,
+                secondaryLine = incomingSecondaryLine,
                 contentPi = contentPi,
                 declinePi = declinePi,
                 answerPi = answerPi
@@ -1054,7 +1102,7 @@ fun showCallNotificationStatic(
                 context = context,
                 channelId = channelId,
                 callerTitle = safeCallerTitle,
-                secondaryLine = formattedIncoming.secondaryLine,
+                secondaryLine = incomingSecondaryLine,
                 contentPi = contentPi,
                 declinePi = declinePi,
                 answerPi = answerPi
