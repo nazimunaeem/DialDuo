@@ -1,5 +1,14 @@
 # DialDuo Release Notes
 
+## v2.1.7
+
+### Highlights
+- **32-bit ARM Support**: Added the `armeabi-v7a` PJSIP 2.5 native library alongside `arm64-v8a` (with BCG729, OpenSL ES, Android JNI audio, SRTP, and IPv6) so the single universal APK works on both 64-bit and 32-bit Android devices.
+- **SIP Transport Exhaustion Fix**: Fixed `PJ_ETOOMANY` (`70010`) and `PJSIP_EUNSUPTRANSPORT` (`171060`) retry loops by reusing open native transports, avoiding unused transport recreation on network changes, automatically recycling the PJSIP endpoint before hitting the 8-slot ceiling, and aborting cleanly instead of creating transportless accounts.
+- **Mobile Data / NAT64 Compatibility**: Added 464XLAT/NAT64 detection, automatic IPv6 NAT64 upgrade/fallback on rewritten `183 Session Progress` SDP/Contact headers, and cleaner IPv4/IPv6 media alignment on mobile data.
+- **AmarIP & Webvoice Offline Missed-Call CDR Sync**: Added `/api/mobile/login` fallback with browser headers, broader token/JSON/timestamp parsing, proxy-based URL resolution, a wider UTC+6-safe query window (`per_page=100`), quick retry on failed fetches, triggers on re-registration and Doze wakeups, and `[CDR]` diagnostic lines in the SIP log.
+- **Test & UI Fixes**: Resolved duplicate unit test overloads and fixed the Center Swipe chevron wave wrapping at phase 0.
+
 ## v2.1.6
 
 ### Highlights
