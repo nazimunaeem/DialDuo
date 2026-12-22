@@ -1,0 +1,892 @@
+package com.ipdial.ui.screens.messages
+
+import android.content.Intent
+import android.telephony.SmsManager
+import android.widget.Toast
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.Call
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.MarkEmailUnread
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.PersonAdd
+import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.SimCard
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SuggestionChip
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.ipdial.data.sms.SmsMessage
+import com.ipdial.data.sms.SmsRepository
+import com.ipdial.data.sms.SmsSegmentsCalculator
+import com.ipdial.data.sms.SmsSendResult
+import com.ipdial.service.sim.SimLine
+import com.ipdial.service.sms.DefaultSmsHelper
+import com.ipdial.ui.SipViewModel
+import com.ipdial.ui.components.ConfirmDeleteDialog
+import com.ipdial.ui.components.ContactAvatar
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+private val quickReplies = listOf("Ok", "On my way", "Call you later", "Thanks!")
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun MessageThreadScreen(
+    vm: SipViewModel,
+    initialThreadId: Long,
+    address: String,
+    initialDisplayName: String,
+    onBack: () -> Unit
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val contacts by vm.contacts.collectAsState()
+    val simLines by vm.simLines.collectAsState()
+    val refreshTrigger by SmsRepository.refreshTrigger.collectAsState()
+    val isDefaultSms = remember(refreshTrigger) { DefaultSmsHelper.isDefaultSmsApp(context) }
+
+    var threadId by remember(initialThreadId, address) { mutableLongStateOf(initialThreadId) }
+    var messages by remember { mutableStateOf<List<SmsMessage>>(emptyList()) }
+    var isLoading by remember { mutableStateOf(true) }
+    var isSending by remember { mutableStateOf(false) }
+
+    val draftKey = remember(address) { "draft_${address.trim()}" }
+    var draftText by remember(draftKey) { mutableStateOf(SmsRepository.loadDraft(context, draftKey)) }
+
+    var selectedSim by remember(simLines) {
+        val defaultSmsSubId = runCatching { SmsManager.getDefaultSmsSubscriptionId() }.getOrDefault(-1)
+        mutableStateOf(
+            simLines.firstOrNull { it.subscriptionId == defaultSmsSubId }
+                ?: simLines.firstOrNull()
+        )
+    }
+    var initializedSimFromThread by remember(initialThreadId) { mutableStateOf(false) }
+
+    var showSimPicker by remember { mutableStateOf(false) }
+    var showContactPicker by remember { mutableStateOf(false) }
+    var showOverflowMenu by remember { mutableStateOf(false) }
+    var showThreadSearch by remember { mutableStateOf(false) }
+    var threadSearchQuery by remember { mutableStateOf("") }
+    var showDeleteThreadConfirm by remember { mutableStateOf(false) }
+    var messagePendingDelete by remember { mutableStateOf<SmsMessage?>(null) }
+
+    val displayName = remember(contacts, address, initialDisplayName) {
+        val matched = contacts.firstOrNull { c ->
+            c.numbers.any { com.ipdial.data.sms.SmsAddressMatcher.matches(it, address) }
+        }
+        matched?.name?.takeIf { it.isNotBlank() } ?: initialDisplayName.ifBlank { address }
+    }
+    val contactPhotoUri = remember(contacts, address) {
+        contacts.firstOrNull { c ->
+            c.numbers.any { com.ipdial.data.sms.SmsAddressMatcher.matches(it, address) }
+        }?.photoUri
+    }
+    val isAlphanumericSender = remember(address) { address.any(Char::isLetter) }
+    val segmentInfo = remember(draftText) { SmsSegmentsCalculator.calculate(draftText) }
+    val listState = rememberLazyListState()
+
+    // Save draft automatically on exit
+    DisposableEffect(draftKey) {
+        onDispose {
+            SmsRepository.saveDraft(context, draftKey, draftText)
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        vm.refreshSimAccounts()
+    }
+
+    LaunchedEffect(threadId, address, refreshTrigger) {
+        if (threadId < 0L && address.isNotBlank()) {
+            threadId = SmsRepository.findThreadIdForAddress(context, address)
+        }
+        if (threadId >= 0L) {
+            val loaded = SmsRepository.loadMessages(context, threadId)
+            messages = loaded
+            if (!initializedSimFromThread && loaded.isNotEmpty() && simLines.isNotEmpty()) {
+                val lastSubId = loaded.lastOrNull { it.subscriptionId >= 0 }?.subscriptionId ?: -1
+                simLines.firstOrNull { it.subscriptionId == lastSubId }?.let {
+                    selectedSim = it
+                    initializedSimFromThread = true
+                }
+            }
+            if (loaded.any { !it.read && it.isIncoming } && DefaultSmsHelper.isDefaultSmsApp(context)) {
+                withContext(Dispatchers.IO) {
+                    SmsRepository.markThreadRead(context, threadId, true)
+                }
+            }
+        }
+        isLoading = false
+    }
+
+    val visibleMessages = remember(messages, threadSearchQuery) {
+        val q = threadSearchQuery.trim().lowercase()
+        if (q.isEmpty()) messages
+        else messages.filter { it.body.lowercase().contains(q) }
+    }
+
+    LaunchedEffect(visibleMessages.size) {
+        if (visibleMessages.isNotEmpty() && threadSearchQuery.isBlank()) {
+            listState.animateScrollToItem(visibleMessages.lastIndex)
+        }
+    }
+
+    val latestOtpInThread = remember(messages) {
+        messages.asReversed().firstOrNull { it.isIncoming && !it.otpCode.isNullOrBlank() }?.otpCode
+    }
+
+    fun sendCurrentDraft() {
+        val textToSend = draftText.trim()
+        if (textToSend.isEmpty() || isSending) return
+        val subId = selectedSim?.subscriptionId ?: -1
+        isSending = true
+        scope.launch {
+            val result = SmsRepository.sendSms(
+                context = context,
+                address = address,
+                body = textToSend,
+                subscriptionId = subId
+            )
+            isSending = false
+            when (result) {
+                is SmsSendResult.Sent -> {
+                    draftText = ""
+                    SmsRepository.saveDraft(context, draftKey, "")
+                    if (result.threadId >= 0L && threadId != result.threadId) {
+                        threadId = result.threadId
+                    }
+                    if (!isDefaultSms) {
+                        Toast.makeText(context, "SMS sent via ${selectedSim?.label ?: "SIM"}", Toast.LENGTH_SHORT).show()
+                    }
+                    SmsRepository.notifyChanged()
+                }
+                is SmsSendResult.Failed -> {
+                    Toast.makeText(context, result.reason, Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+    }
+
+    if (showSimPicker) {
+        SimSelectorBottomSheet(
+            simLines = simLines,
+            selectedSimId = selectedSim?.id,
+            onSelect = { selectedSim = it },
+            onDismiss = { showSimPicker = false }
+        )
+    }
+
+    if (showContactPicker) {
+        ContactAsTextPickerSheet(
+            contacts = contacts,
+            onContactFormatted = { formatted ->
+                draftText = if (draftText.isBlank()) formatted else "${draftText.trimEnd()}\n\n$formatted"
+            },
+            onDismiss = { showContactPicker = false }
+        )
+    }
+
+    if (showDeleteThreadConfirm) {
+        ConfirmDeleteDialog(
+            title = "Delete conversation?",
+            message = "Delete all messages with $displayName?",
+            confirmLabel = "Delete",
+            onConfirm = {
+                showDeleteThreadConfirm = false
+                scope.launch(Dispatchers.IO) {
+                    val ok = SmsRepository.deleteThread(context, threadId)
+                    withContext(Dispatchers.Main) {
+                        if (ok) onBack()
+                        else Toast.makeText(context, "Set DialDuo as Default SMS app to delete", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            },
+            onDismiss = { showDeleteThreadConfirm = false }
+        )
+    }
+
+    messagePendingDelete?.let { msg ->
+        ConfirmDeleteDialog(
+            title = "Delete message?",
+            message = "Remove this message from the conversation?",
+            confirmLabel = "Delete",
+            onConfirm = {
+                messagePendingDelete = null
+                scope.launch(Dispatchers.IO) {
+                    SmsRepository.deleteMessage(context, msg.id)
+                }
+            },
+            onDismiss = { messagePendingDelete = null }
+        )
+    }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                navigationIcon = {
+                    IconButton(
+                        onClick = onBack,
+                        modifier = Modifier.testTag("sms_thread_back_button")
+                    ) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                    }
+                },
+                title = {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        ContactAvatar(
+                            name = displayName,
+                            photoUri = contactPhotoUri,
+                            size = 36.dp
+                        )
+                        Column {
+                            Text(
+                                text = displayName,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            if (displayName != address) {
+                                Text(
+                                    text = address,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                },
+                actions = {
+                    if (!isAlphanumericSender && address.any(Char::isDigit)) {
+                        IconButton(
+                            onClick = { vm.makeCall(address) },
+                            modifier = Modifier.testTag("sms_thread_call_button")
+                        ) {
+                            Icon(Icons.Default.Call, contentDescription = "Call $displayName")
+                        }
+                    }
+                    Box {
+                        IconButton(onClick = { showOverflowMenu = true }) {
+                            Icon(Icons.Default.MoreVert, contentDescription = "More options")
+                        }
+                        DropdownMenu(
+                            expanded = showOverflowMenu,
+                            onDismissRequest = { showOverflowMenu = false }
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text("Search in chat") },
+                                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                                onClick = {
+                                    showOverflowMenu = false
+                                    showThreadSearch = !showThreadSearch
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Copy number / sender") },
+                                leadingIcon = { Icon(Icons.Default.ContentCopy, contentDescription = null) },
+                                onClick = {
+                                    showOverflowMenu = false
+                                    copyTextWithFeedback(context, "Phone", address, "Copied $address")
+                                }
+                            )
+                            if (isDefaultSms && threadId >= 0L) {
+                                DropdownMenuItem(
+                                    text = { Text("Mark as unread") },
+                                    leadingIcon = { Icon(Icons.Default.MarkEmailUnread, contentDescription = null) },
+                                    onClick = {
+                                        showOverflowMenu = false
+                                        scope.launch(Dispatchers.IO) {
+                                            SmsRepository.markThreadRead(context, threadId, false)
+                                            withContext(Dispatchers.Main) { onBack() }
+                                        }
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Delete conversation", color = MaterialTheme.colorScheme.error) },
+                                    leadingIcon = {
+                                        Icon(
+                                            Icons.Default.DeleteOutline,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.error
+                                        )
+                                    },
+                                    onClick = {
+                                        showOverflowMenu = false
+                                        showDeleteThreadConfirm = true
+                                    }
+                                )
+                            }
+                        }
+                    }
+                }
+            )
+        }
+    ) { padding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding)
+                .imePadding()
+                .navigationBarsPadding()
+        ) {
+            AnimatedVisibility(visible = showThreadSearch) {
+                OutlinedTextField(
+                    value = threadSearchQuery,
+                    onValueChange = { threadSearchQuery = it },
+                    placeholder = { Text("Search in this conversation") },
+                    leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                    trailingIcon = {
+                        IconButton(onClick = {
+                            threadSearchQuery = ""
+                            showThreadSearch = false
+                        }) {
+                            Icon(Icons.Default.Close, contentDescription = "Close search")
+                        }
+                    },
+                    singleLine = true,
+                    shape = RoundedCornerShape(24.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 6.dp)
+                )
+            }
+
+            // Sticky quick OTP banner at top when the thread has a recent OTP
+            if (latestOtpInThread != null) {
+                Surface(
+                    color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.6f),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Latest verification code",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onTertiaryContainer.copy(alpha = 0.85f)
+                            )
+                            Text(
+                                text = latestOtpInThread,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onTertiaryContainer
+                            )
+                        }
+                        OtpCopyChip(
+                            otpCode = latestOtpInThread,
+                            compact = true,
+                            onCopy = {
+                                copyTextWithFeedback(context, "OTP", latestOtpInThread, "OTP copied: $latestOtpInThread")
+                            }
+                        )
+                    }
+                }
+            }
+
+            // Message list
+            Box(modifier = Modifier.weight(1f)) {
+                when {
+                    isLoading -> {
+                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            CircularProgressIndicator()
+                        }
+                    }
+                    visibleMessages.isEmpty() -> {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(32.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = if (threadSearchQuery.isNotBlank()) {
+                                    "No messages match \"$threadSearchQuery\""
+                                } else {
+                                    "Start a conversation with $displayName using your selected SIM."
+                                },
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    else -> {
+                        LazyColumn(
+                            state = listState,
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxSize()
+                        ) {
+                            items(visibleMessages.size, key = { visibleMessages[it].id.takeIf { id -> id >= 0 } ?: it }) { index ->
+                                val msg = visibleMessages[index]
+                                val showDateHeader = index == 0 ||
+                                    !isSameDay(visibleMessages[index - 1].timestampMs, msg.timestampMs)
+                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    if (showDateHeader) {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(vertical = 4.dp),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Surface(
+                                                shape = RoundedCornerShape(12.dp),
+                                                color = MaterialTheme.colorScheme.surfaceContainerHighest
+                                            ) {
+                                                Text(
+                                                    text = formatSmsDateHeader(msg.timestampMs),
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                    MessageBubble(
+                                        message = msg,
+                                        simLines = simLines,
+                                        canDelete = isDefaultSms,
+                                        onCopyText = {
+                                            copyTextWithFeedback(context, "Message", msg.body, "Message copied")
+                                        },
+                                        onCopyOtp = { otp ->
+                                            copyTextWithFeedback(context, "OTP", otp, "OTP copied: $otp")
+                                        },
+                                        onShare = {
+                                            val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                                                type = "text/plain"
+                                                putExtra(Intent.EXTRA_TEXT, msg.body)
+                                            }
+                                            runCatching {
+                                                context.startActivity(Intent.createChooser(sendIntent, "Share message"))
+                                            }
+                                        },
+                                        onDelete = { messagePendingDelete = msg }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Quick replies (when composer empty)
+            AnimatedVisibility(visible = draftText.isEmpty() && !isAlphanumericSender) {
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 4.dp)
+                ) {
+                    items(quickReplies) { reply ->
+                        SuggestionChip(
+                            onClick = { draftText = reply },
+                            label = { Text(reply) },
+                            modifier = Modifier.heightIn(min = 48.dp)
+                        )
+                    }
+                }
+            }
+
+            // Composer Area with dedicated SIM selection button + Add contact as text button
+            Surface(
+                tonalElevation = 3.dp,
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    // Top utility strip: Dedicated SIM selector pill (SIM only, never SIP) + Contact-as-text + segment counter
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        val accent = simBadgeAccent(selectedSim?.slotIndex)
+                        val simText = selectedSim?.let { sim ->
+                            val slot = sim.slotIndex?.let { "SIM ${it + 1}" } ?: "SIM"
+                            if (sim.label.equals(slot, ignoreCase = true)) slot else "$slot · ${sim.label}"
+                        } ?: "Select SIM"
+                        Surface(
+                            onClick = {
+                                vm.refreshSimAccounts()
+                                showSimPicker = true
+                            },
+                            shape = RoundedCornerShape(16.dp),
+                            color = accent.copy(alpha = 0.14f),
+                            border = BorderStroke(1.dp, accent.copy(alpha = 0.45f)),
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("messages_sim_selector_button")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.SimCard,
+                                    contentDescription = "Choose SIM card",
+                                    tint = accent,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = simText,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = accent,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+
+                        Surface(
+                            onClick = { showContactPicker = true },
+                            shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.colorScheme.secondaryContainer,
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("messages_add_contact_button")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.PersonAdd,
+                                    contentDescription = "Insert contact as text",
+                                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = "Contact",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Medium,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+
+                        Spacer(Modifier.weight(1f))
+
+                        if (segmentInfo.charCount > 0) {
+                            Text(
+                                text = "${segmentInfo.remainingInSegment}/${segmentInfo.segments}${if (segmentInfo.isUnicode) " U" else ""}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1
+                            )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.Bottom,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedTextField(
+                            value = draftText,
+                            onValueChange = { draftText = it },
+                            placeholder = { Text("Text message") },
+                            maxLines = 5,
+                            keyboardOptions = KeyboardOptions(
+                                capitalization = KeyboardCapitalization.Sentences
+                            ),
+                            shape = RoundedCornerShape(24.dp),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedContainerColor = MaterialTheme.colorScheme.surface,
+                                unfocusedContainerColor = MaterialTheme.colorScheme.surface,
+                                unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("messages_composer_input")
+                        )
+
+                        Surface(
+                            onClick = { sendCurrentDraft() },
+                            enabled = draftText.isNotBlank() && !isSending,
+                            shape = CircleShape,
+                            color = if (draftText.isNotBlank()) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("messages_send_button")
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                if (isSending) {
+                                    CircularProgressIndicator(
+                                        strokeWidth = 2.dp,
+                                        color = MaterialTheme.colorScheme.onPrimary,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Filled.Send,
+                                        contentDescription = "Send SMS",
+                                        tint = if (draftText.isNotBlank()) {
+                                            MaterialTheme.colorScheme.onPrimary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun MessageBubble(
+    message: SmsMessage,
+    simLines: List<SimLine>,
+    canDelete: Boolean,
+    onCopyText: () -> Unit,
+    onCopyOtp: (String) -> Unit,
+    onShare: () -> Unit,
+    onDelete: () -> Unit
+) {
+    var menuExpanded by remember { mutableStateOf(false) }
+    val isIncoming = message.isIncoming
+    val simMatch = remember(message.subscriptionId, simLines) {
+        if (message.subscriptionId < 0) null
+        else simLines.firstOrNull { it.subscriptionId == message.subscriptionId }
+    }
+    val simLabel = simMatch?.let { it.slotIndex?.let { idx -> "SIM ${idx + 1}" } ?: it.label.take(8) }
+    val timeStr = remember(message.timestampMs) {
+        SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date(message.timestampMs))
+    }
+
+    val bubbleShape = RoundedCornerShape(
+        topStart = 18.dp,
+        topEnd = 18.dp,
+        bottomStart = if (isIncoming) 4.dp else 18.dp,
+        bottomEnd = if (isIncoming) 18.dp else 4.dp
+    )
+    val bubbleColor = when {
+        message.isFailed -> MaterialTheme.colorScheme.errorContainer
+        isIncoming -> MaterialTheme.colorScheme.surfaceContainerHigh
+        else -> MaterialTheme.colorScheme.primaryContainer
+    }
+    val textColor = when {
+        message.isFailed -> MaterialTheme.colorScheme.onErrorContainer
+        isIncoming -> MaterialTheme.colorScheme.onSurface
+        else -> MaterialTheme.colorScheme.onPrimaryContainer
+    }
+
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalAlignment = if (isIncoming) Alignment.Start else Alignment.End
+    ) {
+        Box {
+            Surface(
+                shape = bubbleShape,
+                color = bubbleColor,
+                modifier = Modifier
+                    .widthIn(max = 310.dp)
+                    .combinedClickable(
+                        onClick = {},
+                        onLongClick = { menuExpanded = true }
+                    )
+            ) {
+                Column(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    SelectionContainer {
+                        Text(
+                            text = message.body,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = textColor,
+                            lineHeight = 20.sp
+                        )
+                    }
+                    if (!message.otpCode.isNullOrBlank()) {
+                        OtpCopyChip(
+                            otpCode = message.otpCode,
+                            onCopy = { onCopyOtp(message.otpCode) }
+                        )
+                    }
+                }
+            }
+
+            DropdownMenu(
+                expanded = menuExpanded,
+                onDismissRequest = { menuExpanded = false }
+            ) {
+                DropdownMenuItem(
+                    text = { Text("Copy text") },
+                    leadingIcon = { Icon(Icons.Default.ContentCopy, contentDescription = null) },
+                    onClick = {
+                        menuExpanded = false
+                        onCopyText()
+                    }
+                )
+                if (!message.otpCode.isNullOrBlank()) {
+                    DropdownMenuItem(
+                        text = { Text("Copy OTP ${message.otpCode}") },
+                        leadingIcon = { Icon(Icons.Default.ContentCopy, contentDescription = null) },
+                        onClick = {
+                            menuExpanded = false
+                            onCopyOtp(message.otpCode)
+                        }
+                    )
+                }
+                DropdownMenuItem(
+                    text = { Text("Share") },
+                    leadingIcon = { Icon(Icons.Default.Share, contentDescription = null) },
+                    onClick = {
+                        menuExpanded = false
+                        onShare()
+                    }
+                )
+                if (canDelete && message.id >= 0L) {
+                    DropdownMenuItem(
+                        text = { Text("Delete message", color = MaterialTheme.colorScheme.error) },
+                        leadingIcon = {
+                            Icon(
+                                Icons.Default.DeleteOutline,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.error
+                            )
+                        },
+                        onClick = {
+                            menuExpanded = false
+                            onDelete()
+                        }
+                    )
+                }
+            }
+        }
+
+        Spacer(Modifier.height(2.dp))
+
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+            modifier = Modifier.padding(horizontal = 4.dp)
+        ) {
+            if (message.isFailed) {
+                Icon(
+                    imageVector = Icons.Default.ErrorOutline,
+                    contentDescription = "Failed",
+                    tint = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.size(12.dp)
+                )
+                Text(
+                    text = "Failed",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.error
+                )
+            } else if (message.isPending) {
+                Icon(
+                    imageVector = Icons.Default.Schedule,
+                    contentDescription = "Sending",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(12.dp)
+                )
+            }
+            if (simLabel != null) {
+                SimBadgeChip(label = simLabel, slotIndex = simMatch.slotIndex)
+            }
+            Text(
+                text = timeStr,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}

@@ -27,6 +27,7 @@ import androidx.compose.material.icons.filled.Contacts
 import androidx.compose.material.icons.filled.Dialpad
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.MoreHoriz
+import androidx.compose.material.icons.filled.Sms
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -73,6 +74,8 @@ fun FloatingPillNavBar(
     currentRoute: String,
     callSession: CallSession?,
     showFullIncomingScreen: Boolean,
+    messagesTabEnabled: Boolean = false,
+    unreadSmsCount: Int = 0,
     onOpenMenu: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -80,18 +83,24 @@ fun FloatingPillNavBar(
     val isMainScreen = currentRoute == NavDest.Home.route ||
             currentRoute == NavDest.Keypad.route ||
             currentRoute == NavDest.Contacts.route ||
+            currentRoute == NavDest.Messages.route ||
             currentRoute == NavDest.Balance.route
 
     if (!isMainScreen) return
 
-    val items = remember {
-        listOf(
-            PillNavItem("Recents", Icons.Default.Home, NavDest.Home.route),
-            PillNavItem("Keypad", Icons.Default.Dialpad, NavDest.Keypad.route),
-            PillNavItem("Contacts", Icons.Default.Contacts, NavDest.Contacts.route),
-            PillNavItem("Balance", Icons.Default.AccountBalanceWallet, NavDest.Balance.route)
-        )
+    val items = remember(messagesTabEnabled) {
+        buildList {
+            add(PillNavItem("Recents", Icons.Default.Home, NavDest.Home.route))
+            add(PillNavItem("Keypad", Icons.Default.Dialpad, NavDest.Keypad.route))
+            add(PillNavItem("Contacts", Icons.Default.Contacts, NavDest.Contacts.route))
+            if (messagesTabEnabled) {
+                add(PillNavItem("Messages", Icons.Default.Sms, NavDest.Messages.route))
+            }
+            add(PillNavItem("Balance", Icons.Default.AccountBalanceWallet, NavDest.Balance.route))
+        }
     }
+    val tabCount = items.size
+    val maxIndex = (tabCount - 1).coerceAtLeast(1).toFloat()
 
     val glassMode = LocalGlassMode.current
     val isGlass = glassMode != GlassMode.None
@@ -121,13 +130,14 @@ fun FloatingPillNavBar(
 
     // Continuous page position for sliding animations
     val scrollPosition = if (isMainScreen) {
-        (pagerState.currentPage + pagerState.currentPageOffsetFraction).coerceIn(0f, 3f)
+        (pagerState.currentPage + pagerState.currentPageOffsetFraction).coerceIn(0f, maxIndex)
     } else {
         when (currentRoute) {
             NavDest.Home.route -> 0f
             NavDest.Keypad.route -> 1f
             NavDest.Contacts.route -> 2f
-            NavDest.Balance.route -> 3f
+            NavDest.Messages.route -> if (messagesTabEnabled) 3f else 0f
+            NavDest.Balance.route -> maxIndex
             else -> 0f
         }
     }
@@ -143,7 +153,7 @@ fun FloatingPillNavBar(
         // 1. Compact Main Navigation Pill with Sliding Background Indicator
         Box(
             modifier = Modifier
-                .width(216.dp)
+                .width(if (messagesTabEnabled) 262.dp else 216.dp)
                 .height(50.dp)
         ) {
             if (isGlass) {
@@ -185,7 +195,7 @@ fun FloatingPillNavBar(
                     .fillMaxSize()
                     .padding(4.dp)
             ) {
-                val tabWidth = maxWidth / 4f
+                val tabWidth = maxWidth / tabCount.toFloat()
 
                 // Sliding Indicator Capsule
                 Box(
@@ -290,12 +300,24 @@ fun FloatingPillNavBar(
                                 },
                             contentAlignment = Alignment.Center
                         ) {
-                            Icon(
-                                imageVector = item.icon,
-                                contentDescription = item.title,
-                                tint = contentColor,
-                                modifier = Modifier.size(iconSize)
-                            )
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = item.icon,
+                                    contentDescription = item.title,
+                                    tint = contentColor,
+                                    modifier = Modifier.size(iconSize)
+                                )
+                                if (item.route == NavDest.Messages.route && unreadSmsCount > 0) {
+                                    Box(
+                                        modifier = Modifier
+                                            .align(Alignment.TopEnd)
+                                            .offset(x = 5.dp, y = (-3).dp)
+                                            .size(8.dp)
+                                            .clip(CircleShape)
+                                            .background(MaterialTheme.colorScheme.error)
+                                    )
+                                }
+                            }
                         }
                     }
                 }

@@ -85,6 +85,7 @@ class AccountRepository(private val context: Context) {
     private val autoRecordKey = booleanPreferencesKey("auto_record_enabled")
     private val recordingAnnouncementKey = booleanPreferencesKey("recording_announcement_enabled")
     private val offlineMissedCallAlertsKey = booleanPreferencesKey("offline_missed_call_alerts")
+    private val messagesTabEnabledKey = booleanPreferencesKey("messages_tab_enabled")
     private val globalNoiseCancellationKey = booleanPreferencesKey("global_noise_cancellation")
     private val globalEcEnabledKey = booleanPreferencesKey("global_ec_enabled")
     private val globalNsEnabledKey = booleanPreferencesKey("global_ns_enabled")
@@ -298,6 +299,7 @@ class AccountRepository(private val context: Context) {
     val autoRecordEnabled: Flow<Boolean> = context.dataStore.data.map { it[autoRecordKey] ?: false }
     val recordingAnnouncementEnabled: Flow<Boolean> = context.dataStore.data.map { it[recordingAnnouncementKey] ?: true }
     val offlineMissedCallAlerts: Flow<Boolean> = context.dataStore.data.map { it[offlineMissedCallAlertsKey] ?: true }
+    val messagesTabEnabled: Flow<Boolean> = context.dataStore.data.map { it[messagesTabEnabledKey] ?: false }
 
     val recordingCounter: Flow<Int> = context.dataStore.data.map { it[recordingCounterKey] ?: 0 }
     val batteryNoticeShown: Flow<Boolean> = context.dataStore.data.map { it[batteryNoticeShownKey] ?: false }
@@ -881,6 +883,7 @@ class AccountRepository(private val context: Context) {
     suspend fun setAutoRecordEnabled(enabled: Boolean) = context.dataStore.edit { it[autoRecordKey] = enabled }
     suspend fun setRecordingAnnouncementEnabled(enabled: Boolean) = context.dataStore.edit { it[recordingAnnouncementKey] = enabled }
     suspend fun setOfflineMissedCallAlerts(enabled: Boolean) = context.dataStore.edit { it[offlineMissedCallAlertsKey] = enabled }
+    suspend fun setMessagesTabEnabled(enabled: Boolean) = context.dataStore.edit { it[messagesTabEnabledKey] = enabled }
     suspend fun setGlobalNoiseCancellation(enabled: Boolean) = context.dataStore.edit { it[globalNoiseCancellationKey] = enabled }
     suspend fun setGlobalEcEnabled(enabled: Boolean) = context.dataStore.edit { it[globalEcEnabledKey] = enabled }
     suspend fun setGlobalNsEnabled(enabled: Boolean) = context.dataStore.edit { it[globalNsEnabledKey] = enabled }
@@ -1034,6 +1037,7 @@ class AccountRepository(private val context: Context) {
             addProperty("autoRecordEnabled", prefs[autoRecordKey] ?: false)
             addProperty("recordingAnnouncementEnabled", prefs[recordingAnnouncementKey] ?: true)
             addProperty("offlineMissedCallAlerts", prefs[offlineMissedCallAlertsKey] ?: true)
+            addProperty("messagesTabEnabled", prefs[messagesTabEnabledKey] ?: false)
             addProperty("globalNoiseCancellation", prefs[globalNoiseCancellationKey] ?: true)
             addProperty("globalEcEnabled", prefs[globalEcEnabledKey] ?: true)
             addProperty("globalNsEnabled", prefs[globalNsEnabledKey] ?: true)
@@ -1112,6 +1116,7 @@ class AccountRepository(private val context: Context) {
             if (json.has("autoRecordEnabled")) prefs[autoRecordKey] = bool("autoRecordEnabled", false)
             if (json.has("recordingAnnouncementEnabled")) prefs[recordingAnnouncementKey] = bool("recordingAnnouncementEnabled", true)
             if (json.has("offlineMissedCallAlerts")) prefs[offlineMissedCallAlertsKey] = bool("offlineMissedCallAlerts", true)
+            if (json.has("messagesTabEnabled")) prefs[messagesTabEnabledKey] = bool("messagesTabEnabled", false)
             if (json.has("globalNoiseCancellation")) prefs[globalNoiseCancellationKey] = bool("globalNoiseCancellation", true)
             if (json.has("globalEcEnabled")) prefs[globalEcEnabledKey] = bool("globalEcEnabled", true)
             if (json.has("globalNsEnabled")) prefs[globalNsEnabledKey] = bool("globalNsEnabled", true)

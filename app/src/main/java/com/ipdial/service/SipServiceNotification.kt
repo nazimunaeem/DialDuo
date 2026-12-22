@@ -40,6 +40,7 @@ const val NOTIF_CHANNEL_CALL = "incoming_call_v5"
 const val NOTIF_CHANNEL_CALL_SILENT = "incoming_call_silent_v1"
 const val NOTIF_CHANNEL_ONGOING_CALL = "ongoing_call_panel_v1"
 const val NOTIF_CHANNEL_MISSED = "missed_calls_v1"
+const val NOTIF_CHANNEL_SMS = "sms_messages_v1"
 const val NOTIF_ID_SERVICE = 1001
 const val NOTIF_ID_INCOMING = 1002
 const val NOTIF_ID_MISSED = 1003
@@ -114,6 +115,15 @@ fun createNotificationChannels(context: Context, force: Boolean = false) {
             description = "Missed VoIP call alerts"
             lockscreenVisibility = Notification.VISIBILITY_PUBLIC
             setShowBadge(true)
+        }
+    )
+
+    nm.createNotificationChannel(
+        NotificationChannel(NOTIF_CHANNEL_SMS, "Messages (SMS)", NotificationManager.IMPORTANCE_HIGH).apply {
+            description = "Incoming SMS messages and one-tap OTP copy alerts"
+            lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+            setShowBadge(true)
+            enableVibration(true)
         }
     )
 

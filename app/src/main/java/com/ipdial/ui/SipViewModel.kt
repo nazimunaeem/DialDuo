@@ -989,6 +989,9 @@ class SipViewModel @JvmOverloads constructor(
     val offlineMissedCallAlerts: StateFlow<Boolean> = repo.offlineMissedCallAlerts
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), true)
 
+    val messagesTabEnabled: StateFlow<Boolean> = repo.messagesTabEnabled
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
+
     val globalNoiseCancellation: StateFlow<Boolean> = repo.globalNoiseCancellation
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), true)
 
@@ -1065,6 +1068,11 @@ class SipViewModel @JvmOverloads constructor(
                     force = true
                 )
             }
+        }
+    }
+    fun setMessagesTabEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            repo.setMessagesTabEnabled(enabled)
         }
     }
     fun setGlobalNoiseCancellation(context: Context, enabled: Boolean) = viewModelScope.launch { repo.setGlobalNoiseCancellation(enabled) }

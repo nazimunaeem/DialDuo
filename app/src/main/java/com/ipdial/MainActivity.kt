@@ -68,6 +68,7 @@ import androidx.compose.material.icons.filled.PrivacyTip
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SimCard
+import androidx.compose.material.icons.filled.Sms
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.filled.Widgets
 import androidx.compose.material3.AlertDialog
@@ -756,6 +757,24 @@ class MainActivity : ComponentActivity() {
                 requestTabNavigation(NavDest.Home.route)
             } else if (i.action == WidgetContract.ACTION_WIDGET_OPEN_SCHEDULER) {
                 requestTabNavigation(NavDest.CallScheduler.route())
+            } else if (i.action == com.ipdial.service.sms.SmsNotificationHelper.ACTION_OPEN_SMS_THREAD) {
+                val threadId = i.getLongExtra(com.ipdial.service.sms.SmsNotificationHelper.EXTRA_THREAD_ID, -1L)
+                val addr = i.getStringExtra(com.ipdial.service.sms.SmsNotificationHelper.EXTRA_ADDRESS).orEmpty()
+                val name = i.getStringExtra(com.ipdial.service.sms.SmsNotificationHelper.EXTRA_DISPLAY_NAME).orEmpty()
+                if (addr.isNotBlank()) {
+                    requestTabNavigation(NavDest.MessageThread.route(threadId, addr, name))
+                } else {
+                    requestTabNavigation(NavDest.Messages.route)
+                }
+            } else if ((i.action == Intent.ACTION_SENDTO || i.action == Intent.ACTION_VIEW || i.action == Intent.ACTION_SEND) &&
+                i.data?.scheme in setOf("sms", "smsto", "mms", "mmsto")
+            ) {
+                val target = i.data?.schemeSpecificPart?.substringBefore('?')?.trim().orEmpty()
+                if (target.isNotBlank()) {
+                    requestTabNavigation(NavDest.MessageThread.route(-1L, target, target))
+                } else {
+                    requestTabNavigation(NavDest.Messages.route)
+                }
             }
         }
     }
@@ -839,6 +858,15 @@ sealed class NavDest(val route: String, val label: String, val icon: ImageVector
     object Home    : NavDest("home",    "Home",     Icons.Default.Home)
     object Keypad  : NavDest("keypad",  "Keypad",   Icons.Default.Dialpad)
     object Contacts: NavDest("contacts","Contacts", Icons.Default.Contacts)
+    object Messages: NavDest("messages","Messages", Icons.Default.Sms)
+    object MessageThread : NavDest(
+        "message_thread?threadId={threadId}&address={address}&displayName={displayName}",
+        "Message",
+        Icons.Default.Sms
+    ) {
+        fun route(threadId: Long = -1L, address: String = "", displayName: String = ""): String =
+            "message_thread?threadId=$threadId&address=${android.net.Uri.encode(address)}&displayName=${android.net.Uri.encode(displayName)}"
+    }
     object Balance : NavDest("balance", "Balance",  Icons.Default.AccountBalanceWallet)
     object Settings: NavDest("settings","Settings", Icons.Default.Settings)
     object Accounts: NavDest("accounts","Accounts", Icons.Default.AccountBalance)
@@ -913,7 +941,15 @@ fun IPDialApp(
     val navBackStack by navController.currentBackStackEntryAsState()
     val currentRoute = navBackStack?.destination?.route ?: NavDest.Home.route
 
-    val pagerState = rememberPagerState(pageCount = { 4 })
+    val messagesTabEnabled by vm.messagesTabEnabled.collectAsState()
+    val unreadSmsCount by com.ipdial.data.sms.SmsRepository.unreadCount.collectAsState()
+    val pagerPageCount = if (messagesTabEnabled) 5 else 4
+    val pagerState = rememberPagerState(pageCount = { pagerPageCount })
+    LaunchedEffect(messagesTabEnabled) {
+        if (!messagesTabEnabled && pagerState.currentPage >= 4) {
+            pagerState.scrollToPage(3)
+        }
+    }
 
     // Pager tab state is managed directly by swipe, FloatingPillNavBar, IPDialTopBar,
     // and explicit tab-navigation triggers below so popping back from sub-screens
@@ -988,12 +1024,14 @@ fun IPDialApp(
         val isPagerTab = targetRoute == NavDest.Home.route ||
             targetRoute == NavDest.Keypad.route ||
             targetRoute == NavDest.Contacts.route ||
+            (targetRoute == NavDest.Messages.route && messagesTabEnabled) ||
             targetRoute == NavDest.Balance.route
         if (isPagerTab) {
             val targetPage = when (targetRoute) {
                 NavDest.Keypad.route -> 1
                 NavDest.Contacts.route -> 2
-                NavDest.Balance.route -> 3
+                NavDest.Messages.route -> 3
+                NavDest.Balance.route -> if (messagesTabEnabled) 4 else 3
                 else -> 0
             }
             if (currentRoute != targetRoute) {
@@ -1133,6 +1171,8 @@ fun IPDialApp(
                 callSession = callSession,
                 activeScheduledAlert = activeScheduledAlert,
                 showFullIncomingScreen = showFullIncomingScreen,
+                messagesTabEnabled = messagesTabEnabled,
+                unreadSmsCount = unreadSmsCount,
                 isMenuOpen = showMenuBottomSheet,
                 onOpenMenu = { showMenuBottomSheet = true }
             )
@@ -1259,6 +1299,8 @@ fun AppScaffold(
     callSession: CallSession?,
     activeScheduledAlert: ScheduledCall?,
     showFullIncomingScreen: Boolean,
+    messagesTabEnabled: Boolean = false,
+    unreadSmsCount: Int = 0,
     isMenuOpen: Boolean = false,
     onOpenMenu: () -> Unit
 ) {
@@ -1275,6 +1317,7 @@ fun AppScaffold(
             pagerState = pagerState,
             innerPadding = PaddingValues(0.dp),
             activeScheduledAlert = activeScheduledAlert,
+            messagesTabEnabled = messagesTabEnabled,
             onOpenMenu = onOpenMenu
         )
 
@@ -1285,6 +1328,8 @@ fun AppScaffold(
                 currentRoute = currentRoute,
                 callSession = callSession,
                 showFullIncomingScreen = showFullIncomingScreen,
+                messagesTabEnabled = messagesTabEnabled,
+                unreadSmsCount = unreadSmsCount,
                 onOpenMenu = onOpenMenu,
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
@@ -1308,6 +1353,7 @@ fun AppMainContent(
     pagerState: PagerState,
     innerPadding: PaddingValues,
     activeScheduledAlert: ScheduledCall?,
+    messagesTabEnabled: Boolean = false,
     onOpenMenu: () -> Unit
 ) {
     Box(modifier = Modifier.fillMaxSize()) {
@@ -1322,7 +1368,7 @@ fun AppMainContent(
         } else {
             // Keep AppNavHost permanently mounted so History/Dialpad/Contacts state
             // is never destroyed while a call overlay is shown.
-            AppNavHost(vm, navController, pagerState, innerPadding, onOpenMenu)
+            AppNavHost(vm, navController, pagerState, innerPadding, messagesTabEnabled, onOpenMenu)
         }
     }
 }
@@ -1332,6 +1378,7 @@ fun MainPagerScreen(
     vm: SipViewModel,
     navController: androidx.navigation.NavHostController,
     pagerState: PagerState,
+    messagesTabEnabled: Boolean = false,
     onOpenMenu: () -> Unit
 ) {
     val accounts by vm.accounts.collectAsState()
@@ -1344,7 +1391,7 @@ fun MainPagerScreen(
             onAddAccount = { navController.navigate(NavDest.Accounts.route) },
             onBalanceClick = {
                 coroutineScope.launch {
-                    pagerState.animateScrollToPage(3)
+                    pagerState.animateScrollToPage(if (messagesTabEnabled) 4 else 3)
                 }
             },
             onReverifySim = { operatorId, msisdn ->
@@ -1426,7 +1473,24 @@ fun MainPagerScreen(
                         )
                     }
                 )
-                3 -> BalanceScreen(
+                3 -> if (messagesTabEnabled) {
+                    com.ipdial.ui.screens.messages.MessagesListScreen(
+                        vm = vm,
+                        onOpenThread = { threadId, address, displayName ->
+                            navController.navigate(
+                                NavDest.MessageThread.route(threadId, address, displayName)
+                            )
+                        }
+                    )
+                } else {
+                    BalanceScreen(
+                        vm = vm,
+                        onOpenOperatorLogin = { operatorId, msisdn ->
+                            navController.navigate(NavDest.OperatorLogin.route(operatorId, msisdn))
+                        }
+                    )
+                }
+                4 -> BalanceScreen(
                     vm = vm,
                     onOpenOperatorLogin = { operatorId, msisdn ->
                         navController.navigate(NavDest.OperatorLogin.route(operatorId, msisdn))
@@ -1443,6 +1507,7 @@ fun AppNavHost(
     navController: androidx.navigation.NavHostController,
     pagerState: PagerState,
     innerPadding: PaddingValues,
+    messagesTabEnabled: Boolean = false,
     onOpenMenu: () -> Unit
 ) {
     val coroutineScope = rememberCoroutineScope()
@@ -1454,16 +1519,38 @@ fun AppNavHost(
             .padding(innerPadding)
     ) {
         composable(NavDest.Home.route) { 
-            MainPagerScreen(vm, navController, pagerState, onOpenMenu)
+            MainPagerScreen(vm, navController, pagerState, messagesTabEnabled, onOpenMenu)
         }
         composable(NavDest.Keypad.route) { 
-            MainPagerScreen(vm, navController, pagerState, onOpenMenu)
+            MainPagerScreen(vm, navController, pagerState, messagesTabEnabled, onOpenMenu)
         }
         composable(NavDest.Contacts.route) { 
-            MainPagerScreen(vm, navController, pagerState, onOpenMenu)
+            MainPagerScreen(vm, navController, pagerState, messagesTabEnabled, onOpenMenu)
+        }
+        composable(NavDest.Messages.route) {
+            MainPagerScreen(vm, navController, pagerState, messagesTabEnabled, onOpenMenu)
         }
         composable(NavDest.Balance.route) {
-            MainPagerScreen(vm, navController, pagerState, onOpenMenu)
+            MainPagerScreen(vm, navController, pagerState, messagesTabEnabled, onOpenMenu)
+        }
+        composable(
+            route = NavDest.MessageThread.route,
+            arguments = listOf(
+                navArgument("threadId") { type = NavType.LongType; defaultValue = -1L },
+                navArgument("address") { type = NavType.StringType; defaultValue = "" },
+                navArgument("displayName") { type = NavType.StringType; defaultValue = "" }
+            )
+        ) { backStackEntry ->
+            val threadId = backStackEntry.arguments?.getLong("threadId") ?: -1L
+            val address = android.net.Uri.decode(backStackEntry.arguments?.getString("address").orEmpty())
+            val displayName = android.net.Uri.decode(backStackEntry.arguments?.getString("displayName").orEmpty())
+            com.ipdial.ui.screens.messages.MessageThreadScreen(
+                vm = vm,
+                initialThreadId = threadId,
+                address = address,
+                initialDisplayName = displayName,
+                onBack = { navController.popBackStack() }
+            )
         }
         composable(NavDest.Settings.route) { 
             SettingsScreen(

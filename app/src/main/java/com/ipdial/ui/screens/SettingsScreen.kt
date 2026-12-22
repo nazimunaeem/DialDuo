@@ -89,6 +89,10 @@ fun SettingsScreen(
     var isDefaultDialer by remember {
         mutableStateOf(com.ipdial.service.sim.DefaultDialerHelper.isDefaultDialer(context))
     }
+    var isDefaultSms by remember {
+        mutableStateOf(com.ipdial.service.sms.DefaultSmsHelper.isDefaultSmsApp(context))
+    }
+    val messagesTabEnabled by vm.messagesTabEnabled.collectAsState()
     var canUseFullScreenIntent by remember {
         mutableStateOf(com.ipdial.service.IncomingCallPresentationHelper.canUseFullScreenIntent(context))
     }
@@ -108,11 +112,30 @@ fun SettingsScreen(
         canUseFullScreenIntent = com.ipdial.service.IncomingCallPresentationHelper.canUseFullScreenIntent(context)
         vm.refreshSimAccounts()
     }
+    val smsPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) {
+        com.ipdial.data.sms.SmsRepository.notifyChanged()
+    }
+    val defaultSmsLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) {
+        isDefaultSms = com.ipdial.service.sms.DefaultSmsHelper.isDefaultSmsApp(context)
+        if (!isDefaultSms) {
+            val missing = com.ipdial.service.sms.DefaultSmsHelper.missingRuntimePermissions(context)
+            if (missing.isNotEmpty()) {
+                smsPermissionLauncher.launch(missing.toTypedArray())
+            }
+        } else {
+            com.ipdial.data.sms.SmsRepository.notifyChanged()
+        }
+    }
     val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
         val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
             if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
                 isDefaultDialer = com.ipdial.service.sim.DefaultDialerHelper.isDefaultDialer(context)
+                isDefaultSms = com.ipdial.service.sms.DefaultSmsHelper.isDefaultSmsApp(context)
                 canUseFullScreenIntent = com.ipdial.service.IncomingCallPresentationHelper.canUseFullScreenIntent(context)
                 val pm = context.getSystemService(android.content.Context.POWER_SERVICE) as? android.os.PowerManager
                 isBatteryUnrestricted = try {
@@ -507,6 +530,75 @@ fun SettingsScreen(
                         }
                     }
                 )
+            }
+
+            item {
+                val requestDefaultSms = {
+                    val intent = com.ipdial.service.sms.DefaultSmsHelper.createRequestDefaultSmsIntent(context)
+                    if (intent != null) {
+                        try {
+                            defaultSmsLauncher.launch(intent)
+                        } catch (_: Exception) {
+                            android.widget.Toast.makeText(
+                                context,
+                                "Could not open Default SMS App settings",
+                                android.widget.Toast.LENGTH_SHORT
+                            ).show()
+                        }
+                    } else if (!isDefaultSms) {
+                        val missing = com.ipdial.service.sms.DefaultSmsHelper.missingRuntimePermissions(context)
+                        if (missing.isNotEmpty()) {
+                            smsPermissionLauncher.launch(missing.toTypedArray())
+                        }
+                    }
+                }
+                val handleToggle: (Boolean) -> Unit = { enabled ->
+                    vm.setMessagesTabEnabled(enabled)
+                    if (com.ipdial.service.sms.DefaultSmsHelper.shouldPromptDefaultSmsOnToggle(enabled, isDefaultSms)) {
+                        requestDefaultSms()
+                    }
+                }
+                SettingsRow(
+                    icon = Icons.Default.Sms,
+                    title = "Messages Tab",
+                    subtitle = when {
+                        !messagesTabEnabled -> "Hidden — turn on to add SIM SMS tab & OTP copy"
+                        isDefaultSms -> "Shown — DialDuo is your Default SMS App"
+                        else -> "Shown — tap below to set DialDuo as Default SMS"
+                    },
+                    trailing = {
+                        Switch(
+                            checked = messagesTabEnabled,
+                            onCheckedChange = handleToggle,
+                            modifier = Modifier.testTag("settings_messages_tab_toggle")
+                        )
+                    },
+                    onClick = { handleToggle(!messagesTabEnabled) }
+                )
+            }
+
+            if (messagesTabEnabled && !isDefaultSms) {
+                item {
+                    SettingsRow(
+                        icon = Icons.Default.MarkChatUnread,
+                        title = "Set Default SMS App",
+                        subtitle = "Required to receive SMS, send replies & get OTP alerts",
+                        onClick = {
+                            val intent = com.ipdial.service.sms.DefaultSmsHelper.createRequestDefaultSmsIntent(context)
+                            if (intent != null) {
+                                try {
+                                    defaultSmsLauncher.launch(intent)
+                                } catch (_: Exception) {
+                                    android.widget.Toast.makeText(
+                                        context,
+                                        "Could not open Default SMS App settings",
+                                        android.widget.Toast.LENGTH_SHORT
+                                    ).show()
+                                }
+                            }
+                        }
+                    )
+                }
             }
 
             // ── Dialpad ──
