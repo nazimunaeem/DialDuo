@@ -532,6 +532,10 @@ object SipEngine {
     private var isManagingTransports: Boolean = false
     @Volatile
     private var transportManageGraceUntilMs: Long = 0L
+    @Volatile
+    private var isRecyclingEndpoint: Boolean = false
+    @Volatile
+    private var lastEndpointRecycleMs: Long = 0L
 
     internal fun getNativeErrorText(errCode: Int): String {
         if (errCode == 0) return ""
@@ -1273,7 +1277,11 @@ object SipEngine {
         }
     }
 
-    private fun addAccountOnPjsipThread(account: SipAccount, forceRecreate: Boolean = false): Boolean {
+    private fun addAccountOnPjsipThread(
+        account: SipAccount,
+        forceRecreate: Boolean = false,
+        allowEndpointRecycle: Boolean = true
+    ): Boolean {
         registerCurrentThreadEx()
         logEx("addAccount: id=${account.id} user=${account.username} passLen=${account.password.length} forceRecreate=$forceRecreate")
         if (endpoint == null) {
@@ -1425,8 +1433,57 @@ object SipEngine {
                 forceNat64Ipv6 = forceNat64Ipv6
             )
 
-            var usingIpv6Transport = false
-            var enableMediaIpv6 = false
+            transportManager.clearLastError()
+            transportManager.createTransport(ep, account.transport, ::log, ipv6 = preferIpv6)
+            var chosenTpId = transportManager.getTransportId(account.transport, ipv6 = preferIpv6)
+            var sawTooManyTransports = transportManager.lastCreateErrorWasTooMany
+            if (chosenTpId == -1 && preferIpv6) {
+                transportManager.clearLastError()
+                transportManager.createTransport(ep, account.transport, ::log, ipv6 = false)
+                chosenTpId = transportManager.getTransportId(account.transport, ipv6 = false)
+                sawTooManyTransports = sawTooManyTransports || transportManager.lastCreateErrorWasTooMany
+            }
+
+            if (chosenTpId == -1) {
+                val ctx = appContext
+                if (allowEndpointRecycle && sawTooManyTransports && ctx != null && !hasActiveCalls()) {
+                    val otherConfigs = accountConfigs.values
+                        .filter { it.isEnabled && it.id != account.id }
+                        .toList()
+                    log(
+                        "addAccount: PJ_ETOOMANY (70010) for ${account.id} — recycling PJSIP endpoint to reclaim leaked transport slots",
+                        true
+                    )
+                    if (recycleEndpointOnPjsipThread(ctx, reason = "addAccount_PJ_ETOOMANY")) {
+                        val addedTarget = addAccountOnPjsipThread(
+                            account = account,
+                            forceRecreate = true,
+                            allowEndpointRecycle = false
+                        )
+                        otherConfigs.forEach { other ->
+                            runCatching {
+                                addAccountOnPjsipThread(
+                                    account = other,
+                                    forceRecreate = true,
+                                    allowEndpointRecycle = false
+                                )
+                            }
+                        }
+                        return addedTarget
+                    }
+                }
+                log(
+                    "addAccount aborted: no usable ${account.transport} transport for ${account.id} (tooMany=$sawTooManyTransports)",
+                    true
+                )
+                _registrationEvents.tryEmit(
+                    RegistrationEvent(account.id, RegStatus.ERROR, 0, "SIP transport unavailable — retrying")
+                )
+                return false
+            }
+
+            val usingIpv6Transport = chosenTpId == transportManager.getTransportId(account.transport, ipv6 = true)
+            val enableMediaIpv6 = SipRegistrationPolicy.shouldEnableMediaIpv6(usingIpv6Transport)
             var usedNat64Proxy = false
             val natPolicy = SipRegistrationPolicy.resolveAccountNatRewritePolicy(
                 isNat64OrClatNetwork = isNat64OrClatNetwork
@@ -1456,20 +1513,7 @@ object SipEngine {
                 val authUser = account.authUsername?.trim()?.ifBlank { cleanUsername } ?: cleanUsername
                 val cred = AuthCredInfo("digest", "*", authUser, 0, account.password)
                 sipConfig.authCreds.add(cred)
-
-                transportManager.createTransport(ep, account.transport, ::log, ipv6 = preferIpv6)
-                var chosenTpId = transportManager.getTransportId(account.transport, ipv6 = preferIpv6)
-                if (chosenTpId == -1 && preferIpv6) {
-                    transportManager.createTransport(ep, account.transport, ::log, ipv6 = false)
-                    chosenTpId = transportManager.getTransportId(account.transport, ipv6 = false)
-                }
-                if (chosenTpId != -1) {
-                    sipConfig.transportId = chosenTpId
-                }
-
-                usingIpv6Transport = chosenTpId != -1 &&
-                    chosenTpId == transportManager.getTransportId(account.transport, ipv6 = true)
-                enableMediaIpv6 = SipRegistrationPolicy.shouldEnableMediaIpv6(usingIpv6Transport)
+                sipConfig.transportId = chosenTpId
 
                 if (cleanProxy.isNotBlank()) {
                     val hasTransportParam = cleanProxy.contains("transport=", ignoreCase = true)
@@ -1698,6 +1742,54 @@ object SipEngine {
         }
     }
 
+    private fun recycleEndpointOnPjsipThread(context: Context, reason: String): Boolean {
+        if (isRecyclingEndpoint || hasActiveCalls()) return false
+        val now = System.currentTimeMillis()
+        if (lastEndpointRecycleMs > 0L && (now - lastEndpointRecycleMs) < 10_000L && endpoint != null) {
+            log("recycleEndpoint ($reason): skipped (cooldown active)", false)
+            return false
+        }
+        isRecyclingEndpoint = true
+        lastEndpointRecycleMs = now
+        val prevManaging = isManagingTransports
+        isManagingTransports = true
+        try {
+            log("Recycling PJSIP endpoint ($reason) to free transport pool", false)
+            var epToDestroy: Endpoint? = null
+            var writerToDelete: LogWriter? = null
+            synchronized(pjsipLock) {
+                accountMap.values.forEach { deleteAccountNative(it) }
+                accountMap.clear()
+                accountUsingIpv6.clear()
+                accountNat64Prefix.clear()
+                lastCodecConfigSignature = null
+                stopAnnouncementPlayerLocked()
+                transportManager.resetIds()
+                epToDestroy = endpoint
+                endpoint = null
+                writerToDelete = logWriter
+                logWriter = null
+            }
+            epToDestroy?.let { ep ->
+                runCatching { ep.libDestroy() }
+                runCatching { ep.delete() }
+            }
+            writerToDelete?.let { w -> runCatching { w.delete() } }
+
+            doInitLocked(context, ++initCallCount)
+            val ok = endpoint != null
+            log("PJSIP endpoint recycle complete ($reason, ok=$ok)", !ok)
+            return ok
+        } catch (e: Throwable) {
+            log("recycleEndpoint ($reason) failed: ${e.message}", true)
+            return endpoint != null
+        } finally {
+            isRecyclingEndpoint = false
+            transportManageGraceUntilMs = System.currentTimeMillis() + 2_000L
+            isManagingTransports = prevManaging
+        }
+    }
+
     private fun reconnectOnNetworkChangeOnThread(
         network: Network?,
         context: Context,
@@ -1712,6 +1804,8 @@ object SipEngine {
 
         val savedConfigs = accountConfigs.values
             .filter { it.isEnabled && it.id !in skipAccountIds }
+            .toList()
+        val neededSlots = savedConfigs.map { it.transport }.distinct().size.coerceAtLeast(1)
         isManagingTransports = true
         val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
         val currentDefault = try { cm?.activeNetwork } catch (_: Throwable) { null }
@@ -1729,17 +1823,39 @@ object SipEngine {
         }
 
         try {
-            accountMap.keys.toList().forEach { accId ->
-                removeAccountOnPjsipThread(accId)
+            val nativeCount = transportManager.getNativeTransportCount(ep)
+            val shouldRecycle = !hasActiveCalls() &&
+                SipTransportManager.shouldRecycleEndpointForTransportPool(
+                    nativeTransportCount = nativeCount,
+                    neededSlots = neededSlots
+                )
+            var recycled = false
+            if (shouldRecycle) {
+                log(
+                    "Native transport count=$nativeCount (needed=$neededSlots) nears PJSIP 2.5 limit — recycling endpoint",
+                    false
+                )
+                recycled = recycleEndpointOnPjsipThread(context, reason = "transportPoolLimit:$nativeCount")
             }
-            accountMap.clear()
 
-            transportManager.closeTransports(ep, ::log)
-            transportManager.recreateTransports(ep, ::log)
+            if (!recycled) {
+                accountMap.keys.toList().forEach { accId ->
+                    removeAccountOnPjsipThread(accId)
+                }
+                accountMap.clear()
+                transportManager.closeTransports(ep, ::log)
+            }
 
+            // Do not blindly recreate unused historic transports: addAccountOnPjsipThread
+            // creates only the transports required by active enabled accounts (and recycles
+            // the endpoint once if PJ_ETOOMANY 70010 is hit).
             savedConfigs.forEach { config ->
                 try {
-                    addAccountOnPjsipThread(config)
+                    addAccountOnPjsipThread(
+                        account = config,
+                        forceRecreate = true,
+                        allowEndpointRecycle = !recycled
+                    )
                 } catch (e: Throwable) {
                     log("Failed to re-add account ${config.id} after network change: ${e.message}", true)
                 }

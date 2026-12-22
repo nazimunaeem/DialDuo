@@ -23,73 +23,126 @@ class SipTransportManager {
     private var hadTcp6 = false
     private var hadTls6 = false
 
+    private val closedTransportIds = mutableSetOf<Int>()
+
+    @Volatile
+    var lastCreateErrorWasTooMany: Boolean = false
+        private set
+
+    fun clearLastError() {
+        lastCreateErrorWasTooMany = false
+    }
+
+    fun getNativeTransportCount(ep: Endpoint): Int = try {
+        ep.transportEnum()?.size?.toInt() ?: 0
+    } catch (_: Throwable) {
+        0
+    }
+
+    private fun resolveTransportType(tp: Transport, ipv6: Boolean): pjsip_transport_type_e =
+        if (ipv6) {
+            when (tp) {
+                Transport.UDP -> pjsip_transport_type_e.PJSIP_TRANSPORT_UDP6
+                Transport.TCP -> pjsip_transport_type_e.PJSIP_TRANSPORT_TCP6
+                Transport.TLS -> pjsip_transport_type_e.PJSIP_TRANSPORT_TLS6
+            }
+        } else {
+            when (tp) {
+                Transport.UDP -> pjsip_transport_type_e.PJSIP_TRANSPORT_UDP
+                Transport.TCP -> pjsip_transport_type_e.PJSIP_TRANSPORT_TCP
+                Transport.TLS -> pjsip_transport_type_e.PJSIP_TRANSPORT_TLS
+            }
+        }
+
+    private fun findReusableNativeTransportId(
+        ep: Endpoint,
+        targetType: pjsip_transport_type_e
+    ): Int {
+        return try {
+            val ids = ep.transportEnum() ?: return -1
+            for (i in 0 until ids.size.toInt()) {
+                val id = ids.get(i)
+                if (id in closedTransportIds) continue
+                val info = try { ep.transportGetInfo(id) } catch (_: Throwable) { null } ?: continue
+                if (info.type == targetType) {
+                    return id
+                }
+            }
+            -1
+        } catch (_: Throwable) {
+            -1
+        }
+    }
+
+    private fun setTransportId(tp: Transport, ipv6: Boolean, id: Int) {
+        if (ipv6) {
+            when (tp) {
+                Transport.UDP -> udp6TransportId = id
+                Transport.TCP -> tcp6TransportId = id
+                Transport.TLS -> tls6TransportId = id
+            }
+        } else {
+            when (tp) {
+                Transport.UDP -> udpTransportId = id
+                Transport.TCP -> tcpTransportId = id
+                Transport.TLS -> tlsTransportId = id
+            }
+        }
+    }
+
+    private fun markHadTransport(tp: Transport, ipv6: Boolean) {
+        if (ipv6) {
+            when (tp) {
+                Transport.UDP -> hadUdp6 = true
+                Transport.TCP -> hadTcp6 = true
+                Transport.TLS -> hadTls6 = true
+            }
+        } else {
+            when (tp) {
+                Transport.UDP -> hadUdp = true
+                Transport.TCP -> hadTcp = true
+                Transport.TLS -> hadTls = true
+            }
+        }
+    }
+
     /**
      * Create only the transport specified by [tp] (IPv4 or IPv6 when [ipv6] is true).
-     * This avoids creating unused transports at startup while supporting IPv6-only networks/hosts.
+     * Reuses any matching unclosed native transport already registered with [ep] before
+     * allocating a new slot in PJSIP 2.5's fixed transport table (`PJSUA_MAX_TRANSPORTS = 8`).
      */
     fun createTransport(ep: Endpoint, tp: Transport, log: (String, Boolean) -> Unit, ipv6: Boolean = false) {
+        lastCreateErrorWasTooMany = false
         try {
-            if (ipv6) {
-                when (tp) {
-                    Transport.UDP -> {
-                        hadUdp6 = true
-                        if (udp6TransportId != -1) return
-                        val sipTpCfg = TransportConfig().apply { port = 0 }
-                        udp6TransportId = ep.transportCreate(pjsip_transport_type_e.PJSIP_TRANSPORT_UDP6, sipTpCfg)
-                        log("Created UDP6 transport id=$udp6TransportId", false)
-                    }
-                    Transport.TCP -> {
-                        hadTcp6 = true
-                        if (tcp6TransportId != -1) return
-                        val tcpTpCfg = TransportConfig().apply { port = 0 }
-                        tcp6TransportId = ep.transportCreate(pjsip_transport_type_e.PJSIP_TRANSPORT_TCP6, tcpTpCfg)
-                        log("Created TCP6 transport id=$tcp6TransportId", false)
-                    }
-                    Transport.TLS -> {
-                        hadTls6 = true
-                        if (tls6TransportId != -1) return
-                        val tlsTpCfg = TransportConfig().apply {
-                            port = 0
-                            tlsConfig.verifyServer = false
-                            tlsConfig.verifyClient = false
-                        }
-                        tls6TransportId = ep.transportCreate(pjsip_transport_type_e.PJSIP_TRANSPORT_TLS6, tlsTpCfg)
-                        log("Created TLS6 transport id=$tls6TransportId", false)
-                    }
-                }
+            markHadTransport(tp, ipv6)
+            val existingId = getTransportId(tp, ipv6)
+            if (existingId != -1) return
+
+            val targetType = resolveTransportType(tp, ipv6)
+            val reusableId = findReusableNativeTransportId(ep, targetType)
+            if (reusableId != -1) {
+                setTransportId(tp, ipv6, reusableId)
+                log("Reused existing ${if (ipv6) "${tp}6" else tp} transport id=$reusableId", false)
                 return
             }
 
-            when (tp) {
-                Transport.UDP -> {
-                    hadUdp = true
-                    if (udpTransportId != -1) return
-                    val sipTpCfg = TransportConfig().apply { port = 0 }
-                    udpTransportId = ep.transportCreate(pjsip_transport_type_e.PJSIP_TRANSPORT_UDP, sipTpCfg)
-                    log("Created UDP transport id=$udpTransportId", false)
-                }
-                Transport.TCP -> {
-                    hadTcp = true
-                    if (tcpTransportId != -1) return
-                    val tcpTpCfg = TransportConfig().apply { port = 0 }
-                    tcpTransportId = ep.transportCreate(pjsip_transport_type_e.PJSIP_TRANSPORT_TCP, tcpTpCfg)
-                    log("Created TCP transport id=$tcpTransportId", false)
-                }
-                Transport.TLS -> {
-                    hadTls = true
-                    if (tlsTransportId != -1) return
-                    val tlsTpCfg = TransportConfig().apply {
-                        port = 0
-                        // Disable strict TLS verification by default for better compatibility
-                        // with common IP-based SIP providers.
-                        tlsConfig.verifyServer = false
-                        tlsConfig.verifyClient = false
-                    }
-                    tlsTransportId = ep.transportCreate(pjsip_transport_type_e.PJSIP_TRANSPORT_TLS, tlsTpCfg)
-                    log("Created TLS transport id=$tlsTransportId", false)
+            val cfg = TransportConfig().apply {
+                port = 0
+                if (tp == Transport.TLS) {
+                    // Disable strict TLS verification by default for better compatibility
+                    // with common IP-based SIP providers.
+                    tlsConfig.verifyServer = false
+                    tlsConfig.verifyClient = false
                 }
             }
+            val newId = ep.transportCreate(targetType, cfg)
+            closedTransportIds.remove(newId)
+            setTransportId(tp, ipv6, newId)
+            log("Created ${if (ipv6) "${tp}6" else tp} transport id=$newId", false)
         } catch (e: Exception) {
+            if (isTooManyTransportsError(e)) {
+                lastCreateErrorWasTooMany = true
+            }
             log("Failed to create ${if (ipv6) "${tp}6" else tp} transport: ${e.message}", true)
         }
     }
@@ -116,30 +169,21 @@ class SipTransportManager {
     }
 
     fun closeTransports(ep: Endpoint, log: (String, Boolean) -> Unit) {
-        if (udpTransportId != -1) {
-            try { ep.transportClose(udpTransportId) } catch (e: Throwable) { log("close UDP transport failed: ${e.message}", true) }
-            udpTransportId = -1
+        fun closeOne(label: String, id: Int) {
+            if (id == -1) return
+            closedTransportIds.add(id)
+            try {
+                ep.transportClose(id)
+            } catch (e: Throwable) {
+                log("close $label transport failed: ${e.message}", true)
+            }
         }
-        if (tcpTransportId != -1) {
-            try { ep.transportClose(tcpTransportId) } catch (e: Throwable) { log("close TCP transport failed: ${e.message}", true) }
-            tcpTransportId = -1
-        }
-        if (tlsTransportId != -1) {
-            try { ep.transportClose(tlsTransportId) } catch (e: Throwable) { log("close TLS transport failed: ${e.message}", true) }
-            tlsTransportId = -1
-        }
-        if (udp6TransportId != -1) {
-            try { ep.transportClose(udp6TransportId) } catch (e: Throwable) { log("close UDP6 transport failed: ${e.message}", true) }
-            udp6TransportId = -1
-        }
-        if (tcp6TransportId != -1) {
-            try { ep.transportClose(tcp6TransportId) } catch (e: Throwable) { log("close TCP6 transport failed: ${e.message}", true) }
-            tcp6TransportId = -1
-        }
-        if (tls6TransportId != -1) {
-            try { ep.transportClose(tls6TransportId) } catch (e: Throwable) { log("close TLS6 transport failed: ${e.message}", true) }
-            tls6TransportId = -1
-        }
+        closeOne("UDP", udpTransportId); udpTransportId = -1
+        closeOne("TCP", tcpTransportId); tcpTransportId = -1
+        closeOne("TLS", tlsTransportId); tlsTransportId = -1
+        closeOne("UDP6", udp6TransportId); udp6TransportId = -1
+        closeOne("TCP6", tcp6TransportId); tcp6TransportId = -1
+        closeOne("TLS6", tls6TransportId); tls6TransportId = -1
     }
 
     fun resetIds() {
@@ -149,6 +193,8 @@ class SipTransportManager {
         udp6TransportId = -1
         tcp6TransportId = -1
         tls6TransportId = -1
+        closedTransportIds.clear()
+        lastCreateErrorWasTooMany = false
     }
 
     fun recreateTransports(ep: Endpoint, log: (String, Boolean) -> Unit) {
@@ -159,5 +205,47 @@ class SipTransportManager {
         if (hadTcp6) createTransport(ep, Transport.TCP, log, ipv6 = true)
         if (hadTls6) createTransport(ep, Transport.TLS, log, ipv6 = true)
         log("Transports recreated: UDP=$udpTransportId, TCP=$tcpTransportId, TLS=$tlsTransportId, UDP6=$udp6TransportId, TCP6=$tcp6TransportId, TLS6=$tls6TransportId", false)
+    }
+
+    companion object {
+        const val PJSIP_STATUS_TOO_MANY = 70010
+        const val PJSIP_STATUS_UNSUPPORTED_TRANSPORT = 171060
+        const val RECYCLE_TRANSPORT_THRESHOLD = 6
+
+        fun isTooManyTransportsError(error: Throwable?): Boolean =
+            isTooManyTransportsMessage(error?.message)
+
+        fun isTooManyTransportsMessage(message: String?): Boolean {
+            if (message.isNullOrBlank()) return false
+            return message.contains("70010") ||
+                message.contains("PJ_ETOOMANY", ignoreCase = true) ||
+                message.contains("Too many objects", ignoreCase = true)
+        }
+
+        fun isUnsupportedTransportError(error: Throwable?): Boolean =
+            isUnsupportedTransportMessage(error?.message)
+
+        fun isUnsupportedTransportMessage(message: String?): Boolean {
+            if (message.isNullOrBlank()) return false
+            return message.contains("171060") ||
+                message.contains("PJSIP_EUNSUPTRANSPORT", ignoreCase = true) ||
+                message.contains("Unsupported transport", ignoreCase = true)
+        }
+
+        /**
+         * PJSIP 2.5.0 reserves a fixed table of 8 transport slots (`PJSUA_MAX_TRANSPORTS`),
+         * and `Endpoint.transportClose(id)` invokes `pjsua_transport_close(id, PJ_FALSE)`,
+         * which can leave closed slots occupied. Recycling the endpoint proactively when
+         * the native slot count approaches the ceiling prevents permanent `PJ_ETOOMANY`.
+         */
+        fun shouldRecycleEndpointForTransportPool(
+            nativeTransportCount: Int,
+            neededSlots: Int = 1,
+            maxSlotsBeforeRecycle: Int = RECYCLE_TRANSPORT_THRESHOLD
+        ): Boolean {
+            val safeNeeded = neededSlots.coerceAtLeast(1)
+            return nativeTransportCount >= maxSlotsBeforeRecycle ||
+                (nativeTransportCount + safeNeeded) > maxSlotsBeforeRecycle
+        }
     }
 }

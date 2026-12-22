@@ -1235,6 +1235,7 @@ class SipService : Service() {
                     }
                     checkAndHealRegistrationsNow("doze keepalive")
                     syncKeepAliveScheduleFromState()
+                    OfflineMissedCallSyncManager.syncAsync(applicationContext, isReconnect = false)
                 }
             }
             ACTION_CHECK_REGISTRATION -> {
@@ -1349,12 +1350,16 @@ class SipService : Service() {
 
         when {
             effectiveStatus == RegStatus.REGISTERED -> {
+                val cameOnline = lastRegSuccessOrRefreshMs[accountId] == null
                 retryAttempts.remove(accountId)
                 SipEngine.setAccountRetryAttempt(accountId, 0)
                 registeringSinceMs.remove(accountId)
                 lastRegSuccessOrRefreshMs[accountId] = System.currentTimeMillis()
                 if (authFailedAccounts.remove(accountId)) {
                     Log.i("SipService", "Account $accountId re-registered, removed from auth-failed watchlist")
+                }
+                if (cameOnline) {
+                    OfflineMissedCallSyncManager.syncAsync(applicationContext, isReconnect = true)
                 }
             }
             effectiveStatus == RegStatus.REGISTERING -> {

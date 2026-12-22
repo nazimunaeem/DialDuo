@@ -175,4 +175,89 @@ class SipCdrSyncClientTest {
         )
         assertTrue(afterNotified.isEmpty())
     }
+
+    @Test
+    fun resolveCdrBaseUrlsForAccount_usesProxyFallbackAndStripsTransport() {
+        assertEquals(
+            listOf("https://sip.amarip.net", "https://billing.amarip.net"),
+            SipCdrSyncClient.resolveCdrBaseUrlsForAccount("custom.local", "sip:103.170.231.10:5060;transport=udp")
+        )
+        assertEquals(
+            listOf("https://billing.webvoice.net"),
+            SipCdrSyncClient.resolveCdrBaseUrlsForAccount("", "103.129.202.202:5060")
+        )
+    }
+
+    @Test
+    fun extractJwtToken_supportsNestedAndOpaqueTokens() {
+        val opaque = "opaque_bearer_token_1234567890"
+        assertEquals(opaque, SipCdrSyncClient.extractJwtToken("""{"data":{"auth":{"jwt_token":"$opaque"}}}"""))
+        assertEquals(opaque, SipCdrSyncClient.extractJwtToken("""{"auth_token":"Bearer $opaque"}"""))
+    }
+
+    @Test
+    fun parseCdrResponse_handlesNestedDataRecordsTopLevelArrayAndAliases() {
+        val nestedJson = """
+            {
+              "data": {
+                "records": [
+                  {
+                    "uuid": "u-nested-1",
+                    "src": "+8801711223344",
+                    "dst": "09649375465",
+                    "disposition": "NO ANSWER",
+                    "sip_code": 487,
+                    "created_at": "2026-12-20 17:13:22",
+                    "billsec": 0,
+                    "direction": "inbound"
+                  }
+                ]
+              }
+            }
+        """.trimIndent()
+        val nestedRecords = SipCdrSyncClient.parseCdrResponse(nestedJson)
+        assertEquals(1, nestedRecords.size)
+        assertEquals("u-nested-1", nestedRecords[0].callUuid)
+        assertEquals("inbound", nestedRecords[0].direction)
+        assertTrue(SipCdrSyncClient.isMissedIncomingCall(nestedRecords[0], "09649375465"))
+
+        val arrayJson = """
+            [
+              {
+                "id": "u-arr-1",
+                "from_number": "01811223344",
+                "to_number": "did_alias",
+                "status": "unknown",
+                "hangup_cause": "originator_cancel",
+                "timestamp": "1766250802",
+                "duration": 0,
+                "direction": "incoming"
+              }
+            ]
+        """.trimIndent()
+        val arrayRecords = SipCdrSyncClient.parseCdrResponse(arrayJson)
+        assertEquals(1, arrayRecords.size)
+        assertEquals(1766250802000L, arrayRecords[0].timestampMs)
+        assertTrue(SipCdrSyncClient.isMissedIncomingCall(arrayRecords[0], "09649375465"))
+    }
+
+    @Test
+    fun parseCdrTimestampMs_supportsSpaceOffsetAndEpoch() {
+        val expected = Instant.parse("2026-12-20T17:13:22Z").toEpochMilli()
+        assertEquals(expected, SipCdrSyncClient.parseCdrTimestampMs("2026-12-20 17:13:22"))
+        assertEquals(expected, SipCdrSyncClient.parseCdrTimestampMs("2026-12-20T23:13:22+0600"))
+        assertEquals(expected, SipCdrSyncClient.parseCdrTimestampMs((expected / 1000L).toString()))
+        assertEquals(expected, SipCdrSyncClient.parseCdrTimestampMs(expected.toString()))
+    }
+
+    @Test
+    fun buildCdrUrl_defaultsToPerPage100() {
+        val url = SipCdrSyncClient.buildCdrUrl(
+            baseUrl = "https://billing.webvoice.net/",
+            dateFromUtc = "2026-12-20T00:00",
+            dateToUtc = "2026-12-22T23:59"
+        )
+        assertTrue(url.contains("per_page=100"))
+        assertTrue(url.startsWith("https://billing.webvoice.net/api/cdr?"))
+    }
 }

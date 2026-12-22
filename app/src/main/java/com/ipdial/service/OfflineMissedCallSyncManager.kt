@@ -39,13 +39,23 @@ object OfflineMissedCallSyncManager {
     private const val KEY_JWT_PREFIX = "jwt_"
     private const val MAX_SEEN_UUIDS = 500
     private const val LOOKBACK_WINDOW_MS = 24L * 60L * 60L * 1000L
-    private const val CLOCK_SKEW_MARGIN_MS = 5L * 60L * 1000L
+    // Widen the *query* range sent to the billing API so servers filtering in UTC+6 (Asia/Dhaka)
+    // never clip recent calls; local filtering still uses LOOKBACK_WINDOW_MS accurately.
+    private const val SERVER_QUERY_BACK_MARGIN_MS = 7L * 60L * 60L * 1000L
+    private const val SERVER_QUERY_FORWARD_MARGIN_MS = 24L * 60L * 60L * 1000L
     private const val ROUTINE_COOLDOWN_MS = 2L * 60L * 1000L
     private const val RECONNECT_COOLDOWN_MS = 15_000L
+    private const val FAILURE_RETRY_COOLDOWN_MS = 15_000L
 
     private val managerScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val syncMutex = Mutex()
     @Volatile private var lastSyncAtMs = 0L
+    @Volatile private var lastSyncHadSuccess = false
+
+    private fun logDiag(message: String, isError: Boolean = false) {
+        if (isError) Log.w(TAG, message) else Log.i(TAG, message)
+        runCatching { SipEngine.logEx("[CDR] $message", isError) }
+    }
 
     fun syncAsync(context: Context, isReconnect: Boolean = false, force: Boolean = false) {
         val appContext = context.applicationContext
@@ -56,7 +66,11 @@ object OfflineMissedCallSyncManager {
 
     suspend fun sync(context: Context, isReconnect: Boolean = false, force: Boolean = false): Int {
         val now = System.currentTimeMillis()
-        val cooldown = if (isReconnect) RECONNECT_COOLDOWN_MS else ROUTINE_COOLDOWN_MS
+        val cooldown = when {
+            !lastSyncHadSuccess -> FAILURE_RETRY_COOLDOWN_MS
+            isReconnect -> RECONNECT_COOLDOWN_MS
+            else -> ROUTINE_COOLDOWN_MS
+        }
         if (!force && now - lastSyncAtMs < cooldown) return 0
 
         if (!syncMutex.tryLock()) return 0
@@ -69,11 +83,10 @@ object OfflineMissedCallSyncManager {
                 acc.isEnabled &&
                     acc.username.isNotBlank() &&
                     acc.password.isNotBlank() &&
-                    SipCdrSyncClient.resolveCdrBaseUrls(acc.domain).isNotEmpty()
+                    SipCdrSyncClient.resolveCdrBaseUrlsForAccount(acc.domain, acc.proxy).isNotEmpty()
             }
             if (accounts.isEmpty()) return 0
 
-            lastSyncAtMs = System.currentTimeMillis()
             val callLogRepo = CallLogRepository.getInstance(appContext)
             val existingLogs = callLogRepo.entries.first()
             val prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -81,10 +94,11 @@ object OfflineMissedCallSyncManager {
 
             val windowEnd = System.currentTimeMillis()
             val windowStart = windowEnd - LOOKBACK_WINDOW_MS
-            val dateFromUtc = SipCdrSyncClient.formatCdrQueryTimeUtc(windowStart - CLOCK_SKEW_MARGIN_MS)
-            val dateToUtc = SipCdrSyncClient.formatCdrQueryTimeUtc(windowEnd + CLOCK_SKEW_MARGIN_MS)
+            val dateFromUtc = SipCdrSyncClient.formatCdrQueryTimeUtc(windowStart - SERVER_QUERY_BACK_MARGIN_MS)
+            val dateToUtc = SipCdrSyncClient.formatCdrQueryTimeUtc(windowEnd + SERVER_QUERY_FORWARD_MARGIN_MS)
 
             var totalNew = 0
+            var anyAccountSucceeded = false
             for (account in accounts) {
                 val found = runCatching {
                     syncAccount(
@@ -99,11 +113,16 @@ object OfflineMissedCallSyncManager {
                         prefs = prefs
                     )
                 }.onFailure { err ->
-                    Log.w(TAG, "CDR sync failed for ${account.label}: ${err.message}")
-                }.getOrDefault(0)
-                totalNew += found
+                    logDiag("Sync failed for ${account.label.ifBlank { account.username }}: ${err.message}", true)
+                }.getOrNull()
+                if (found != null) {
+                    anyAccountSucceeded = true
+                    totalNew += found
+                }
             }
 
+            lastSyncAtMs = System.currentTimeMillis()
+            lastSyncHadSuccess = anyAccountSucceeded
             saveSeenUuids(prefs, seenUuids)
             totalNew
         } finally {
@@ -121,19 +140,20 @@ object OfflineMissedCallSyncManager {
         seenUuids: MutableSet<String>,
         callLogRepo: CallLogRepository,
         prefs: android.content.SharedPreferences
-    ): Int {
-        val baseUrls = SipCdrSyncClient.resolveCdrBaseUrls(account.domain)
-        if (baseUrls.isEmpty()) return 0
+    ): Int? {
+        val baseUrls = SipCdrSyncClient.resolveCdrBaseUrlsForAccount(account.domain, account.proxy)
+        if (baseUrls.isEmpty()) return null
 
+        val lineLabel = account.label.trim().ifBlank { account.domain.ifBlank { account.proxy.ifBlank { "SIP" } } }
         val records = fetchRecordsWithAuth(
             account = account,
+            lineLabel = lineLabel,
             baseUrls = baseUrls,
             dateFromUtc = dateFromUtc,
             dateToUtc = dateToUtc,
             prefs = prefs
-        ) ?: return 0
+        ) ?: return null
 
-        val lineLabel = account.label.trim().ifBlank { account.domain.ifBlank { "SIP" } }
         val unseen = SipCdrSyncClient.filterUnseenMissedCalls(
             records = records,
             accountId = account.id,
@@ -154,14 +174,17 @@ object OfflineMissedCallSyncManager {
             }
         }
 
-        if (unseen.isEmpty()) return 0
+        if (unseen.isEmpty()) {
+            logDiag("$lineLabel: fetched ${records.size} CDR(s), 0 new missed")
+            return 0
+        }
 
         unseen.forEach { missed ->
             val contactName = resolveLocalContactName(context, missed.callerNumber)
             val entry = CallLogEntry(
                 id = "cdr_${missed.callUuid}",
                 accountId = missed.accountId,
-                remoteUri = "sip:${missed.callerNumber}@${account.domain}",
+                remoteUri = "sip:${missed.callerNumber}@${account.domain.ifBlank { account.proxy }}",
                 remoteDisplayName = contactName,
                 direction = CallDirection.INCOMING,
                 missed = true,
@@ -184,21 +207,28 @@ object OfflineMissedCallSyncManager {
 
         val latest = unseen.first()
         val latestName = resolveLocalContactName(context, latest.callerNumber)
-        showOfflineMissedCallNotification(
-            context = context,
-            accountId = account.id,
-            callerName = latestName,
-            callerNumber = latest.callerNumber,
-            lineLabel = latest.lineLabel,
-            count = unseen.size,
-            timestampMs = latest.timestampMs
-        )
-        Log.i(TAG, "Synced ${unseen.size} offline missed call(s) for ${account.label}")
+        val hasNotifPerm = android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.TIRAMISU ||
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+        if (!hasNotifPerm) {
+            logDiag("$lineLabel: saved ${unseen.size} missed call(s), but POST_NOTIFICATIONS denied", true)
+        } else {
+            showOfflineMissedCallNotification(
+                context = context,
+                accountId = account.id,
+                callerName = latestName,
+                callerNumber = latest.callerNumber,
+                lineLabel = latest.lineLabel,
+                count = unseen.size,
+                timestampMs = latest.timestampMs
+            )
+            logDiag("$lineLabel: notified ${unseen.size} offline missed call(s) (latest: ${latest.callerNumber})")
+        }
         return unseen.size
     }
 
     private fun fetchRecordsWithAuth(
         account: SipAccount,
+        lineLabel: String,
         baseUrls: List<String>,
         dateFromUtc: String,
         dateToUtc: String,
@@ -219,7 +249,7 @@ object OfflineMissedCallSyncManager {
                         token = null
                     }
                     is CdrFetchResult.Failed -> {
-                        Log.w(TAG, "CDR fetch failed on $baseUrl: ${result.message}")
+                        logDiag("$lineLabel: fetch failed on $baseUrl: ${result.message}", true)
                         continue
                     }
                 }
@@ -230,12 +260,17 @@ object OfflineMissedCallSyncManager {
                     prefs.edit().putString(jwtKey, CryptoHelper.encrypt(login.token)).apply()
                     when (val result = SipCdrSyncClient.fetchCdrPage(baseUrl, login.token, dateFromUtc, dateToUtc)) {
                         is CdrFetchResult.Success -> return result.records
-                        CdrFetchResult.Unauthorized -> prefs.edit().remove(jwtKey).apply()
-                        is CdrFetchResult.Failed -> Log.w(TAG, "CDR fetch after login failed on $baseUrl: ${result.message}")
+                        CdrFetchResult.Unauthorized -> {
+                            prefs.edit().remove(jwtKey).apply()
+                            logDiag("$lineLabel: CDR rejected token from ${login.endpoint} on $baseUrl", true)
+                        }
+                        is CdrFetchResult.Failed -> {
+                            logDiag("$lineLabel: fetch after login failed on $baseUrl: ${result.message}", true)
+                        }
                     }
                 }
                 is CdrLoginResult.Failed -> {
-                    Log.w(TAG, "CDR login failed on $baseUrl: ${login.message}")
+                    logDiag("$lineLabel: login failed on $baseUrl: ${login.message}", true)
                 }
             }
         }
