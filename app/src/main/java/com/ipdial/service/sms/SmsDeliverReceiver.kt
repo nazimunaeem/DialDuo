@@ -7,10 +7,20 @@ import android.content.Intent
 import android.provider.Telephony
 import android.util.Log
 import com.ipdial.data.sms.SmsRepository
+import com.ipdial.data.truename.TrueNameRepository
+import com.ipdial.service.CallerNameResolver
+import com.ipdial.service.CallerNameSource
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Receives incoming SMS broadcasts when DialDuo is the Default SMS App (ROLE_SMS).
- * Stores the message in the Telephony Inbox and posts a notification with one-tap OTP copy.
+ * Stores the message in the Telephony Inbox, posts a notification immediately with
+ * cached Contacts/TrueName info, and performs a bounded background TrueName lookup
+ * for unknown phone numbers to silently enrich the notification.
  */
 class SmsDeliverReceiver : BroadcastReceiver() {
 
@@ -54,5 +64,54 @@ class SmsDeliverReceiver : BroadcastReceiver() {
             senderAddress = sender,
             body = body
         )
+
+        if (!SmsNotificationHelper.needsBackgroundTrueNameLookup(context, sender)) {
+            return
+        }
+
+        val pendingResult = goAsync() ?: return
+        val appContext = context.applicationContext
+        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+            try {
+                withTimeoutOrNull(4_000L) {
+                    val contactCheck = CallerNameResolver.resolveForNotification(
+                        context = appContext,
+                        remoteUri = sender,
+                        existingName = "",
+                        allowNetworkTrueName = false
+                    )
+                    if (contactCheck.source == CallerNameSource.CONTACT && contactCheck.hasResolvedName) {
+                        SmsNotificationHelper.showIncomingSmsNotification(
+                            context = appContext,
+                            threadId = threadId,
+                            senderAddress = sender,
+                            body = body,
+                            contactNameOverride = contactCheck.name,
+                            silentUpdate = true
+                        )
+                        SmsRepository.notifyChanged()
+                        return@withTimeoutOrNull
+                    }
+                    val entry = runCatching {
+                        TrueNameRepository.getInstance(appContext).lookupIfUnknownForCall(sender)
+                    }.getOrNull()
+                    if (entry != null && entry.callerName.isNotBlank()) {
+                        SmsNotificationHelper.showIncomingSmsNotification(
+                            context = appContext,
+                            threadId = threadId,
+                            senderAddress = sender,
+                            body = body,
+                            trueNameEntryOverride = entry,
+                            silentUpdate = true
+                        )
+                        SmsRepository.notifyChanged()
+                    }
+                }
+            } catch (t: Throwable) {
+                Log.w("SmsDeliverReceiver", "Background TrueName lookup failed: ${t.message}")
+            } finally {
+                pendingResult.finish()
+            }
+        }
     }
 }

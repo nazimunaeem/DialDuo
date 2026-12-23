@@ -22,10 +22,18 @@ data class SmsConversation(
     val otpCode: String? = null,
     val isSavedContact: Boolean = false,
     val isTrueName: Boolean = false,
+    val trueNameSpamScore: Int = 0,
+    val trueNameIsSpam: Boolean = false,
+    val trueNameSpamType: String = "",
+    val trueNameAddress: String = "",
+    val trueNameImageUrl: String = "",
     val contactId: String = "",
     val contactPhotoUri: Uri? = null,
     val isOutgoingLast: Boolean = false
-)
+) {
+    val isTrueNameSpam: Boolean
+        get() = isTrueName && SmsTrueNameHelper.isSpamEntry(trueNameIsSpam, trueNameSpamScore)
+}
 
 data class SmsMessage(
     val id: Long,
@@ -229,3 +237,69 @@ object SmsAddressMatcher {
         return ka.isNotEmpty() && ka == kb
     }
 }
+
+/**
+ * Pure JVM-testable helpers for TrueName Caller ID integration inside SMS.
+ * Ensures alphanumeric sender IDs (e.g., "bKash", "GP-1234567") are never sent
+ * to TrueName lookup and keeps spam/notification formatting consistent.
+ */
+object SmsTrueNameHelper {
+
+    fun isEligibleSender(address: String?): Boolean {
+        val trimmed = address?.trim().orEmpty()
+        if (trimmed.isEmpty()) return false
+        if (trimmed.any { it.isLetter() }) return false
+        val digits = trimmed.filter { it.isDigit() }
+        return digits.length in 7..15
+    }
+
+    fun isSpamEntry(isSpam: Boolean, spamScore: Int): Boolean =
+        isSpam || spamScore > 0
+
+    fun formatNotificationSubText(
+        isTrueName: Boolean,
+        isSpam: Boolean,
+        spamScore: Int
+    ): String? {
+        if (!isTrueName) return null
+        return when {
+            isSpamEntry(isSpam, spamScore) && spamScore > 0 -> "Spam ($spamScore) · TrueName"
+            isSpamEntry(isSpam, spamScore) -> "Likely Spam · TrueName"
+            else -> "TrueName"
+        }
+    }
+
+    fun formatNotificationTitle(
+        resolvedName: String,
+        senderAddress: String,
+        isSpam: Boolean,
+        spamScore: Int
+    ): String {
+        val base = resolvedName.trim().ifBlank { senderAddress.trim().ifBlank { "New Message" } }
+        return if (isSpamEntry(isSpam, spamScore) && !base.startsWith("⚠")) {
+            "⚠ $base"
+        } else {
+            base
+        }
+    }
+
+    fun formatSpamBannerDetail(
+        spamType: String,
+        spamScore: Int,
+        address: String
+    ): String {
+        val parts = buildList {
+            val type = spamType.trim()
+            if (type.isNotEmpty()) add(type)
+            if (spamScore > 0) add("Spam score $spamScore")
+            val loc = address.trim()
+            if (loc.isNotEmpty()) add(loc)
+        }
+        return if (parts.isNotEmpty()) {
+            parts.joinToString(" · ")
+        } else {
+            "Reported as likely spam by TrueName"
+        }
+    }
+}
+

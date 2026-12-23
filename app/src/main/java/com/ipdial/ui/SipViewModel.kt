@@ -980,6 +980,17 @@ class SipViewModel @JvmOverloads constructor(
         trueNameRepo.lookupIfUnknownForCall(rawHandle)
     }
 
+    fun lookupTrueNameForHandle(
+        rawHandle: String,
+        forceRefresh: Boolean = false,
+        onComplete: (TrueNameRepository.TrueNameLookupResult) -> Unit
+    ) {
+        viewModelScope.launch {
+            val res = trueNameRepo.lookupWithCache(rawHandle, forceRefresh = forceRefresh)
+            onComplete(res)
+        }
+    }
+
     val autoRecordEnabled: StateFlow<Boolean> = repo.autoRecordEnabled
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
 

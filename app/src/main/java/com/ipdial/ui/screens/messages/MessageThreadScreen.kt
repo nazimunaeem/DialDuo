@@ -1,6 +1,7 @@
 package com.ipdial.ui.screens.messages
 
 import android.content.Intent
+import android.net.Uri
 import android.telephony.SmsManager
 import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
@@ -34,6 +35,7 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
@@ -41,7 +43,7 @@ import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.MarkEmailUnread
 import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.PersonAdd
+import androidx.compose.material.icons.filled.PersonSearch
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
@@ -81,15 +83,22 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.ipdial.data.sms.SmsAddressMatcher
 import com.ipdial.data.sms.SmsMessage
 import com.ipdial.data.sms.SmsRepository
 import com.ipdial.data.sms.SmsSegmentsCalculator
 import com.ipdial.data.sms.SmsSendResult
+import com.ipdial.data.sms.SmsTrueNameHelper
+import com.ipdial.data.truename.TrueNameRepository
+import com.ipdial.data.truename.TrueNameUtils
+import com.ipdial.service.CallerNameResolver
 import com.ipdial.service.sim.SimLine
 import com.ipdial.service.sms.DefaultSmsHelper
 import com.ipdial.ui.SipViewModel
+import com.ipdial.ui.components.CallerNameWithTrueNameFlag
 import com.ipdial.ui.components.ConfirmDeleteDialog
 import com.ipdial.ui.components.ContactAvatar
+import com.ipdial.ui.components.TrueNameSpamBadge
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -111,7 +120,10 @@ fun MessageThreadScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val contacts by vm.contacts.collectAsState()
+    val callLog by vm.callLog.collectAsState()
     val simLines by vm.simLines.collectAsState()
+    val trueNameCacheIndex by vm.trueNameCacheIndex.collectAsState()
+    val trueNameSession by vm.trueNameSession.collectAsState()
     val refreshTrigger by SmsRepository.refreshTrigger.collectAsState()
     val isDefaultSms = remember(refreshTrigger) { DefaultSmsHelper.isDefaultSmsApp(context) }
 
@@ -133,23 +145,62 @@ fun MessageThreadScreen(
     var initializedSimFromThread by remember(initialThreadId) { mutableStateOf(false) }
 
     var showSimPicker by remember { mutableStateOf(false) }
-    var showContactPicker by remember { mutableStateOf(false) }
+    var showAttachMenu by remember { mutableStateOf(false) }
+    var activeAttachOption by remember { mutableStateOf<SmsAttachOption?>(null) }
     var showOverflowMenu by remember { mutableStateOf(false) }
     var showThreadSearch by remember { mutableStateOf(false) }
     var threadSearchQuery by remember { mutableStateOf("") }
     var showDeleteThreadConfirm by remember { mutableStateOf(false) }
     var messagePendingDelete by remember { mutableStateOf<SmsMessage?>(null) }
+    var isLookingUpTrueName by remember { mutableStateOf(false) }
 
-    val displayName = remember(contacts, address, initialDisplayName) {
-        val matched = contacts.firstOrNull { c ->
-            c.numbers.any { com.ipdial.data.sms.SmsAddressMatcher.matches(it, address) }
-        }
-        matched?.name?.takeIf { it.isNotBlank() } ?: initialDisplayName.ifBlank { address }
-    }
-    val contactPhotoUri = remember(contacts, address) {
+    val matchedContact = remember(contacts, address) {
         contacts.firstOrNull { c ->
-            c.numbers.any { com.ipdial.data.sms.SmsAddressMatcher.matches(it, address) }
-        }?.photoUri
+            c.numbers.any { SmsAddressMatcher.matches(it, address) }
+        }
+    }
+    val isEligibleForTrueName = remember(matchedContact, address) {
+        matchedContact == null && SmsTrueNameHelper.isEligibleSender(address)
+    }
+    val cachedTrueName = remember(isEligibleForTrueName, trueNameCacheIndex, trueNameSession.countryIso, address) {
+        if (isEligibleForTrueName && trueNameCacheIndex.isNotEmpty()) {
+            TrueNameUtils.lookupCandidateKeys(address, trueNameSession.countryIso)
+                .firstNotNullOfOrNull { key -> trueNameCacheIndex[key] }
+        } else {
+            null
+        }
+    }
+    val isTrueName = remember(cachedTrueName, address) {
+        cachedTrueName != null &&
+            cachedTrueName.callerName.isNotBlank() &&
+            !CallerNameResolver.isPhoneLikeLabel(cachedTrueName.callerName, address)
+    }
+    val isTrueNameSpam = remember(isTrueName, cachedTrueName) {
+        isTrueName && cachedTrueName != null &&
+            SmsTrueNameHelper.isSpamEntry(cachedTrueName.isSpam, cachedTrueName.spamScore)
+    }
+    val displayName = remember(matchedContact, isTrueName, cachedTrueName, address, initialDisplayName) {
+        when {
+            !matchedContact?.name.isNullOrBlank() -> matchedContact!!.name
+            isTrueName && !cachedTrueName?.callerName.isNullOrBlank() -> cachedTrueName!!.callerName
+            else -> initialDisplayName.ifBlank { address }
+        }
+    }
+    val avatarPhotoUri = remember(matchedContact, isTrueName, cachedTrueName) {
+        when {
+            matchedContact?.photoUri != null -> matchedContact.photoUri
+            isTrueName && !cachedTrueName?.imageUrl.isNullOrBlank() -> Uri.parse(cachedTrueName!!.imageUrl)
+            else -> null
+        }
+    }
+    val headerSubtitle = remember(displayName, address, isTrueName, cachedTrueName) {
+        val loc = if (isTrueName) cachedTrueName?.address?.trim().orEmpty() else ""
+        when {
+            displayName != address && loc.isNotEmpty() -> "$address · $loc"
+            displayName != address -> address
+            loc.isNotEmpty() -> loc
+            else -> ""
+        }
     }
     val isAlphanumericSender = remember(address) { address.any(Char::isLetter) }
     val segmentInfo = remember(draftText) { SmsSegmentsCalculator.calculate(draftText) }
@@ -164,6 +215,34 @@ fun MessageThreadScreen(
 
     LaunchedEffect(Unit) {
         vm.refreshSimAccounts()
+    }
+
+    // Automatically resolve TrueName when opening a thread from an unknown phone number.
+    LaunchedEffect(address, isEligibleForTrueName, trueNameSession.isLoggedIn, trueNameSession.autoLookupEnabled) {
+        if (isEligibleForTrueName &&
+            cachedTrueName == null &&
+            trueNameSession.isLoggedIn &&
+            trueNameSession.autoLookupEnabled
+        ) {
+            vm.prefetchTrueNamesForHistory(listOf(address))
+        }
+    }
+
+    fun triggerManualTrueNameLookup() {
+        if (isLookingUpTrueName || !isEligibleForTrueName) return
+        isLookingUpTrueName = true
+        vm.lookupTrueNameForHandle(address, forceRefresh = isTrueName) { result ->
+            isLookingUpTrueName = false
+            val msg = when (result) {
+                is TrueNameRepository.TrueNameLookupResult.Success -> {
+                    if (result.entry.callerName.isNotBlank()) "TrueName: ${result.entry.callerName}"
+                    else "TrueName entry updated"
+                }
+                is TrueNameRepository.TrueNameLookupResult.NotFound -> result.message.ifBlank { "No TrueName match found" }
+                is TrueNameRepository.TrueNameLookupResult.Error -> result.message.ifBlank { "TrueName lookup failed" }
+            }
+            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+        }
     }
 
     LaunchedEffect(threadId, address, refreshTrigger) {
@@ -237,6 +316,12 @@ fun MessageThreadScreen(
         }
     }
 
+    fun appendToDraft(text: String) {
+        val clean = text.trim()
+        if (clean.isEmpty()) return
+        draftText = if (draftText.isBlank()) clean else "${draftText.trimEnd()}\n\n$clean"
+    }
+
     if (showSimPicker) {
         SimSelectorBottomSheet(
             simLines = simLines,
@@ -246,14 +331,48 @@ fun MessageThreadScreen(
         )
     }
 
-    if (showContactPicker) {
-        ContactAsTextPickerSheet(
-            contacts = contacts,
-            onContactFormatted = { formatted ->
-                draftText = if (draftText.isBlank()) formatted else "${draftText.trimEnd()}\n\n$formatted"
-            },
-            onDismiss = { showContactPicker = false }
+    if (showAttachMenu) {
+        SmsAttachMenuSheet(
+            onSelect = { option -> activeAttachOption = option },
+            onPasteClipboard = { text -> appendToDraft(text) },
+            onDismiss = { showAttachMenu = false }
         )
+    }
+
+    when (activeAttachOption) {
+        SmsAttachOption.CONTACT -> ContactAsTextPickerSheet(
+            contacts = contacts,
+            onContactFormatted = { formatted -> appendToDraft(formatted) },
+            onDismiss = { activeAttachOption = null }
+        )
+        SmsAttachOption.LOCATION -> LocationInsertSheet(
+            onInsertText = { text -> appendToDraft(text) },
+            onDismiss = { activeAttachOption = null }
+        )
+        SmsAttachOption.DATE_TIME -> DateTimeInsertSheet(
+            onInsertText = { text -> appendToDraft(text) },
+            onDismiss = { activeAttachOption = null }
+        )
+        SmsAttachOption.MEETING -> MeetingInsertSheet(
+            onInsertText = { text -> appendToDraft(text) },
+            onDismiss = { activeAttachOption = null }
+        )
+        SmsAttachOption.RECENT_CALL -> RecentCallAsTextPickerSheet(
+            callLog = callLog,
+            onInsertText = { text -> appendToDraft(text) },
+            onDismiss = { activeAttachOption = null }
+        )
+        SmsAttachOption.MY_NUMBER -> MyNumberInsertSheet(
+            simLines = simLines,
+            selectedSim = selectedSim,
+            onInsertText = { text -> appendToDraft(text) },
+            onDismiss = { activeAttachOption = null }
+        )
+        SmsAttachOption.TEMPLATES -> SmsTemplatesSheet(
+            onInsertText = { text -> appendToDraft(text) },
+            onDismiss = { activeAttachOption = null }
+        )
+        SmsAttachOption.CLIPBOARD, null -> Unit
     }
 
     if (showDeleteThreadConfirm) {
@@ -308,20 +427,36 @@ fun MessageThreadScreen(
                     ) {
                         ContactAvatar(
                             name = displayName,
-                            photoUri = contactPhotoUri,
-                            size = 36.dp
+                            photoUri = avatarPhotoUri,
+                            size = 36.dp,
+                            backgroundColor = if (isTrueNameSpam) {
+                                MaterialTheme.colorScheme.errorContainer
+                            } else {
+                                MaterialTheme.colorScheme.primaryContainer
+                            },
+                            contentColor = if (isTrueNameSpam) {
+                                MaterialTheme.colorScheme.onErrorContainer
+                            } else {
+                                MaterialTheme.colorScheme.onPrimaryContainer
+                            }
                         )
                         Column {
-                            Text(
-                                text = displayName,
+                            CallerNameWithTrueNameFlag(
+                                name = displayName,
+                                isTrueName = isTrueName,
                                 style = MaterialTheme.typography.titleMedium,
+                                color = if (isTrueNameSpam) {
+                                    MaterialTheme.colorScheme.error
+                                } else {
+                                    MaterialTheme.colorScheme.onSurface
+                                },
                                 fontWeight = FontWeight.SemiBold,
                                 maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                                compactBadge = true
                             )
-                            if (displayName != address) {
+                            if (headerSubtitle.isNotEmpty() || isLookingUpTrueName) {
                                 Text(
-                                    text = address,
+                                    text = if (isLookingUpTrueName) "Looking up TrueName…" else headerSubtitle,
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 1,
@@ -348,6 +483,17 @@ fun MessageThreadScreen(
                             expanded = showOverflowMenu,
                             onDismissRequest = { showOverflowMenu = false }
                         ) {
+                            if (isEligibleForTrueName) {
+                                DropdownMenuItem(
+                                    text = { Text(if (isTrueName) "Refresh TrueName" else "Look up with TrueName") },
+                                    leadingIcon = { Icon(Icons.Default.PersonSearch, contentDescription = null) },
+                                    enabled = !isLookingUpTrueName,
+                                    onClick = {
+                                        showOverflowMenu = false
+                                        triggerManualTrueNameLookup()
+                                    }
+                                )
+                            }
                             DropdownMenuItem(
                                 text = { Text("Search in chat") },
                                 leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
@@ -424,6 +570,46 @@ fun MessageThreadScreen(
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp, vertical = 6.dp)
                 )
+            }
+
+            // TrueName spam warning banner when sender is flagged as spam
+            if (isTrueNameSpam && cachedTrueName != null) {
+                Surface(
+                    color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.85f),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("sms_thread_spam_banner")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.ErrorOutline,
+                            contentDescription = "Spam warning",
+                            tint = MaterialTheme.colorScheme.onErrorContainer,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            TrueNameSpamBadge(spamScore = cachedTrueName.spamScore)
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                text = SmsTrueNameHelper.formatSpamBannerDetail(
+                                    spamType = cachedTrueName.spamType,
+                                    spamScore = cachedTrueName.spamScore,
+                                    address = cachedTrueName.address
+                                ),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.9f),
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
             }
 
             // Sticky quick OTP banner at top when the thread has a recent OTP
@@ -569,7 +755,7 @@ fun MessageThreadScreen(
                 }
             }
 
-            // Composer Area with dedicated SIM selection button + Add contact as text button
+            // Composer Area with dedicated SIM selector pill + "+" insert button (Contact, Location, etc.)
             Surface(
                 tonalElevation = 3.dp,
                 color = MaterialTheme.colorScheme.surfaceContainer,
@@ -581,7 +767,7 @@ fun MessageThreadScreen(
                         .padding(horizontal = 10.dp, vertical = 8.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    // Top utility strip: Dedicated SIM selector pill (SIM only, never SIP) + Contact-as-text + segment counter
+                    // Top utility strip: Dedicated SIM selector pill (SIM only, never SIP) + segment counter
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
@@ -626,35 +812,6 @@ fun MessageThreadScreen(
                             }
                         }
 
-                        Surface(
-                            onClick = { showContactPicker = true },
-                            shape = RoundedCornerShape(16.dp),
-                            color = MaterialTheme.colorScheme.secondaryContainer,
-                            modifier = Modifier
-                                .heightIn(min = 48.dp)
-                                .testTag("messages_add_contact_button")
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.PersonAdd,
-                                    contentDescription = "Insert contact as text",
-                                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Text(
-                                    text = "Contact",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = FontWeight.Medium,
-                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                    maxLines = 1
-                                )
-                            }
-                        }
-
                         Spacer(Modifier.weight(1f))
 
                         if (segmentInfo.charCount > 0) {
@@ -672,6 +829,24 @@ fun MessageThreadScreen(
                         verticalAlignment = Alignment.Bottom,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
+                        Surface(
+                            onClick = { showAttachMenu = true },
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.secondaryContainer,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("messages_attach_plus_button")
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Default.Add,
+                                    contentDescription = "Insert contact, location, or more",
+                                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    modifier = Modifier.size(24.dp)
+                                )
+                            }
+                        }
+
                         OutlinedTextField(
                             value = draftText,
                             onValueChange = { draftText = it },

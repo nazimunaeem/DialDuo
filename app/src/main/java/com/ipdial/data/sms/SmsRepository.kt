@@ -152,7 +152,11 @@ object SmsRepository {
         val conversations = byThread.values.map { acc ->
             val key = SmsAddressMatcher.normalizeKey(acc.address)
             val matchedContact = if (key.isNotEmpty()) contactByKey[key] else null
-            val trueNameEntry = if (matchedContact == null && trueNameCache.isNotEmpty() && acc.address.any(Char::isDigit)) {
+            val trueNameEntry = if (
+                matchedContact == null &&
+                trueNameCache.isNotEmpty() &&
+                SmsTrueNameHelper.isEligibleSender(acc.address)
+            ) {
                 TrueNameUtils.lookupCandidateKeys(acc.address, countryIso)
                     .firstNotNullOfOrNull { candidate -> trueNameCache[candidate] }
             } else {
@@ -162,6 +166,7 @@ object SmsRepository {
                 ?: trueNameEntry?.callerName?.takeIf { it.isNotBlank() }
                 ?: acc.address
             val photoUri = matchedContact?.photoUri
+            val hasTrueName = matchedContact == null && trueNameEntry?.callerName?.isNotBlank() == true
 
             SmsConversation(
                 threadId = acc.threadId,
@@ -175,7 +180,12 @@ object SmsRepository {
                 isOtp = acc.latestOtpCode != null,
                 otpCode = acc.latestOtpCode,
                 isSavedContact = matchedContact != null,
-                isTrueName = matchedContact == null && trueNameEntry?.callerName?.isNotBlank() == true,
+                isTrueName = hasTrueName,
+                trueNameSpamScore = if (hasTrueName) trueNameEntry?.spamScore ?: 0 else 0,
+                trueNameIsSpam = if (hasTrueName) trueNameEntry?.isSpam ?: false else false,
+                trueNameSpamType = if (hasTrueName) trueNameEntry?.spamType.orEmpty() else "",
+                trueNameAddress = if (hasTrueName) trueNameEntry?.address.orEmpty() else "",
+                trueNameImageUrl = if (hasTrueName) trueNameEntry?.imageUrl.orEmpty() else "",
                 contactId = matchedContact?.id.orEmpty(),
                 contactPhotoUri = photoUri,
                 isOutgoingLast = acc.isOutgoingLast

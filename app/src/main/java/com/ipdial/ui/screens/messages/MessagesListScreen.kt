@@ -1,5 +1,6 @@
 package com.ipdial.ui.screens.messages
 
+import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -21,6 +22,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -32,6 +34,7 @@ import androidx.compose.material.icons.filled.DoneAll
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.MarkEmailRead
 import androidx.compose.material.icons.filled.MarkEmailUnread
+import androidx.compose.material.icons.filled.PersonSearch
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Sms
 import androidx.compose.material3.AlertDialog
@@ -60,7 +63,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -77,15 +82,20 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.ipdial.data.sms.SmsConversation
 import com.ipdial.data.sms.SmsFilter
 import com.ipdial.data.sms.SmsRepository
+import com.ipdial.data.sms.SmsTrueNameHelper
+import com.ipdial.data.truename.TrueNameRepository
 import com.ipdial.service.sim.SimLine
 import com.ipdial.service.sms.DefaultSmsHelper
 import com.ipdial.ui.SipViewModel
+import com.ipdial.ui.components.CallerNameWithTrueNameFlag
 import com.ipdial.ui.components.ConfirmDeleteDialog
 import com.ipdial.ui.components.ContactAvatar
+import com.ipdial.ui.components.TrueNameSpamBadge
 import com.ipdial.ui.theme.GlassMode
 import com.ipdial.ui.theme.LocalGlassMode
 import com.ipdial.ui.theme.glass
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -172,6 +182,54 @@ fun MessagesListScreen(
             else conv.displayName.lowercase().contains(q) ||
                 conv.address.lowercase().contains(q) ||
                 conv.snippet.lowercase().contains(q)
+        }
+    }
+
+    val listState = rememberLazyListState()
+    val currentFilteredByThread by rememberUpdatedState(
+        filteredConversations.associateBy { it.threadId }
+    )
+
+    // Auto-lookup visible unknown phone-number conversations (never alphanumeric sender IDs).
+    LaunchedEffect(listState, vm, trueNameSession.isLoggedIn, trueNameSession.autoLookupEnabled) {
+        if (!trueNameSession.isLoggedIn || !trueNameSession.autoLookupEnabled) return@LaunchedEffect
+        snapshotFlow {
+            val map = currentFilteredByThread
+            listState.layoutInfo.visibleItemsInfo.mapNotNull { info ->
+                (info.key as? Long)?.let { id -> map[id] }
+            }
+        }
+            .distinctUntilChanged()
+            .collect { visible ->
+                val unknownHandles = visible
+                    .filter { conv ->
+                        !conv.isSavedContact &&
+                            !conv.isTrueName &&
+                            SmsTrueNameHelper.isEligibleSender(conv.address)
+                    }
+                    .map { it.address }
+                if (unknownHandles.isNotEmpty()) {
+                    vm.prefetchTrueNamesForHistory(unknownHandles)
+                }
+            }
+    }
+
+    fun lookupConversationTrueName(conv: SmsConversation) {
+        Toast.makeText(
+            context,
+            if (conv.isTrueName) "Refreshing TrueName…" else "Looking up with TrueName…",
+            Toast.LENGTH_SHORT
+        ).show()
+        vm.lookupTrueNameForHandle(conv.address, forceRefresh = conv.isTrueName) { result ->
+            val msg = when (result) {
+                is TrueNameRepository.TrueNameLookupResult.Success -> {
+                    if (result.entry.callerName.isNotBlank()) "TrueName: ${result.entry.callerName}"
+                    else "TrueName entry updated"
+                }
+                is TrueNameRepository.TrueNameLookupResult.NotFound -> result.message.ifBlank { "No TrueName match found" }
+                is TrueNameRepository.TrueNameLookupResult.Error -> result.message.ifBlank { "TrueName lookup failed" }
+            }
+            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -382,6 +440,7 @@ fun MessagesListScreen(
                 }
                 else -> {
                     LazyColumn(
+                        state = listState,
                         contentPadding = PaddingValues(top = 4.dp, bottom = 148.dp),
                         modifier = Modifier.fillMaxSize()
                     ) {
@@ -396,6 +455,9 @@ fun MessagesListScreen(
                                 },
                                 onCall = {
                                     vm.makeCall(conv.address)
+                                },
+                                onLookupTrueName = {
+                                    lookupConversationTrueName(conv)
                                 },
                                 onToggleRead = {
                                     val markRead = conv.unreadCount > 0
@@ -445,12 +507,17 @@ private fun ConversationRow(
     onClick: () -> Unit,
     onCopyOtp: (String) -> Unit,
     onCall: () -> Unit,
+    onLookupTrueName: () -> Unit,
     onToggleRead: () -> Unit,
     onCopyNumber: () -> Unit,
     onDelete: () -> Unit
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
     val isUnread = conversation.unreadCount > 0
+    val isEligibleForTrueName = !conversation.isSavedContact && SmsTrueNameHelper.isEligibleSender(conversation.address)
+    val avatarPhotoUri = remember(conversation.contactPhotoUri, conversation.trueNameImageUrl) {
+        conversation.contactPhotoUri ?: conversation.trueNameImageUrl.takeIf { it.isNotBlank() }?.let(Uri::parse)
+    }
     val simMatch = remember(conversation.subscriptionId, simLines) {
         if (conversation.subscriptionId < 0) null
         else simLines.firstOrNull { it.subscriptionId == conversation.subscriptionId }
@@ -471,8 +538,18 @@ private fun ConversationRow(
         ) {
             ContactAvatar(
                 name = conversation.displayName,
-                photoUri = conversation.contactPhotoUri,
-                size = 48.dp
+                photoUri = avatarPhotoUri,
+                size = 48.dp,
+                backgroundColor = if (conversation.isTrueNameSpam) {
+                    MaterialTheme.colorScheme.errorContainer
+                } else {
+                    MaterialTheme.colorScheme.primaryContainer
+                },
+                contentColor = if (conversation.isTrueNameSpam) {
+                    MaterialTheme.colorScheme.onErrorContainer
+                } else {
+                    MaterialTheme.colorScheme.onPrimaryContainer
+                }
             )
             Column(modifier = Modifier.weight(1f)) {
                 Row(
@@ -480,12 +557,18 @@ private fun ConversationRow(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Text(
-                        text = conversation.displayName,
+                    CallerNameWithTrueNameFlag(
+                        name = conversation.displayName,
+                        isTrueName = conversation.isTrueName,
                         style = MaterialTheme.typography.bodyLarge,
+                        color = if (conversation.isTrueNameSpam) {
+                            MaterialTheme.colorScheme.error
+                        } else {
+                            MaterialTheme.colorScheme.onSurface
+                        },
                         fontWeight = if (isUnread) FontWeight.Bold else FontWeight.SemiBold,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+                        compactBadge = true,
                         modifier = Modifier.weight(1f)
                     )
                     if (simLabel != null) {
@@ -531,24 +614,24 @@ private fun ConversationRow(
                     }
                 }
 
-                if (conversation.isTrueName || !conversation.otpCode.isNullOrBlank()) {
+                val showNumberMeta = conversation.isTrueName && conversation.displayName != conversation.address
+                if (conversation.isTrueNameSpam || showNumberMeta || !conversation.otpCode.isNullOrBlank()) {
                     Spacer(Modifier.height(6.dp))
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        if (conversation.isTrueName) {
-                            Surface(
-                                shape = RoundedCornerShape(8.dp),
-                                color = MaterialTheme.colorScheme.secondaryContainer
-                            ) {
-                                Text(
-                                    text = "TrueName",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                )
-                            }
+                        if (conversation.isTrueNameSpam) {
+                            TrueNameSpamBadge(spamScore = conversation.trueNameSpamScore)
+                        }
+                        if (showNumberMeta) {
+                            Text(
+                                text = conversation.address,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                         conversation.otpCode?.let { otp ->
                             OtpCopyChip(
@@ -573,6 +656,16 @@ private fun ConversationRow(
                     onClick = {
                         menuExpanded = false
                         onCopyOtp(conversation.otpCode)
+                    }
+                )
+            }
+            if (isEligibleForTrueName) {
+                DropdownMenuItem(
+                    text = { Text(if (conversation.isTrueName) "Refresh TrueName" else "Look up with TrueName") },
+                    leadingIcon = { Icon(Icons.Default.PersonSearch, contentDescription = null) },
+                    onClick = {
+                        menuExpanded = false
+                        onLookupTrueName()
                     }
                 )
             }

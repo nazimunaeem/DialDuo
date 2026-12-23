@@ -99,4 +99,76 @@ class SmsHelpersTest {
         assertFalse(DefaultSmsHelper.shouldPromptDefaultSmsOnToggle(newEnabled = false, alreadyDefaultSms = false))
         assertFalse(DefaultSmsHelper.shouldPromptDefaultSmsOnToggle(newEnabled = false, alreadyDefaultSms = true))
     }
+
+    @Test
+    fun trueNameHelper_filtersOutAlphanumericSendersAndShortcodes() {
+        assertTrue(SmsTrueNameHelper.isEligibleSender("+8801712345678"))
+        assertTrue(SmsTrueNameHelper.isEligibleSender("01712-345678"))
+        assertFalse(SmsTrueNameHelper.isEligibleSender(""))
+        assertFalse(SmsTrueNameHelper.isEligibleSender("bKash"))
+        assertFalse(SmsTrueNameHelper.isEligibleSender("GP-1234567"))
+        assertFalse(SmsTrueNameHelper.isEligibleSender("16247"))
+    }
+
+    @Test
+    fun trueNameHelper_formatsNotificationSubTextTitleAndSpamBanner() {
+        assertNull(SmsTrueNameHelper.formatNotificationSubText(isTrueName = false, isSpam = false, spamScore = 0))
+        assertEquals(
+            "TrueName",
+            SmsTrueNameHelper.formatNotificationSubText(isTrueName = true, isSpam = false, spamScore = 0)
+        )
+        assertEquals(
+            "Likely Spam · TrueName",
+            SmsTrueNameHelper.formatNotificationSubText(isTrueName = true, isSpam = true, spamScore = 0)
+        )
+        assertEquals(
+            "Spam (42) · TrueName",
+            SmsTrueNameHelper.formatNotificationSubText(isTrueName = true, isSpam = true, spamScore = 42)
+        )
+        assertEquals(
+            "⚠ Loan Promo",
+            SmsTrueNameHelper.formatNotificationTitle("Loan Promo", "01700000000", isSpam = true, spamScore = 10)
+        )
+        assertEquals(
+            "Alice",
+            SmsTrueNameHelper.formatNotificationTitle("Alice", "01700000000", isSpam = false, spamScore = 0)
+        )
+        assertEquals(
+            "Telemarketer · Spam score 42 · Dhaka",
+            SmsTrueNameHelper.formatSpamBannerDetail("Telemarketer", 42, "Dhaka")
+        )
+        assertEquals(
+            "Reported as likely spam by TrueName",
+            SmsTrueNameHelper.formatSpamBannerDetail("", 0, "")
+        )
+    }
+
+    @Test
+    fun insertFormatters_formatsLocationMeetingAndOwnNumber() {
+        assertEquals(
+            "https://maps.google.com/?q=23.793700,90.406600",
+            SmsInsertFormatters.formatMapsCoordsUrl(23.7937, 90.4066)
+        )
+        assertEquals(
+            "My location:\nBanani, Dhaka\nhttps://maps.google.com/?q=23.793700,90.406600",
+            SmsInsertFormatters.formatLocationText(23.7937, 90.4066, "Banani, Dhaka", 12f)
+        )
+        assertEquals(
+            "Location: Dhanmondi Lake\nhttps://maps.google.com/?q=Dhanmondi+Lake",
+            SmsInsertFormatters.formatPlaceLinkText("Dhanmondi Lake")
+        )
+        assertEquals(
+            "Meeting: Project Sync\nWhen: Tue 3:00 PM\nWhere: Gulshan Office\nNote: Bring notes",
+            SmsInsertFormatters.formatMeetingText("Project Sync", "Tue 3:00 PM", "Gulshan Office", "Bring notes")
+        )
+        assertEquals(
+            "My number (SIM 1): +8801712345678",
+            SmsInsertFormatters.formatMyNumberText("+8801712345678", "SIM 1")
+        )
+        assertEquals(
+            "+880 1712-345678",
+            SmsInsertFormatters.extractPhoneNumberCandidate("Grameenphone · +880 1712-345678")
+        )
+        assertNull(SmsInsertFormatters.extractPhoneNumberCandidate("SIM 1 · Carrier"))
+    }
 }
