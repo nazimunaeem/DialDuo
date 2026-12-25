@@ -315,6 +315,10 @@
             android:name=".service.sms.SmsActionReceiver"
             android:exported="false" />
 
+        <receiver
+            android:name=".service.sms.ScheduledSmsReceiver"
+            android:exported="false" />
+
         <!-- Scheduled call alert service & receiver -->
         <service
             android:name=".data.scheduler.ScheduledCallAlertService"

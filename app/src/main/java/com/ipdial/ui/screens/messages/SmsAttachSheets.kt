@@ -30,6 +30,7 @@ import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.filled.ScheduleSend
 import androidx.compose.material.icons.filled.SimCard
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -71,6 +72,7 @@ import java.util.Calendar
 enum class SmsAttachOption {
     CONTACT,
     LOCATION,
+    SCHEDULE,
     DATE_TIME,
     MEETING,
     RECENT_CALL,
@@ -108,6 +110,7 @@ fun SmsAttachMenuSheet(
     val tiles = listOf(
         AttachTileSpec(SmsAttachOption.CONTACT, "Contact", Icons.Default.PersonAdd, Color(0xFF1565C0), "sms_attach_contact"),
         AttachTileSpec(SmsAttachOption.LOCATION, "Location", Icons.Default.LocationOn, Color(0xFF00897B), "sms_attach_location"),
+        AttachTileSpec(SmsAttachOption.SCHEDULE, "Schedule", Icons.Default.ScheduleSend, Color(0xFF00796B), "sms_attach_schedule"),
         AttachTileSpec(SmsAttachOption.DATE_TIME, "Date & Time", Icons.Default.Event, Color(0xFFEF6C00), "sms_attach_datetime"),
         AttachTileSpec(SmsAttachOption.MEETING, "Meeting", Icons.Default.Schedule, Color(0xFF5E35B1), "sms_attach_meeting"),
         AttachTileSpec(SmsAttachOption.RECENT_CALL, "Recent Call", Icons.Default.History, Color(0xFF0277BD), "sms_attach_recent"),
@@ -144,7 +147,7 @@ fun SmsAttachMenuSheet(
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier.padding(horizontal = 4.dp)
             )
-            tiles.chunked(4).forEach { rowItems ->
+            tiles.chunked(3).forEach { rowItems ->
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)

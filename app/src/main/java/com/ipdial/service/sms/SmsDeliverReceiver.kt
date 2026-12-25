@@ -62,7 +62,9 @@ class SmsDeliverReceiver : BroadcastReceiver() {
             context = context,
             threadId = threadId,
             senderAddress = sender,
-            body = body
+            body = body,
+            subscriptionId = subId,
+            timestampMs = timestampMs
         )
 
         if (!SmsNotificationHelper.needsBackgroundTrueNameLookup(context, sender)) {
@@ -86,6 +88,8 @@ class SmsDeliverReceiver : BroadcastReceiver() {
                             threadId = threadId,
                             senderAddress = sender,
                             body = body,
+                            subscriptionId = subId,
+                            timestampMs = timestampMs,
                             contactNameOverride = contactCheck.name,
                             silentUpdate = true
                         )
@@ -101,6 +105,8 @@ class SmsDeliverReceiver : BroadcastReceiver() {
                             threadId = threadId,
                             senderAddress = sender,
                             body = body,
+                            subscriptionId = subId,
+                            timestampMs = timestampMs,
                             trueNameEntryOverride = entry,
                             silentUpdate = true
                         )

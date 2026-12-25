@@ -29,6 +29,7 @@ class BootReceiver : BroadcastReceiver() {
             CoroutineScope(Dispatchers.IO).launch {
                 try {
                     CallSchedulerManager.rescheduleAllPending(appContext)
+                    com.ipdial.data.sms.ScheduledSmsManager.rescheduleAllPending(appContext)
                     val hasMic = ContextCompat.checkSelfPermission(
                         appContext,
                         Manifest.permission.RECORD_AUDIO
