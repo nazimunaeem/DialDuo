@@ -9,6 +9,7 @@ import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
 import com.ipdial.data.model.CallState
 import com.ipdial.data.model.RegStatus
+import com.ipdial.data.model.Transport
 import com.ipdial.data.repository.AccountRepository
 import kotlinx.coroutines.flow.first
 
@@ -44,16 +45,41 @@ class SipKeepAliveWorker(
                 return Result.success()
             }
 
-            val hasRegistered = enabledAccounts.any { it.regStatus == RegStatus.REGISTERED }
+            val networkKind = SipKeepAliveScheduler.detectNetworkKind(appContext)
+            val isConnected = networkKind != SipRegistrationPolicy.NetworkKind.OFFLINE
+            val registeredAccounts = enabledAccounts.filter { it.regStatus == RegStatus.REGISTERED }
+            val hasRegistered = registeredAccounts.isNotEmpty()
+            val allRegisteredUseTcpOrTls = hasRegistered && registeredAccounts.all {
+                it.transport == Transport.TCP || it.transport == Transport.TLS
+            }
             val hasActiveCall = SipEngine.callSession.value != null &&
                 SipEngine.callSession.value?.state != CallState.DISCONNECTED
             val interval = SipKeepAlivePolicy.computeWakeIntervalMs(
                 hasActiveCall = hasActiveCall,
                 hasRegisteredAccount = hasRegistered,
-                isConnected = true
+                isConnected = isConnected,
+                networkKind = networkKind,
+                allRegisteredUseTcpOrTls = allRegisteredUseTcpOrTls
             )
-            SipKeepAliveScheduler.scheduleNextAlarm(appContext, interval)
-            SipService.pokeKeepAlive(appContext, fromAllowlistedTrigger = false)
+            val useExact = SipKeepAlivePolicy.shouldUseExactAlarm(
+                hasActiveCall = hasActiveCall,
+                hasRegisteredAccount = hasRegistered,
+                isConnected = isConnected
+            )
+            SipKeepAliveScheduler.scheduleNextAlarm(appContext, interval, exact = useExact)
+
+            val allHealthyAndFresh = isConnected && SipService.areEnabledAccountsHealthyAndFresh(
+                enabledAccounts = enabledAccounts,
+                networkKind = networkKind
+            )
+            if (!SipKeepAlivePolicy.shouldSkipKeepAliveWake(
+                    isConnected = isConnected,
+                    isServiceRunning = SipService.isForegroundRunning,
+                    allEnabledHealthyAndFresh = allHealthyAndFresh
+                )
+            ) {
+                SipService.pokeKeepAlive(appContext, fromAllowlistedTrigger = false)
+            }
             Result.success()
         } catch (t: Throwable) {
             Log.w("SipKeepAliveWorker", "Watchdog tick error: ${t.message}")

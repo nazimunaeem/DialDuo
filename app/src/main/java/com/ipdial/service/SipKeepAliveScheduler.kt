@@ -4,6 +4,8 @@ import android.app.AlarmManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.os.Build
 import android.os.SystemClock
 import android.util.Log
@@ -21,6 +23,32 @@ object SipKeepAliveScheduler {
     private const val UNIQUE_WATCHDOG_WORK = "ipdial_sip_keepalive_watchdog"
     private const val PREFS_NAME = "ipdial_sip_keepalive_prefs"
     private const val KEY_EXPLICIT_STOP = "explicit_stop"
+
+    fun detectNetworkKind(cm: ConnectivityManager?): SipRegistrationPolicy.NetworkKind {
+        if (cm == null) return SipRegistrationPolicy.NetworkKind.OFFLINE
+        return try {
+            val active = cm.activeNetwork ?: return SipRegistrationPolicy.NetworkKind.OFFLINE
+            val caps = cm.getNetworkCapabilities(active) ?: return SipRegistrationPolicy.NetworkKind.OFFLINE
+            if (!caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) {
+                return SipRegistrationPolicy.NetworkKind.OFFLINE
+            }
+            when {
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+                    caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) ->
+                    SipRegistrationPolicy.NetworkKind.WIFI
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) ->
+                    SipRegistrationPolicy.NetworkKind.CELLULAR
+                else -> SipRegistrationPolicy.NetworkKind.OTHER
+            }
+        } catch (_: Throwable) {
+            SipRegistrationPolicy.NetworkKind.OFFLINE
+        }
+    }
+
+    fun detectNetworkKind(context: Context): SipRegistrationPolicy.NetworkKind {
+        val cm = context.applicationContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+        return detectNetworkKind(cm)
+    }
 
     fun canScheduleExactAlarms(context: Context): Boolean {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return true
@@ -56,7 +84,8 @@ object SipKeepAliveScheduler {
     fun sync(
         context: Context,
         enabled: Boolean,
-        intervalMs: Long = SipKeepAlivePolicy.DEFAULT_WAKE_INTERVAL_MS
+        intervalMs: Long = SipKeepAlivePolicy.DEFAULT_WAKE_INTERVAL_MS,
+        exact: Boolean = false
     ) {
         val appContext = context.applicationContext
         if (!enabled) {
@@ -64,13 +93,14 @@ object SipKeepAliveScheduler {
             cancelWatchdog(appContext)
             return
         }
-        scheduleNextAlarm(appContext, intervalMs)
+        scheduleNextAlarm(appContext, intervalMs, exact = exact)
         scheduleWatchdog(appContext)
     }
 
     fun scheduleNextAlarm(
         context: Context,
-        intervalMs: Long = SipKeepAlivePolicy.DEFAULT_WAKE_INTERVAL_MS
+        intervalMs: Long = SipKeepAlivePolicy.DEFAULT_WAKE_INTERVAL_MS,
+        exact: Boolean = false
     ) {
         val appContext = context.applicationContext
         val am = appContext.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
@@ -78,7 +108,7 @@ object SipKeepAliveScheduler {
         val clampedDelayMs = intervalMs.coerceAtLeast(SipKeepAlivePolicy.MIN_WAKE_INTERVAL_MS)
         val triggerAtElapsed = SystemClock.elapsedRealtime() + clampedDelayMs
         try {
-            if (canScheduleExactAlarms(appContext)) {
+            if (exact && canScheduleExactAlarms(appContext)) {
                 try {
                     am.setExactAndAllowWhileIdle(
                         AlarmManager.ELAPSED_REALTIME_WAKEUP,

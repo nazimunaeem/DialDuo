@@ -10,13 +10,18 @@ class TrueNamePrefs(context: Context) {
 
     fun saveApiKey(apiKey: String) {
         val trimmed = apiKey.trim()
+        val stored = if (trimmed.isNotEmpty()) com.ipdial.util.CryptoHelper.encrypt(trimmed) else ""
         prefs.edit()
-            .putString(KEY_API_KEY, trimmed)
+            .putString(KEY_API_KEY, stored)
             .putBoolean(KEY_IS_LOGGED_IN, trimmed.isNotEmpty())
             .apply()
     }
 
-    fun getApiKey(): String = prefs.getString(KEY_API_KEY, "").orEmpty()
+    fun getApiKey(): String {
+        val raw = prefs.getString(KEY_API_KEY, "").orEmpty()
+        if (raw.isEmpty()) return ""
+        return com.ipdial.util.CryptoHelper.decryptIfEncrypted(raw)
+    }
 
     fun isLoggedIn(): Boolean = getApiKey().isNotBlank()
 

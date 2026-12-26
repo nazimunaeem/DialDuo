@@ -40,9 +40,9 @@ class SipKeepAlivePolicyTest {
     }
 
     @Test
-    fun computeWakeIntervalMs_prioritizesActiveCallsAndRecoveryOverIdleAndOffline() {
+    fun computeWakeIntervalMs_adaptsToOfflineActiveCallRecoveryWifiCellularAndTcpTls() {
         assertEquals(
-            SipKeepAlivePolicy.MIN_WAKE_INTERVAL_MS,
+            SipKeepAlivePolicy.ACTIVE_CALL_WAKE_INTERVAL_MS,
             SipKeepAlivePolicy.computeWakeIntervalMs(
                 hasActiveCall = true,
                 hasRegisteredAccount = true,
@@ -58,7 +58,7 @@ class SipKeepAlivePolicyTest {
             )
         )
         assertEquals(
-            SipKeepAlivePolicy.MIN_WAKE_INTERVAL_MS,
+            SipKeepAlivePolicy.RECOVERY_WAKE_INTERVAL_MS,
             SipKeepAlivePolicy.computeWakeIntervalMs(
                 hasActiveCall = false,
                 hasRegisteredAccount = false,
@@ -66,11 +66,132 @@ class SipKeepAlivePolicyTest {
             )
         )
         assertEquals(
-            SipKeepAlivePolicy.DEFAULT_WAKE_INTERVAL_MS,
+            SipKeepAlivePolicy.WIFI_UDP_WAKE_INTERVAL_MS,
             SipKeepAlivePolicy.computeWakeIntervalMs(
                 hasActiveCall = false,
                 hasRegisteredAccount = true,
+                isConnected = true,
+                networkKind = SipRegistrationPolicy.NetworkKind.WIFI,
+                allRegisteredUseTcpOrTls = false
+            )
+        )
+        assertEquals(
+            SipKeepAlivePolicy.CELLULAR_UDP_WAKE_INTERVAL_MS,
+            SipKeepAlivePolicy.computeWakeIntervalMs(
+                hasActiveCall = false,
+                hasRegisteredAccount = true,
+                isConnected = true,
+                networkKind = SipRegistrationPolicy.NetworkKind.CELLULAR,
+                allRegisteredUseTcpOrTls = false
+            )
+        )
+        assertEquals(
+            SipKeepAlivePolicy.TCP_TLS_WIFI_WAKE_INTERVAL_MS,
+            SipKeepAlivePolicy.computeWakeIntervalMs(
+                hasActiveCall = false,
+                hasRegisteredAccount = true,
+                isConnected = true,
+                networkKind = SipRegistrationPolicy.NetworkKind.WIFI,
+                allRegisteredUseTcpOrTls = true
+            )
+        )
+        assertEquals(
+            SipKeepAlivePolicy.TCP_TLS_CELLULAR_WAKE_INTERVAL_MS,
+            SipKeepAlivePolicy.computeWakeIntervalMs(
+                hasActiveCall = false,
+                hasRegisteredAccount = true,
+                isConnected = true,
+                networkKind = SipRegistrationPolicy.NetworkKind.CELLULAR,
+                allRegisteredUseTcpOrTls = true
+            )
+        )
+    }
+
+    @Test
+    fun shouldUseExactAlarm_reservesExactAlarmsForOnlineRecoveryOnly() {
+        assertFalse(
+            SipKeepAlivePolicy.shouldUseExactAlarm(
+                hasActiveCall = false,
+                hasRegisteredAccount = true,
                 isConnected = true
+            )
+        )
+        assertFalse(
+            SipKeepAlivePolicy.shouldUseExactAlarm(
+                hasActiveCall = false,
+                hasRegisteredAccount = false,
+                isConnected = false
+            )
+        )
+        assertFalse(
+            SipKeepAlivePolicy.shouldUseExactAlarm(
+                hasActiveCall = true,
+                hasRegisteredAccount = false,
+                isConnected = true
+            )
+        )
+        assertTrue(
+            SipKeepAlivePolicy.shouldUseExactAlarm(
+                hasActiveCall = false,
+                hasRegisteredAccount = false,
+                isConnected = true
+            )
+        )
+    }
+
+    @Test
+    fun shouldSkipKeepAliveWake_skipsWhenOfflineOrServiceHealthyAndFresh() {
+        assertTrue(
+            SipKeepAlivePolicy.shouldSkipKeepAliveWake(
+                isConnected = false,
+                isServiceRunning = false,
+                allEnabledHealthyAndFresh = false
+            )
+        )
+        assertTrue(
+            SipKeepAlivePolicy.shouldSkipKeepAliveWake(
+                isConnected = true,
+                isServiceRunning = true,
+                allEnabledHealthyAndFresh = true
+            )
+        )
+        assertFalse(
+            SipKeepAlivePolicy.shouldSkipKeepAliveWake(
+                isConnected = true,
+                isServiceRunning = false,
+                allEnabledHealthyAndFresh = true
+            )
+        )
+        assertFalse(
+            SipKeepAlivePolicy.shouldSkipKeepAliveWake(
+                isConnected = true,
+                isServiceRunning = true,
+                allEnabledHealthyAndFresh = false
+            )
+        )
+    }
+
+    @Test
+    fun computeRefreshThresholdMs_scalesByNetworkAndTransport() {
+        assertEquals(
+            SipKeepAlivePolicy.TCP_TLS_REFRESH_THRESHOLD_MS,
+            SipKeepAlivePolicy.computeRefreshThresholdMs(
+                networkKind = SipRegistrationPolicy.NetworkKind.CELLULAR,
+                useTcpOrTls = true
+            )
+        )
+        assertEquals(
+            SipKeepAlivePolicy.WIFI_UDP_REFRESH_THRESHOLD_MS,
+            SipKeepAlivePolicy.computeRefreshThresholdMs(
+                networkKind = SipRegistrationPolicy.NetworkKind.WIFI,
+                useTcpOrTls = false
+            )
+        )
+        assertEquals(
+            SipKeepAlivePolicy.CELLULAR_UDP_REFRESH_THRESHOLD_MS,
+            SipKeepAlivePolicy.computeRefreshThresholdMs(
+                networkKind = SipRegistrationPolicy.NetworkKind.CELLULAR,
+                useTcpOrTls = false
             )
         )
     }
@@ -78,8 +199,18 @@ class SipKeepAlivePolicyTest {
     @Test
     fun shouldTriggerProactiveRefresh_respectsMinimumCooldown() {
         assertTrue(SipKeepAlivePolicy.shouldTriggerProactiveRefresh(lastRefreshAtMs = 0L, nowMs = 10_000L))
-        assertFalse(SipKeepAlivePolicy.shouldTriggerProactiveRefresh(lastRefreshAtMs = 100_000L, nowMs = 159_999L))
-        assertTrue(SipKeepAlivePolicy.shouldTriggerProactiveRefresh(lastRefreshAtMs = 100_000L, nowMs = 160_000L))
+        assertFalse(
+            SipKeepAlivePolicy.shouldTriggerProactiveRefresh(
+                lastRefreshAtMs = 100_000L,
+                nowMs = 100_000L + SipKeepAlivePolicy.STALE_REFRESH_THRESHOLD_MS - 1L
+            )
+        )
+        assertTrue(
+            SipKeepAlivePolicy.shouldTriggerProactiveRefresh(
+                lastRefreshAtMs = 100_000L,
+                nowMs = 100_000L + SipKeepAlivePolicy.STALE_REFRESH_THRESHOLD_MS
+            )
+        )
     }
 
     @Test

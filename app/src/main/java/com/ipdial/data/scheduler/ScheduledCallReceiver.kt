@@ -91,6 +91,8 @@ class ScheduledCallReceiver : BroadcastReceiver() {
                         }
                     }
                 }
+            } catch (t: Throwable) {
+                android.util.Log.e("ScheduledCallReceiver", "Scheduled call action $action failed: ${t.message}", t)
             } finally {
                 pendingResult.finish()
             }

@@ -15,6 +15,7 @@ import com.ipdial.data.model.AudioDeviceMode
 import com.ipdial.data.model.CallDirection
 import com.ipdial.data.model.CallState
 import com.ipdial.data.model.RegStatus
+import com.ipdial.data.model.Transport
 import com.ipdial.data.repository.AccountRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineExceptionHandler
@@ -23,6 +24,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -240,6 +242,32 @@ class SipService : Service() {
         @Volatile private var activeInstance: SipService? = null
         @Volatile private var silencedCallId: Int = -1
 
+        /**
+         * Returns true when SipService is alive with clean transports and every enabled
+         * account (excluding permanently auth-failed accounts) is registered, live in
+         * PJSIP, and still within its transport/network refresh threshold.
+         */
+        internal fun areEnabledAccountsHealthyAndFresh(
+            enabledAccounts: List<com.ipdial.data.model.SipAccount>,
+            networkKind: SipRegistrationPolicy.NetworkKind,
+            nowMs: Long = System.currentTimeMillis()
+        ): Boolean {
+            val instance = activeInstance ?: return false
+            if (instance.transportDirty) return false
+            if (enabledAccounts.isEmpty()) return true
+            return enabledAccounts.all { acc ->
+                if (acc.id in instance.authFailedAccounts) return@all true
+                if (acc.regStatus != RegStatus.REGISTERED) return@all false
+                if (!SipEngine.isAccountLive(acc.id)) return@all false
+                val lastMs = instance.lastRegSuccessOrRefreshMs[acc.id] ?: 0L
+                val thresholdMs = SipKeepAlivePolicy.computeRefreshThresholdMs(
+                    networkKind = networkKind,
+                    useTcpOrTls = acc.transport == Transport.TCP || acc.transport == Transport.TLS
+                )
+                !SipKeepAlivePolicy.shouldTriggerProactiveRefresh(lastMs, nowMs, thresholdMs)
+            }
+        }
+
         fun isRingerPlaying(): Boolean = activeInstance?.isRingerActiveInternal() == true
 
         fun silenceRinger(context: Context) {
@@ -291,6 +319,7 @@ class SipService : Service() {
     @Volatile private var queuedNetworkRef: Network? = null
     @Volatile private var lastResumeWakeAttemptMs: Long = 0L
     private var networkChangeJob: kotlinx.coroutines.Job? = null
+    private var offlineDebounceJob: kotlinx.coroutines.Job? = null
     private var defaultNetworkCallback: ConnectivityManager.NetworkCallback? = null
     private var wakeLockRenewalJob: kotlinx.coroutines.Job? = null
     @Volatile private var lastForegroundSignature: String? = null
@@ -692,17 +721,25 @@ class SipService : Service() {
         }
 
         scope.launch {
-            while (true) {
-                delay(10_000)
-                try {
-                    SipEngine.nullSessionIfStale()
-                    if (SipEngine.callSession.value == null &&
-                        lastForegroundMode == SipForegroundPolicy.ForegroundMode.ACTIVE_CALL
-                    ) {
-                        cancelSipIncomingNotification(this@SipService)
-                        syncForegroundNotificationAndType(null, force = true)
-                    }
-                } catch (_: Throwable) {}
+            SipEngine.callSession.collectLatest { session ->
+                if (session == null && lastForegroundMode != SipForegroundPolicy.ForegroundMode.ACTIVE_CALL) {
+                    return@collectLatest
+                }
+                while (SipEngine.callSession.value != null ||
+                    lastForegroundMode == SipForegroundPolicy.ForegroundMode.ACTIVE_CALL
+                ) {
+                    delay(10_000)
+                    try {
+                        SipEngine.nullSessionIfStale()
+                        if (SipEngine.callSession.value == null &&
+                            lastForegroundMode == SipForegroundPolicy.ForegroundMode.ACTIVE_CALL
+                        ) {
+                            cancelSipIncomingNotification(this@SipService)
+                            syncForegroundNotificationAndType(null, force = true)
+                            break
+                        }
+                    } catch (_: Throwable) {}
+                }
             }
         }
     }
@@ -821,25 +858,33 @@ class SipService : Service() {
                     }
                     pendingNetworkKey = null
                     firstPendingTriggerAtMs = 0L
-                    setConnectedState(false)
-                    // Keep lastTransportSignature intact and mark transports dirty so when
-                    // cellular SIM data connects after an offline gap, PJSIP sockets/transports
-                    // are guaranteed to be closed and recreated on the new network.
-                    lastNetworkKey = null
+                    // Keep lastTransportSignature intact and mark transports dirty immediately so
+                    // even a fast Wi-Fi <-> SIM handover still rebuilds dead sockets on arrival.
                     transportDirty = true
-                    retryAttempts.clear()
-                    retryJobs.values.forEach { it.cancel() }
-                    retryJobs.clear()
-                    registeringSinceMs.clear()
-                    scope.launch(Dispatchers.IO) {
-                        if (!isNetworkAvailable(connectivityManager)) {
-                            val freshAccounts = repo.accounts.first()
-                            freshAccounts.filter { it.isEnabled }.forEach {
+                    offlineDebounceJob?.cancel()
+                    offlineDebounceJob = scope.launch(Dispatchers.IO) {
+                        delay(SipRegistrationPolicy.OFFLINE_DEBOUNCE_MS)
+                        if (isNetworkAvailable(connectivityManager)) {
+                            scheduleNetworkRecovery(connectivityManager, connectivityManager.activeNetwork)
+                            return@launch
+                        }
+                        setConnectedState(false)
+                        lastNetworkKey = null
+                        retryAttempts.clear()
+                        retryJobs.values.forEach { it.cancel() }
+                        retryJobs.clear()
+                        registeringSinceMs.clear()
+                        val freshAccounts = repo.accounts.first()
+                        freshAccounts.filter { it.isEnabled }.forEach {
+                            if (it.regStatus != RegStatus.ERROR || it.regStatusText != "Offline (no internet)") {
                                 repo.updateRegStatus(it.id, RegStatus.ERROR, "Offline (no internet)")
                             }
                         }
+                        syncKeepAliveScheduleFromState()
                     }
                 } else {
+                    offlineDebounceJob?.cancel()
+                    offlineDebounceJob = null
                     scheduleNetworkRecovery(connectivityManager, connectivityManager.activeNetwork)
                 }
             }
@@ -860,6 +905,10 @@ class SipService : Service() {
         linkOverride: android.net.LinkProperties? = null
     ) {
         val targetForInstant = cm.activeNetwork ?: network
+        if (targetForInstant != null && isNetworkAvailable(cm)) {
+            offlineDebounceJob?.cancel()
+            offlineDebounceJob = null
+        }
         if (isExecutingNetworkRecovery) {
             // Never cancel an in-flight PJSIP reconnect/recovery mid-execution; queue one
             // follow-up pass so late 464XLAT IPv4 or DNS updates still apply cleanly afterward.
@@ -903,22 +952,55 @@ class SipService : Service() {
                 setConnectedState(online)
                 if (!online || activeNet == null) return@launch
 
-                // Pre-warm DNS outside registrationMutex/PjsipThread so bionic getaddrinfo()
-                // does not block PjsipThread across Wi-Fi <-> Mobile Data handovers.
-                val prewarmAccounts = runCatching { repo.accounts.first() }.getOrDefault(emptyList())
-                SipEngine.prewarmDnsHosts(prewarmAccounts)
-
-                // Read fresh capabilities and link properties after the debounce/prewarm so 464XLAT
-                // IPv4 addresses or updated cellular DNS servers are captured accurately.
+                // Evaluate the fresh network snapshot BEFORE pre-warming DNS so noisy LTE/5G
+                // capability/validation callbacks on healthy registered accounts never spawn
+                // redundant UDP SRV/A/AAAA queries.
                 val nextSnap = buildNetworkSnapshot(cm, activeNet)
+                val preCheckAccounts = runCatching { repo.accounts.first() }.getOrDefault(emptyList())
+                val preCheckEnabled = preCheckAccounts.filter { it.isEnabled }
+                val preCheckNow = System.currentTimeMillis()
+                val preCheckMissing = preCheckEnabled.any { account ->
+                    SipRegistrationPolicy.needsNetworkRecovery(
+                        regStatus = account.regStatus,
+                        isLiveInEngine = SipEngine.isAccountLive(account.id),
+                        isAuthFailed = account.id in authFailedAccounts,
+                        registeringSinceMs = registeringSinceMs[account.id],
+                        nowMs = preCheckNow
+                    )
+                }
+                val preDecision = SipRegistrationPolicy.evaluateNetworkTransition(
+                    lastTransportSignature = lastTransportSignature,
+                    lastFullKey = lastNetworkKey,
+                    nextTransportSignature = nextSnap?.transportSignature,
+                    nextFullKey = nextSnap?.fullKey,
+                    isOnline = online,
+                    hasUnregisteredOrMissingAccount = preCheckMissing,
+                    hasPendingTransportDirty = transportDirty
+                )
+                if (preDecision.shouldRecover && preCheckEnabled.isNotEmpty()) {
+                    // Pre-warm DNS outside registrationMutex/PjsipThread so bionic getaddrinfo()
+                    // does not block PjsipThread across Wi-Fi <-> Mobile Data handovers.
+                    SipEngine.prewarmDnsHosts(preCheckEnabled, context = applicationContext, network = activeNet)
+                } else if (!preDecision.shouldRecover) {
+                    val hasActiveCall = SipEngine.callSession.value != null &&
+                        SipEngine.callSession.value?.state != CallState.DISCONNECTED
+                    lastNetworkKey = nextSnap?.fullKey
+                    if (nextSnap != null && !hasActiveCall) {
+                        lastTransportSignature = nextSnap.transportSignature
+                        transportDirty = false
+                    }
+                    return@launch
+                }
+
+                val postWarmSnap = buildNetworkSnapshot(cm, activeNet) ?: nextSnap
 
                 registrationMutex.withLock {
                     val freshAccounts = repo.accounts.first()
                     val enabledAccounts = freshAccounts.filter { it.isEnabled }
                     if (enabledAccounts.isEmpty()) {
-                        lastNetworkKey = nextSnap?.fullKey
-                        if (nextSnap != null) {
-                            lastTransportSignature = nextSnap.transportSignature
+                        lastNetworkKey = postWarmSnap?.fullKey
+                        if (postWarmSnap != null) {
+                            lastTransportSignature = postWarmSnap.transportSignature
                             transportDirty = false
                         }
                         return@withLock
@@ -938,20 +1020,20 @@ class SipService : Service() {
                     val decision = SipRegistrationPolicy.evaluateNetworkTransition(
                         lastTransportSignature = lastTransportSignature,
                         lastFullKey = prevKey,
-                        nextTransportSignature = nextSnap?.transportSignature,
-                        nextFullKey = nextSnap?.fullKey,
+                        nextTransportSignature = postWarmSnap?.transportSignature,
+                        nextFullKey = postWarmSnap?.fullKey,
                         isOnline = online,
                         hasUnregisteredOrMissingAccount = hasUnregisteredOrMissing,
                         hasPendingTransportDirty = transportDirty
                     )
-                    lastNetworkKey = nextSnap?.fullKey
+                    lastNetworkKey = postWarmSnap?.fullKey
 
                     val hasActiveCall = SipEngine.callSession.value != null &&
                         SipEngine.callSession.value?.state != CallState.DISCONNECTED
 
                     if (!decision.shouldRecover) {
-                        if (nextSnap != null && !hasActiveCall) {
-                            lastTransportSignature = nextSnap.transportSignature
+                        if (postWarmSnap != null && !hasActiveCall) {
+                            lastTransportSignature = postWarmSnap.transportSignature
                             transportDirty = false
                         }
                         return@withLock
@@ -1241,24 +1323,44 @@ class SipService : Service() {
             }
             ACTION_KEEPALIVE_TICK -> {
                 if (::wakeLockManager.isInitialized) {
-                    wakeLockManager.acquireRegistrationWakeLock(timeoutMs = 15_000L)
+                    wakeLockManager.acquireRegistrationWakeLock(timeoutMs = 10_000L)
                 }
                 scope.launch(Dispatchers.IO) {
-                    engineReady.await()
-                    val now = System.currentTimeMillis()
-                    if (SipKeepAlivePolicy.shouldTriggerProactiveRefresh(lastKeepAliveRefreshAtMs, now)) {
-                        val registeredIds = repo.accounts.first()
-                            .filter { it.isEnabled && it.regStatus == RegStatus.REGISTERED && it.id !in authFailedAccounts }
-                            .map { it.id }
-                            .toSet()
-                        lastKeepAliveRefreshAtMs = now
-                        if (registeredIds.isNotEmpty()) {
-                            SipEngine.ensureKeepAliveRefresh("doze keepalive", registeredIds)
+                    try {
+                        engineReady.await()
+                        val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                        val networkKind = SipKeepAliveScheduler.detectNetworkKind(cm)
+                        val online = networkKind != SipRegistrationPolicy.NetworkKind.OFFLINE
+                        setConnectedState(online)
+                        if (online) {
+                            val now = System.currentTimeMillis()
+                            val dueIds = repo.accounts.first()
+                                .filter { acc ->
+                                    if (!acc.isEnabled || acc.regStatus != RegStatus.REGISTERED || acc.id in authFailedAccounts) {
+                                        return@filter false
+                                    }
+                                    val thresholdMs = SipKeepAlivePolicy.computeRefreshThresholdMs(
+                                        networkKind = networkKind,
+                                        useTcpOrTls = acc.transport == Transport.TCP || acc.transport == Transport.TLS
+                                    )
+                                    val lastAt = lastRegSuccessOrRefreshMs[acc.id] ?: 0L
+                                    SipKeepAlivePolicy.shouldTriggerProactiveRefresh(lastAt, now, thresholdMs)
+                                }
+                                .map { it.id }
+                                .toSet()
+                            if (dueIds.isNotEmpty()) {
+                                dueIds.forEach { lastRegSuccessOrRefreshMs[it] = now }
+                                lastKeepAliveRefreshAtMs = now
+                                SipEngine.ensureKeepAliveRefresh("doze keepalive", dueIds)
+                            }
+                            checkAndHealRegistrationsNow("doze keepalive")
+                        }
+                        syncKeepAliveScheduleFromState()
+                    } finally {
+                        if (::wakeLockManager.isInitialized && registeringSinceMs.isEmpty()) {
+                            wakeLockManager.releaseRegistrationWakeLock()
                         }
                     }
-                    checkAndHealRegistrationsNow("doze keepalive")
-                    syncKeepAliveScheduleFromState()
-                    OfflineMissedCallSyncManager.syncAsync(applicationContext, isReconnect = false)
                 }
             }
             ACTION_CHECK_REGISTRATION -> {
@@ -1383,6 +1485,7 @@ class SipService : Service() {
                 }
                 if (cameOnline) {
                     OfflineMissedCallSyncManager.syncAsync(applicationContext, isReconnect = true)
+                    syncKeepAliveScheduleFromState()
                 }
             }
             effectiveStatus == RegStatus.REGISTERING -> {
@@ -1391,15 +1494,17 @@ class SipService : Service() {
             }
             effectiveStatus == RegStatus.ERROR && isPermanentAuthFailure(statusCode) -> {
                 registeringSinceMs.remove(accountId)
-                lastRegSuccessOrRefreshMs.remove(accountId)
+                val wasRegistered = lastRegSuccessOrRefreshMs.remove(accountId) != null
                 retryAttempts.remove(accountId)
                 authFailedAccounts.add(accountId)
                 Log.w("SipService", "Account $accountId permanent auth failure (code=$statusCode, reason=$reason). Pausing auto-retry until credentials change.")
+                if (wasRegistered) syncKeepAliveScheduleFromState()
             }
             effectiveStatus == RegStatus.UNREGISTERED || effectiveStatus == RegStatus.ERROR -> {
                 registeringSinceMs.remove(accountId)
-                lastRegSuccessOrRefreshMs.remove(accountId)
+                val wasRegistered = lastRegSuccessOrRefreshMs.remove(accountId) != null
                 authFailedAccounts.remove(accountId)
+                if (wasRegistered) syncKeepAliveScheduleFromState()
                 if (!hasNet) return
                 val accounts = repo.accounts.first()
                 val targetAcc = accounts.firstOrNull { it.id == accountId }
@@ -1616,7 +1721,12 @@ class SipService : Service() {
             }
         }
         val hasEnabled = accounts.any { it.isEnabled }
-        val hasRegistered = accounts.any { it.isEnabled && it.regStatus == RegStatus.REGISTERED }
+        val registeredAccounts = accounts.filter { it.isEnabled && it.regStatus == RegStatus.REGISTERED }
+        val hasRegistered = registeredAccounts.isNotEmpty()
+        val allRegisteredUseTcpOrTls = hasRegistered && registeredAccounts.all {
+            it.transport == Transport.TCP || it.transport == Transport.TLS
+        }
+        val networkKind = if (hasNet) SipKeepAliveScheduler.detectNetworkKind(cm) else SipRegistrationPolicy.NetworkKind.OFFLINE
         val hasActiveCall = SipEngine.callSession.value != null &&
             SipEngine.callSession.value?.state != CallState.DISCONNECTED
         val hasMic = checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) ==
@@ -1630,6 +1740,13 @@ class SipService : Service() {
             context = this@SipService,
             enabled = shouldSchedule,
             intervalMs = SipKeepAlivePolicy.computeWakeIntervalMs(
+                hasActiveCall = hasActiveCall,
+                hasRegisteredAccount = hasRegistered,
+                isConnected = hasNet,
+                networkKind = networkKind,
+                allRegisteredUseTcpOrTls = allRegisteredUseTcpOrTls
+            ),
+            exact = SipKeepAlivePolicy.shouldUseExactAlarm(
                 hasActiveCall = hasActiveCall,
                 hasRegisteredAccount = hasRegistered,
                 isConnected = hasNet
@@ -1665,21 +1782,37 @@ class SipService : Service() {
 
         scope.launch {
             while (true) {
-                val pollDelayMs = if (registeringSinceMs.isNotEmpty()) 2_500L else 25_000L
+                if (!networkConnectedFlow.value) {
+                    // Suspend completely while offline; ConnectivityManager callbacks resume us instantly.
+                    networkConnectedFlow.first { it }
+                }
+                val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                val networkKind = SipKeepAliveScheduler.detectNetworkKind(cm)
+                val pollDelayMs = computeNextPeriodicLoopDelayMs(networkKind)
                 delay(pollDelayMs)
+                if (!isConnected) continue
                 try {
                     val now = System.currentTimeMillis()
+                    val currentKind = SipKeepAliveScheduler.detectNetworkKind(cm)
                     val currentAccounts = runCatching { repo.accounts.first() }.getOrDefault(emptyList())
-                    val registeredIds = currentAccounts
-                        .filter { it.isEnabled && it.regStatus == RegStatus.REGISTERED && it.id !in authFailedAccounts }
+                    val dueIds = currentAccounts
+                        .filter { acc ->
+                            if (!acc.isEnabled || acc.regStatus != RegStatus.REGISTERED || acc.id in authFailedAccounts) {
+                                return@filter false
+                            }
+                            val thresholdMs = SipKeepAlivePolicy.computeRefreshThresholdMs(
+                                networkKind = currentKind,
+                                useTcpOrTls = acc.transport == Transport.TCP || acc.transport == Transport.TLS
+                            )
+                            val lastAt = lastRegSuccessOrRefreshMs[acc.id] ?: 0L
+                            SipKeepAlivePolicy.shouldTriggerProactiveRefresh(lastAt, now, thresholdMs)
+                        }
                         .map { it.id }
                         .toSet()
-                    if (isConnected &&
-                        registeredIds.isNotEmpty() &&
-                        SipKeepAlivePolicy.shouldTriggerProactiveRefresh(lastKeepAliveRefreshAtMs, now)
-                    ) {
+                    if (dueIds.isNotEmpty()) {
+                        dueIds.forEach { lastRegSuccessOrRefreshMs[it] = now }
                         lastKeepAliveRefreshAtMs = now
-                        SipEngine.ensureKeepAliveRefresh("periodic keep-alive", registeredIds)
+                        SipEngine.ensureKeepAliveRefresh("periodic keep-alive", dueIds)
                     }
                     checkAndHealRegistrationsNow("keep-alive")
                 } catch (e: Exception) {
@@ -1689,10 +1822,36 @@ class SipService : Service() {
         }
     }
 
+    private fun computeNextPeriodicLoopDelayMs(networkKind: SipRegistrationPolicy.NetworkKind): Long {
+        if (registeringSinceMs.isNotEmpty()) return 10_000L
+        val enabled = activeConfigs.values.filter { acc ->
+            acc.isEnabled &&
+                acc.id !in authFailedAccounts &&
+                retryJobs[acc.id]?.isActive != true
+        }
+        if (enabled.isEmpty()) return 180_000L
+        val now = System.currentTimeMillis()
+        val soonestRemaining = enabled.minOf { acc ->
+            val threshold = SipKeepAlivePolicy.computeRefreshThresholdMs(
+                networkKind = networkKind,
+                useTcpOrTls = acc.transport == Transport.TCP || acc.transport == Transport.TLS
+            )
+            val lastAt = lastRegSuccessOrRefreshMs[acc.id] ?: 0L
+            if (lastAt <= 0L) 60_000L else (threshold - (now - lastAt)).coerceAtLeast(30_000L)
+        }
+        return soonestRemaining.coerceIn(30_000L, 300_000L)
+    }
+
     private suspend fun syncKeepAliveScheduleFromState() {
         val accounts = runCatching { repo.accounts.first() }.getOrDefault(activeConfigs.values.toList())
         val hasEnabled = accounts.any { it.isEnabled }
-        val hasRegistered = accounts.any { it.isEnabled && it.regStatus == RegStatus.REGISTERED }
+        val registeredAccounts = accounts.filter { it.isEnabled && it.regStatus == RegStatus.REGISTERED }
+        val hasRegistered = registeredAccounts.isNotEmpty()
+        val allRegisteredUseTcpOrTls = hasRegistered && registeredAccounts.all {
+            it.transport == Transport.TCP || it.transport == Transport.TLS
+        }
+        val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+        val networkKind = if (isConnected) SipKeepAliveScheduler.detectNetworkKind(cm) else SipRegistrationPolicy.NetworkKind.OFFLINE
         val hasActiveCall = SipEngine.callSession.value != null &&
             SipEngine.callSession.value?.state != CallState.DISCONNECTED
         val hasMic = checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) ==
@@ -1706,6 +1865,13 @@ class SipService : Service() {
             context = this,
             enabled = shouldSchedule,
             intervalMs = SipKeepAlivePolicy.computeWakeIntervalMs(
+                hasActiveCall = hasActiveCall,
+                hasRegisteredAccount = hasRegistered,
+                isConnected = isConnected,
+                networkKind = networkKind,
+                allRegisteredUseTcpOrTls = allRegisteredUseTcpOrTls
+            ),
+            exact = SipKeepAlivePolicy.shouldUseExactAlarm(
                 hasActiveCall = hasActiveCall,
                 hasRegisteredAccount = hasRegistered,
                 isConnected = isConnected
@@ -1792,11 +1958,17 @@ class SipService : Service() {
             return
         }
 
-        val recoverablePrewarm = enabledAccounts.filter {
-            it.id !in authFailedAccounts && (transportDirty || it.regStatus != RegStatus.REGISTERED || !SipEngine.isAccountLive(it.id))
+        val recoverablePrewarm = enabledAccounts.filter { acc ->
+            if (acc.id in authFailedAccounts) return@filter false
+            if (transportDirty) return@filter true
+            if (retryJobs[acc.id]?.isActive == true && source == "keep-alive") return@filter false
+            acc.regStatus != RegStatus.REGISTERED || !SipEngine.isAccountLive(acc.id)
         }
-        if (recoverablePrewarm.isNotEmpty()) {
+        val didPrewarm = if (recoverablePrewarm.isNotEmpty()) {
             SipEngine.prewarmDnsHosts(recoverablePrewarm)
+            true
+        } else {
+            false
         }
 
         val now = System.currentTimeMillis()
@@ -1808,7 +1980,7 @@ class SipService : Service() {
         }
 
         registrationMutex.withLock {
-            val freshAccounts = repo.accounts.first()
+            val freshAccounts = if (didPrewarm) repo.accounts.first() else accounts
             val freshEnabledAccounts = freshAccounts.filter { it.isEnabled }
             val currentNow = System.currentTimeMillis()
             val hasActiveCall = SipEngine.callSession.value != null &&
@@ -2608,7 +2780,17 @@ class SipService : Service() {
             !SipKeepAliveScheduler.isExplicitlyStopped(this) &&
             activeConfigs.values.any { it.isEnabled }
         ) {
-            SipKeepAliveScheduler.scheduleNextAlarm(this, SipKeepAlivePolicy.MIN_WAKE_INTERVAL_MS)
+            val enabled = activeConfigs.values.filter { it.isEnabled }
+            val netKind = SipKeepAliveScheduler.detectNetworkKind(this)
+            val allTcpOrTls = enabled.all { it.transport == Transport.TCP || it.transport == Transport.TLS }
+            val interval = SipKeepAlivePolicy.computeWakeIntervalMs(
+                hasActiveCall = false,
+                hasRegisteredAccount = enabled.any { it.regStatus == RegStatus.REGISTERED },
+                isConnected = netKind != SipRegistrationPolicy.NetworkKind.OFFLINE,
+                networkKind = netKind,
+                allRegisteredUseTcpOrTls = allTcpOrTls
+            )
+            SipKeepAliveScheduler.scheduleNextAlarm(this, interval, exact = false)
         }
         defaultNetworkCallback?.let { cb ->
             try {
@@ -2619,6 +2801,8 @@ class SipService : Service() {
         }
         stopCallWakeLockRenewal()
         networkChangeJob?.cancel()
+        offlineDebounceJob?.cancel()
+        offlineDebounceJob = null
         retryJobs.values.forEach { it.cancel() }
         retryJobs.clear()
         if (::ringtonePlayer.isInitialized) {
@@ -2646,7 +2830,17 @@ class SipService : Service() {
             !SipKeepAliveScheduler.isExplicitlyStopped(this) &&
             activeConfigs.values.any { it.isEnabled }
         ) {
-            SipKeepAliveScheduler.scheduleNextAlarm(this, SipKeepAlivePolicy.MIN_WAKE_INTERVAL_MS)
+            val enabled = activeConfigs.values.filter { it.isEnabled }
+            val netKind = SipKeepAliveScheduler.detectNetworkKind(this)
+            val allTcpOrTls = enabled.all { it.transport == Transport.TCP || it.transport == Transport.TLS }
+            val interval = SipKeepAlivePolicy.computeWakeIntervalMs(
+                hasActiveCall = false,
+                hasRegisteredAccount = enabled.any { it.regStatus == RegStatus.REGISTERED },
+                isConnected = netKind != SipRegistrationPolicy.NetworkKind.OFFLINE,
+                networkKind = netKind,
+                allRegisteredUseTcpOrTls = allTcpOrTls
+            )
+            SipKeepAliveScheduler.scheduleNextAlarm(this, interval, exact = false)
         }
         super.onTaskRemoved(rootIntent)
     }

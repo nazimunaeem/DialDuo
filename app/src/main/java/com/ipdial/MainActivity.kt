@@ -546,7 +546,12 @@ class MainActivity : ComponentActivity() {
             com.ipdial.service.sim.DefaultDialerHelper.StartupOnboardingStep.ASK_DEFAULT_DIALER -> {
                 startupPermissionFlowRan = true
                 try {
-                    defaultDialerLauncher.launch(defaultDialerIntent!!)
+                    val promptIntent = defaultDialerIntent
+                    if (promptIntent != null) {
+                        defaultDialerLauncher.launch(promptIntent)
+                    } else {
+                        requestRequiredPermissions()
+                    }
                 } catch (_: Throwable) {
                     requestRequiredPermissions()
                 }
@@ -985,8 +990,7 @@ fun IPDialApp(
         )
     }
 
-    if (ussdSession != null) {
-        val session = ussdSession!!
+    ussdSession?.let { session ->
         AlertDialog(
             onDismissRequest = { vm.dismissUssdDialog() },
             title = { Text("USSD · ${session.request}") },
@@ -1080,7 +1084,7 @@ fun IPDialApp(
         com.ipdial.service.CallPresentationTracker.isCallHostedInMainActivity(callSession)
     var inAppCallVisible by remember { mutableStateOf(false) }
     var lastHostedSession by remember { mutableStateOf<CallSession?>(null) }
-    var lastOpenedCallId by remember { mutableIntStateOf(-1) }
+    var lastOpenedCallId by remember { mutableIntStateOf(Int.MIN_VALUE) }
 
     LaunchedEffect(isHostedInMain, callSession?.callId) {
         val active = callSession
@@ -1095,7 +1099,7 @@ fun IPDialApp(
         } else {
             inAppCallVisible = false
             if (active == null || active.state == CallState.DISCONNECTED || active.state == CallState.IDLE) {
-                lastOpenedCallId = -1
+                lastOpenedCallId = Int.MIN_VALUE
             }
         }
     }

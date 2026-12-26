@@ -101,6 +101,25 @@ class SipDnsResolverTest {
         assertNull(SipDnsResolver.getHostAddressFamily("edge1.example.com"))
     }
 
+    @Test
+    fun `address family cache is isolated per networkHandle`() {
+        val v4 = InetAddress.getByAddress("sip.example.com", byteArrayOf(192.toByte(), 0, 2, 10)) as Inet4Address
+        val v6 = InetAddress.getByAddress("sip.example.com", ByteArray(16).apply { this[0] = 0x20; this[1] = 0x01; this[15] = 10 }) as Inet6Address
+
+        SipDnsResolver.recordAddressFamilyResult("sip.example.com", arrayOf(v4), networkHandle = 101L)
+        SipDnsResolver.recordAddressFamilyResult("sip.example.com", arrayOf(v6), networkHandle = 202L)
+
+        assertFalse(SipDnsResolver.isHostIpv6Only("sip.example.com", networkHandle = 101L))
+        assertEquals("192.0.2.10", SipDnsResolver.getCachedIpv4Address("sip.example.com", networkHandle = 101L))
+        assertTrue(SipDnsResolver.isHostIpv6Only("sip.example.com", networkHandle = 202L))
+        assertNull(SipDnsResolver.getCachedIpv4Address("sip.example.com", networkHandle = 202L))
+        assertNull(SipDnsResolver.getHostAddressFamily("sip.example.com", networkHandle = 303L))
+
+        SipDnsResolver.invalidateForRetry("sip.example.com", Transport.UDP)
+        assertNull(SipDnsResolver.getHostAddressFamily("sip.example.com", networkHandle = 101L))
+        assertNull(SipDnsResolver.getHostAddressFamily("sip.example.com", networkHandle = 202L))
+    }
+
     private fun buildSyntheticSrvResponse(
         txId: Int,
         qName: String,

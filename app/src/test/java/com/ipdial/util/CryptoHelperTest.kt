@@ -43,4 +43,21 @@ class CryptoHelperTest {
         assertEquals("legacyPass99", CryptoHelper.decodeLegacyBase64(encoded))
         assertEquals("not!base64?text", CryptoHelper.decodeLegacyBase64("not!base64?text"))
     }
+
+    @Test
+    fun decryptIfEncrypted_preservesPlaintextIncludingValidBase64() {
+        val base64LikeToken = CryptoHelper.encodeLegacyBase64("plain-api-key")
+        assertEquals(base64LikeToken, CryptoHelper.decryptIfEncrypted(base64LikeToken))
+        assertEquals("a1b2c3d4", CryptoHelper.decryptIfEncrypted("a1b2c3d4"))
+        assertEquals("", CryptoHelper.decryptIfEncrypted(""))
+    }
+
+    @Test
+    fun decrypt_returnsEmptyStringInsteadOfRawCiphertextWhenKeystoreUnavailable() {
+        val key = testAesKey()
+        val encrypted = CryptoHelper.encryptWithKey("top-secret-token", key)
+        assertTrue(encrypted.startsWith("enc:v1:"))
+        // On JVM tests AndroidKeyStore is unavailable, so decrypt must return "" rather than raw ciphertext.
+        assertEquals("", CryptoHelper.decrypt(encrypted))
+    }
 }

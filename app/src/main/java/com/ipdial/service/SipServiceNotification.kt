@@ -41,7 +41,6 @@ const val NOTIF_CHANNEL_CALL_SILENT = "incoming_call_silent_v1"
 const val NOTIF_CHANNEL_ONGOING_CALL = "ongoing_call_panel_v1"
 const val NOTIF_CHANNEL_MISSED = "missed_calls_v1"
 const val NOTIF_CHANNEL_SMS = "sms_messages_v1"
-const val NOTIF_CHANNEL_SMS_OTP = "sms_otp_alerts_v1"
 const val NOTIF_ID_SERVICE = 1001
 const val NOTIF_ID_INCOMING = 1002
 const val NOTIF_ID_MISSED = 1003
@@ -121,16 +120,7 @@ fun createNotificationChannels(context: Context, force: Boolean = false) {
 
     nm.createNotificationChannel(
         NotificationChannel(NOTIF_CHANNEL_SMS, "Messages (SMS)", NotificationManager.IMPORTANCE_HIGH).apply {
-            description = "Incoming SMS conversations with quick reply and smart actions"
-            lockscreenVisibility = Notification.VISIBILITY_PUBLIC
-            setShowBadge(true)
-            enableVibration(true)
-        }
-    )
-
-    nm.createNotificationChannel(
-        NotificationChannel(NOTIF_CHANNEL_SMS_OTP, "OTP & Verification Codes", NotificationManager.IMPORTANCE_HIGH).apply {
-            description = "Dedicated alerts for one-time passwords with one-tap copy"
+            description = "Incoming SMS messages and one-tap OTP copy alerts"
             lockscreenVisibility = Notification.VISIBILITY_PUBLIC
             setShowBadge(true)
             enableVibration(true)
@@ -518,15 +508,18 @@ fun buildOngoingCallNotification(
 ): Notification {
     val isSimCall = session.transport == com.ipdial.data.model.CallTransport.SIM
     val targetCallId = session.callId
-    val isConferenceFormatted = conferenceState != null && callerNameOverride.isBlank() &&
-        (conferenceState.isInConference || conferenceState.secondaryHeldLeg != null || conferenceState.callWaitingLeg != null)
+    val activeConferenceState = conferenceState?.takeIf {
+        callerNameOverride.isBlank() &&
+            (it.isInConference || it.secondaryHeldLeg != null || it.callWaitingLeg != null)
+    }
+    val isConferenceFormatted = activeConferenceState != null
     val callerInfo = CallerNameResolver.resolveCachedSync(
         context = context,
         remoteUri = session.remoteUri,
         existingName = callerNameOverride.ifBlank { session.remoteDisplayName }
     )
-    val baseFormattedText = if (isConferenceFormatted) {
-        CallConferencePolicy.formatOngoingConferenceNotification(session, conferenceState!!)
+    val baseFormattedText = if (activeConferenceState != null) {
+        CallConferencePolicy.formatOngoingConferenceNotification(session, activeConferenceState)
     } else {
         val effectiveOverride = if (callerInfo.hasResolvedName) {
             CallerNameResolver.formatPrimaryTitle(callerInfo)
@@ -629,15 +622,18 @@ fun buildFallbackOngoingCallNotification(
 ): Notification {
     val isSimCall = session.transport == com.ipdial.data.model.CallTransport.SIM
     val targetCallId = session.callId
-    val isConferenceFormatted = conferenceState != null && callerNameOverride.isBlank() &&
-        (conferenceState.isInConference || conferenceState.secondaryHeldLeg != null || conferenceState.callWaitingLeg != null)
+    val activeConferenceState = conferenceState?.takeIf {
+        callerNameOverride.isBlank() &&
+            (it.isInConference || it.secondaryHeldLeg != null || it.callWaitingLeg != null)
+    }
+    val isConferenceFormatted = activeConferenceState != null
     val callerInfo = CallerNameResolver.resolveCachedSync(
         context = context,
         remoteUri = session.remoteUri,
         existingName = callerNameOverride.ifBlank { session.remoteDisplayName }
     )
-    val baseFormattedText = if (isConferenceFormatted) {
-        CallConferencePolicy.formatOngoingConferenceNotification(session, conferenceState!!)
+    val baseFormattedText = if (activeConferenceState != null) {
+        CallConferencePolicy.formatOngoingConferenceNotification(session, activeConferenceState)
     } else {
         val effectiveOverride = if (callerInfo.hasResolvedName) {
             CallerNameResolver.formatPrimaryTitle(callerInfo)

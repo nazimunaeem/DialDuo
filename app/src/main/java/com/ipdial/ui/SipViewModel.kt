@@ -4121,7 +4121,11 @@ class SipViewModel @JvmOverloads constructor(
                         conn.readTimeout = 10000
                         val code = conn.responseCode
                         if (code in 200..299) {
-                            val body = conn.inputStream.bufferedReader().use { it.readText() }
+                            val body = conn.inputStream.bufferedReader().use { reader ->
+                                val buf = CharArray(64 * 1024)
+                                val count = reader.read(buf)
+                                if (count > 0) String(buf, 0, count) else ""
+                            }
                             val parsed = MizuBalanceEngine.parseRawBalancePayload(
                                 payload = body,
                                 source = MizuBalanceSource.HTTPS_URL
@@ -4249,7 +4253,7 @@ class SipViewModel @JvmOverloads constructor(
                         applyParsedSipBalance(account.id, sipFallback)
                     }
                     rawFallbackText != null -> {
-                        val display = rawFallbackText!!
+                        val display = rawFallbackText
                         _balances.update { curr ->
                             val next = curr.toMutableMap()
                             next[account.id] = display

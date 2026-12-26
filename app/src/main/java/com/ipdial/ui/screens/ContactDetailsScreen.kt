@@ -534,18 +534,20 @@ fun ContactDetailsContent(
                                 textAlign = TextAlign.Center
                             )
                         }
-                        if (isTrueNameHero && !cachedTrueName?.address.isNullOrBlank()) {
+                        val trueNameAddress = cachedTrueName?.address?.takeIf { isTrueNameHero && it.isNotBlank() }
+                        if (trueNameAddress != null) {
                             Spacer(Modifier.height(2.dp))
                             Text(
-                                text = cachedTrueName!!.address,
+                                text = trueNameAddress,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 textAlign = TextAlign.Center
                             )
                         }
-                        if (isTrueNameHero && cachedTrueName?.isSpam == true) {
+                        val spamEntry = cachedTrueName?.takeIf { isTrueNameHero && it.isSpam }
+                        if (spamEntry != null) {
                             Spacer(Modifier.height(6.dp))
-                            TrueNameSpamBadge(spamScore = cachedTrueName!!.spamScore)
+                            TrueNameSpamBadge(spamScore = spamEntry.spamScore)
                         }
                         if (contact?.isFavorite == true) {
                             Spacer(Modifier.height(8.dp))

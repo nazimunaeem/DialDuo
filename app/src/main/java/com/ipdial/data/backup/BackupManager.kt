@@ -924,9 +924,10 @@ object BackupManager {
         }
 
         override fun listFiles(): List<FolderEntryMeta> {
-            return folder.listFiles()
-                .filter { it.isFile && !it.name.isNullOrBlank() }
-                .map { FolderEntryMeta(it.name!!, it.length()) }
+            return folder.listFiles().mapNotNull { doc ->
+                val name = doc.name?.takeIf { it.isNotBlank() }
+                if (doc.isFile && name != null) FolderEntryMeta(name, doc.length()) else null
+            }
         }
 
         override fun readText(fileName: String): String? {

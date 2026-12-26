@@ -281,21 +281,20 @@ class SipAudioRouter(
     fun requestAudioFocus() {
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                if (audioFocusRequest == null) {
-                    audioFocusRequest = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE)
-                        .setAudioAttributes(
-                            AudioAttributes.Builder()
-                                .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
-                                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                                .build()
-                        )
-                        // TRANSIENT_EXCLUSIVE: fully silences competing audio (music, podcasts, etc.)
-                        // for the duration of the call. TRANSIENT would only duck them, which
-                        // bleeds audible background media into the microphone on low-end devices.
-                        .setOnAudioFocusChangeListener { }
-                        .build()
-                }
-                audioManager.requestAudioFocus(audioFocusRequest!!)
+                val request = audioFocusRequest ?: AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE)
+                    .setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                            .build()
+                    )
+                    // TRANSIENT_EXCLUSIVE: fully silences competing audio (music, podcasts, etc.)
+                    // for the duration of the call. TRANSIENT would only duck them, which
+                    // bleeds audible background media into the microphone on low-end devices.
+                    .setOnAudioFocusChangeListener { }
+                    .build()
+                    .also { audioFocusRequest = it }
+                audioManager.requestAudioFocus(request)
             } else {
                 @Suppress("DEPRECATION")
                 audioManager.requestAudioFocus(null, AudioManager.STREAM_VOICE_CALL, AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE)

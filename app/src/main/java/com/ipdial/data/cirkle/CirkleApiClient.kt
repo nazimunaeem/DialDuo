@@ -696,8 +696,9 @@ object CirkleApiClient {
         val parsed = CirkleBalanceParser.parseAuthSessionResponse(res.body)
         val mergedAccessToken = parsed?.accessToken?.ifBlank { currentAccessToken } ?: currentAccessToken
         val mergedRefreshToken = parsed?.refreshToken?.ifBlank { currentRefreshToken } ?: currentRefreshToken
+        val parsedExpiryMs = parsed?.sessionExpiresAtMs ?: 0L
         val mergedExpiry = when {
-            (parsed?.sessionExpiresAtMs ?: 0L) > 0L -> parsed!!.sessionExpiresAtMs
+            parsedExpiryMs > 0L -> parsedExpiryMs
             cookieAppliedExp > 0L -> mergeSessionExpiry(currentExpiryMs, cookieAppliedExp)
             else -> currentExpiryMs
         }

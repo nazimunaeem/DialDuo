@@ -329,8 +329,9 @@ fun DialpadScreen(
                         )
 
                         val callAction = {
-                            if (dialString.isEmpty() && !lastDialedNumber.isNullOrEmpty()) {
-                                vm.setDialString(androidx.compose.ui.text.input.TextFieldValue(lastDialedNumber!!))
+                            val lastNumber = lastDialedNumber
+                            if (dialString.isEmpty() && !lastNumber.isNullOrEmpty()) {
+                                vm.setDialString(androidx.compose.ui.text.input.TextFieldValue(lastNumber))
                             } else if (dialString.isNotEmpty()) {
                                 vm.makeCall()
                             }
@@ -870,8 +871,9 @@ fun DialpadScreen(
                 )
 
                 val callAction = {
-                    if (dialString.isEmpty() && !lastDialedNumber.isNullOrEmpty()) {
-                        vm.setDialString(androidx.compose.ui.text.input.TextFieldValue(lastDialedNumber!!))
+                    val lastNumber = lastDialedNumber
+                    if (dialString.isEmpty() && !lastNumber.isNullOrEmpty()) {
+                        vm.setDialString(androidx.compose.ui.text.input.TextFieldValue(lastNumber))
                     } else if (dialString.isNotEmpty()) {
                         vm.makeCall()
                     }

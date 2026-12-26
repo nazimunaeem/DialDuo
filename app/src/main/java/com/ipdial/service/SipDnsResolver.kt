@@ -28,7 +28,7 @@ object SipDnsResolver {
     private const val DNS_PORT = 53
     private const val QTYPE_SRV = 33
     private const val QCLASS_IN = 1
-    private const val CACHE_TTL_MS = 60_000L
+    private const val CACHE_TTL_MS = 300_000L
 
     data class SrvRecord(
         val priority: Int,
@@ -95,12 +95,12 @@ object SipDnsResolver {
         return targets[idx]
     }
 
-    fun getHostAddressFamily(host: String): HostAddressFamily? {
+    fun getHostAddressFamily(host: String, networkHandle: Long = 0L): HostAddressFamily? {
         val clean = host.trim().removePrefix("[").removeSuffix("]")
         if (clean.isBlank()) return null
         if (SipRegistrationPolicy.isIpv6Literal(clean)) return HostAddressFamily(hasIpv4 = false, hasIpv6 = true)
         if (SipRegistrationPolicy.isIpv4Literal(clean)) return HostAddressFamily(hasIpv4 = true, hasIpv6 = false)
-        val key = clean.lowercase()
+        val key = familyCacheKey(clean, networkHandle)
         val entry = addressFamilyCache[key] ?: return null
         if (System.currentTimeMillis() > entry.expiresAtMs) {
             addressFamilyCache.remove(key, entry)
@@ -109,17 +109,17 @@ object SipDnsResolver {
         return entry.family
     }
 
-    fun isHostIpv6Only(host: String): Boolean =
-        getHostAddressFamily(host)?.isIpv6Only == true
+    fun isHostIpv6Only(host: String, networkHandle: Long = 0L): Boolean =
+        getHostAddressFamily(host, networkHandle)?.isIpv6Only == true
 
-    fun isHostDualStack(host: String): Boolean =
-        getHostAddressFamily(host)?.isDualStack == true
+    fun isHostDualStack(host: String, networkHandle: Long = 0L): Boolean =
+        getHostAddressFamily(host, networkHandle)?.isDualStack == true
 
-    fun getCachedIpv4Address(host: String): String? {
+    fun getCachedIpv4Address(host: String, networkHandle: Long = 0L): String? {
         val clean = host.trim().removePrefix("[").removeSuffix("]")
         if (clean.isBlank()) return null
         if (SipRegistrationPolicy.isIpv4Literal(clean)) return clean
-        return getHostAddressFamily(clean)?.ipv4Address
+        return getHostAddressFamily(clean, networkHandle)?.ipv4Address
     }
 
     fun invalidateForRetry(
@@ -132,16 +132,21 @@ object SipDnsResolver {
         val suffix = "|${transport.name}|$cleanDomain"
         if (cleanDomain.isNotEmpty()) {
             srvCache.keys.filter { it.endsWith(suffix) }.forEach { srvCache.remove(it) }
-            addressFamilyCache.remove(cleanDomain)
+            removeFamilyEntriesForHost(cleanDomain)
         }
         val cleanProxy = proxyHost.trim().removePrefix("[").removeSuffix("]").lowercase()
         if (cleanProxy.isNotEmpty()) {
-            addressFamilyCache.remove(cleanProxy)
+            removeFamilyEntriesForHost(cleanProxy)
         }
         val cleanSrvTarget = srvTarget.trim().removePrefix("[").removeSuffix("]").lowercase()
         if (cleanSrvTarget.isNotEmpty()) {
-            addressFamilyCache.remove(cleanSrvTarget)
+            removeFamilyEntriesForHost(cleanSrvTarget)
         }
+    }
+
+    private fun removeFamilyEntriesForHost(cleanLowerHost: String) {
+        val suffix = "|$cleanLowerHost"
+        addressFamilyCache.keys.filter { it.endsWith(suffix) }.forEach { addressFamilyCache.remove(it) }
     }
 
     fun clearCaches() {
@@ -162,13 +167,17 @@ object SipDnsResolver {
         )
     }
 
-    internal fun recordAddressFamilyResult(host: String, addresses: Array<out InetAddress>) {
+    internal fun recordAddressFamilyResult(
+        host: String,
+        addresses: Array<out InetAddress>,
+        networkHandle: Long = 0L
+    ) {
         val clean = host.trim().removePrefix("[").removeSuffix("]").lowercase()
         if (clean.isBlank() || SipRegistrationPolicy.isIpAddressLiteral(clean)) return
         val firstV4 = addresses.firstOrNull { it is Inet4Address }?.hostAddress
         val hasV4 = firstV4 != null
         val hasV6 = addresses.any { it is Inet6Address }
-        addressFamilyCache[clean] = CachedFamilyEntry(
+        addressFamilyCache[familyCacheKey(clean, networkHandle)] = CachedFamilyEntry(
             family = HostAddressFamily(hasIpv4 = hasV4, hasIpv6 = hasV6, ipv4Address = firstV4),
             expiresAtMs = System.currentTimeMillis() + CACHE_TTL_MS
         )
@@ -209,7 +218,7 @@ object SipDnsResolver {
                     } else {
                         InetAddress.getAllByName(record.target)
                     }
-                    recordAddressFamilyResult(record.target, addrs)
+                    recordAddressFamilyResult(record.target, addrs, netHandle)
                 } catch (_: Throwable) {}
             }
             val primary = resolvedList.firstOrNull()
@@ -398,4 +407,7 @@ object SipDnsResolver {
 
     private fun cacheKey(domain: String, transport: Transport, networkHandle: Long): String =
         "${networkHandle}|${transport.name}|${domain.trim().lowercase()}"
+
+    private fun familyCacheKey(cleanHost: String, networkHandle: Long): String =
+        "${networkHandle}|${cleanHost.trim().lowercase()}"
 }

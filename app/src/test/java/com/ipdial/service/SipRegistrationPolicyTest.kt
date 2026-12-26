@@ -52,12 +52,15 @@ class SipRegistrationPolicyTest {
     }
 
     @Test
-    fun computeRetryDelayMs_growsAndCapsAt30Seconds() {
+    fun computeRetryDelayMs_growsExponentiallyAndCapsAt5Minutes() {
         assertEquals(5_000L, SipRegistrationPolicy.computeRetryDelayMs(1))
         assertEquals(10_000L, SipRegistrationPolicy.computeRetryDelayMs(2))
         assertEquals(20_000L, SipRegistrationPolicy.computeRetryDelayMs(3))
-        assertEquals(30_000L, SipRegistrationPolicy.computeRetryDelayMs(4))
-        assertEquals(30_000L, SipRegistrationPolicy.computeRetryDelayMs(9))
+        assertEquals(40_000L, SipRegistrationPolicy.computeRetryDelayMs(4))
+        assertEquals(80_000L, SipRegistrationPolicy.computeRetryDelayMs(5))
+        assertEquals(150_000L, SipRegistrationPolicy.computeRetryDelayMs(6))
+        assertEquals(300_000L, SipRegistrationPolicy.computeRetryDelayMs(7))
+        assertEquals(300_000L, SipRegistrationPolicy.computeRetryDelayMs(12))
     }
 
     @Test
@@ -323,7 +326,63 @@ class SipRegistrationPolicyTest {
         assertEquals(1, policy.viaRewriteUse)
         assertEquals(1, policy.contactUseSrcPort)
         assertEquals(0, policy.sipOutboundUse)
-        assertEquals(15, policy.udpKeepAliveIntervalSec)
+        assertEquals(30, policy.udpKeepAliveIntervalSec)
+    }
+
+    @Test
+    fun resolveAccountNatRewritePolicy_tunesKeepAliveByNetworkAndTransport() {
+        val wifiUdp = SipRegistrationPolicy.resolveAccountNatRewritePolicy(
+            isNat64OrClatNetwork = false,
+            transport = com.ipdial.data.model.Transport.UDP,
+            networkKind = SipRegistrationPolicy.NetworkKind.WIFI
+        )
+        assertEquals(45, wifiUdp.udpKeepAliveIntervalSec)
+
+        val cellUdp = SipRegistrationPolicy.resolveAccountNatRewritePolicy(
+            isNat64OrClatNetwork = false,
+            transport = com.ipdial.data.model.Transport.UDP,
+            networkKind = SipRegistrationPolicy.NetworkKind.CELLULAR
+        )
+        assertEquals(30, cellUdp.udpKeepAliveIntervalSec)
+
+        val tcp = SipRegistrationPolicy.resolveAccountNatRewritePolicy(
+            isNat64OrClatNetwork = false,
+            transport = com.ipdial.data.model.Transport.TCP,
+            networkKind = SipRegistrationPolicy.NetworkKind.CELLULAR
+        )
+        assertEquals(0, tcp.udpKeepAliveIntervalSec)
+
+        val tls = SipRegistrationPolicy.resolveAccountNatRewritePolicy(
+            isNat64OrClatNetwork = true,
+            transport = com.ipdial.data.model.Transport.TLS,
+            networkKind = SipRegistrationPolicy.NetworkKind.WIFI
+        )
+        assertEquals(0, tls.udpKeepAliveIntervalSec)
+        assertEquals(0, tls.viaRewriteUse)
+    }
+
+    @Test
+    fun resolveRegistrationTimingPolicy_scalesByTransportAndNetwork() {
+        val tcp = SipRegistrationPolicy.resolveRegistrationTimingPolicy(
+            transport = com.ipdial.data.model.Transport.TCP,
+            networkKind = SipRegistrationPolicy.NetworkKind.CELLULAR
+        )
+        assertEquals(600, tcp.timeoutSec)
+        assertEquals(30, tcp.delayBeforeRefreshSec)
+
+        val wifiUdp = SipRegistrationPolicy.resolveRegistrationTimingPolicy(
+            transport = com.ipdial.data.model.Transport.UDP,
+            networkKind = SipRegistrationPolicy.NetworkKind.WIFI
+        )
+        assertEquals(300, wifiUdp.timeoutSec)
+        assertEquals(25, wifiUdp.delayBeforeRefreshSec)
+
+        val cellUdp = SipRegistrationPolicy.resolveRegistrationTimingPolicy(
+            transport = com.ipdial.data.model.Transport.UDP,
+            networkKind = SipRegistrationPolicy.NetworkKind.CELLULAR
+        )
+        assertEquals(180, cellUdp.timeoutSec)
+        assertEquals(20, cellUdp.delayBeforeRefreshSec)
     }
 
     @Test
@@ -653,7 +712,7 @@ class SipRegistrationPolicyTest {
         assertEquals(0, nat64Policy.viaRewriteUse)
         assertEquals(1, nat64Policy.contactUseSrcPort)
         assertEquals(0, nat64Policy.sipOutboundUse)
-        assertEquals(15, nat64Policy.udpKeepAliveIntervalSec)
+        assertEquals(25, nat64Policy.udpKeepAliveIntervalSec)
     }
 
     @Test

@@ -32,18 +32,14 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SimCard
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
-import androidx.compose.material3.SelectableChipColors
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextFieldColors
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -54,7 +50,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
@@ -69,9 +64,6 @@ import com.ipdial.data.model.Contact
 import com.ipdial.data.sms.ContactTextFormatter
 import com.ipdial.service.sim.SimLine
 import com.ipdial.ui.components.ContactAvatar
-import com.ipdial.ui.theme.GlassMode
-import com.ipdial.ui.theme.LocalGlassMode
-import com.ipdial.ui.theme.LocalIsDarkTheme
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -125,129 +117,40 @@ internal fun resolveSimShortLabel(subscriptionId: Int, simLines: List<SimLine>):
     return match.slotIndex?.let { "SIM ${it + 1}" } ?: match.label.take(10)
 }
 
-@Composable
-internal fun isSmsDarkTheme(): Boolean =
-    LocalIsDarkTheme.current || MaterialTheme.colorScheme.surface.luminance() < 0.5f
-
-@Composable
-internal fun smsSheetContainerColor(): Color {
-    val glassMode = LocalGlassMode.current
-    return when (glassMode) {
-        GlassMode.Obsidian -> Color(0xF5141E2E)
-        GlassMode.Quartz -> Color(0xF7F4F8FD)
-        GlassMode.None -> MaterialTheme.colorScheme.surfaceContainerLow
-    }
+internal fun simBadgeAccent(slotIndex: Int?): Color = when (slotIndex) {
+    0 -> Color(0xFF1565C0)
+    1 -> Color(0xFF00897B)
+    else -> Color(0xFF5E35B1)
 }
 
 @Composable
-internal fun smsMenuContainerColor(): Color {
-    val glassMode = LocalGlassMode.current
-    return when (glassMode) {
-        GlassMode.Obsidian -> Color(0xF5162133)
-        GlassMode.Quartz -> Color(0xF7F4F8FD)
-        GlassMode.None -> MaterialTheme.colorScheme.surfaceContainerHigh
-    }
-}
+internal fun smsSheetContainerColor(): Color = MaterialTheme.colorScheme.surfaceContainerLow
 
 @Composable
-internal fun smsSheetCardColor(): Color {
-    val glassMode = LocalGlassMode.current
-    return when (glassMode) {
-        GlassMode.Obsidian -> Color(0xFF1F2D42)
-        GlassMode.Quartz -> Color(0xFFEAF1FA)
-        GlassMode.None -> MaterialTheme.colorScheme.surfaceContainerHigh
-    }
-}
+internal fun smsSheetCardColor(): Color = MaterialTheme.colorScheme.surfaceContainerHigh
 
 @Composable
-internal fun smsDividerColor(): Color {
-    val isDark = isSmsDarkTheme()
-    return if (isDark) {
-        MaterialTheme.colorScheme.outline.copy(alpha = 0.42f)
-    } else {
-        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
-    }
-}
+internal fun smsDividerColor(): Color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
 
 @Composable
-internal fun smsFieldColors(): TextFieldColors {
-    val isDark = isSmsDarkTheme()
-    val glassMode = LocalGlassMode.current
-    val container = when (glassMode) {
-        GlassMode.Obsidian -> Color(0xE61B2638)
-        GlassMode.Quartz -> Color(0xE8FFFFFF)
-        GlassMode.None -> if (isDark) MaterialTheme.colorScheme.surfaceContainerHigh else MaterialTheme.colorScheme.surface
-    }
-    return OutlinedTextFieldDefaults.colors(
-        focusedContainerColor = container,
-        unfocusedContainerColor = container,
-        focusedTextColor = MaterialTheme.colorScheme.onSurface,
-        unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
-        focusedPlaceholderColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
-        unfocusedPlaceholderColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.80f),
-        focusedLabelColor = MaterialTheme.colorScheme.primary,
-        unfocusedLabelColor = MaterialTheme.colorScheme.onSurfaceVariant,
-        focusedLeadingIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-        unfocusedLeadingIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-        focusedTrailingIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-        unfocusedTrailingIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-        cursorColor = MaterialTheme.colorScheme.primary,
-        focusedBorderColor = MaterialTheme.colorScheme.primary,
-        unfocusedBorderColor = if (isDark) {
-            MaterialTheme.colorScheme.outline.copy(alpha = 0.72f)
-        } else {
-            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.72f)
-        }
+internal fun smsOutlinedButtonBorder(): BorderStroke =
+    BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+
+@Composable
+internal fun smsFieldColors() = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
+    focusedBorderColor = MaterialTheme.colorScheme.primary,
+    unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant
+)
+
+@Composable
+internal fun smsFilterChipColors() = androidx.compose.material3.FilterChipDefaults.filterChipColors()
+
+@Composable
+internal fun smsFilterChipBorder(selected: Boolean) =
+    androidx.compose.material3.FilterChipDefaults.filterChipBorder(
+        enabled = true,
+        selected = selected
     )
-}
-
-@Composable
-internal fun smsFilterChipColors(): SelectableChipColors {
-    val isDark = isSmsDarkTheme()
-    val glassMode = LocalGlassMode.current
-    val unselectedContainer = when (glassMode) {
-        GlassMode.Obsidian -> Color(0xCC182334)
-        GlassMode.Quartz -> Color(0xCCEBF2FC)
-        GlassMode.None -> if (isDark) MaterialTheme.colorScheme.surfaceContainerHigh else Color.Transparent
-    }
-    return FilterChipDefaults.filterChipColors(
-        containerColor = unselectedContainer,
-        labelColor = MaterialTheme.colorScheme.onSurface,
-        iconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-        selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
-        selectedLeadingIconColor = MaterialTheme.colorScheme.onPrimaryContainer
-    )
-}
-
-@Composable
-internal fun smsFilterChipBorder(selected: Boolean): BorderStroke {
-    val isDark = isSmsDarkTheme()
-    return if (selected) {
-        BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = if (isDark) 0.75f else 0.45f))
-    } else {
-        BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = if (isDark) 0.60f else 0.45f))
-    }
-}
-
-@Composable
-internal fun smsOutlinedButtonBorder(): BorderStroke {
-    val isDark = isSmsDarkTheme()
-    return BorderStroke(
-        width = 1.dp,
-        color = MaterialTheme.colorScheme.outline.copy(alpha = if (isDark) 0.78f else 0.65f)
-    )
-}
-
-@Composable
-internal fun simBadgeAccent(slotIndex: Int?): Color {
-    val isDark = isSmsDarkTheme()
-    return when (slotIndex) {
-        0 -> if (isDark) Color(0xFF60A5FA) else Color(0xFF1565C0)
-        1 -> if (isDark) Color(0xFF2DD4BF) else Color(0xFF00796B)
-        else -> if (isDark) Color(0xFFC4B5FD) else Color(0xFF5E35B1)
-    }
-}
 
 @Composable
 fun OtpCopyChip(
@@ -257,7 +160,6 @@ fun OtpCopyChip(
     compact: Boolean = false
 ) {
     val haptics = LocalHapticFeedback.current
-    val isDark = isSmsDarkTheme()
     Surface(
         onClick = {
             haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -265,7 +167,7 @@ fun OtpCopyChip(
         },
         shape = RoundedCornerShape(16.dp),
         color = MaterialTheme.colorScheme.tertiaryContainer,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = if (isDark) 0.68f else 0.35f)),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.35f)),
         modifier = modifier
             .minimumInteractiveComponentSize()
             .testTag("otp_copy_button")
@@ -303,12 +205,10 @@ fun SimBadgeChip(
     slotIndex: Int?,
     modifier: Modifier = Modifier
 ) {
-    val isDark = isSmsDarkTheme()
     val accent = simBadgeAccent(slotIndex)
     Surface(
         shape = RoundedCornerShape(6.dp),
-        color = accent.copy(alpha = if (isDark) 0.22f else 0.14f),
-        border = if (isDark) BorderStroke(0.5.dp, accent.copy(alpha = 0.45f)) else null,
+        color = accent.copy(alpha = 0.14f),
         modifier = modifier
     ) {
         Row(
@@ -342,13 +242,10 @@ fun SimSelectorBottomSheet(
     onSelect: (SimLine) -> Unit,
     onDismiss: () -> Unit
 ) {
-    val isDark = isSmsDarkTheme()
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = smsSheetContainerColor(),
-        contentColor = MaterialTheme.colorScheme.onSurface,
         modifier = Modifier.testTag("sms_sim_picker_sheet")
     ) {
         Column(
@@ -373,7 +270,7 @@ fun SimSelectorBottomSheet(
             if (simLines.isEmpty()) {
                 Surface(
                     shape = RoundedCornerShape(16.dp),
-                    color = smsSheetCardColor(),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
@@ -394,10 +291,10 @@ fun SimSelectorBottomSheet(
                             onDismiss()
                         },
                         shape = RoundedCornerShape(16.dp),
-                        color = if (isSelected) accent.copy(alpha = if (isDark) 0.22f else 0.14f) else smsSheetCardColor(),
+                        color = if (isSelected) accent.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surfaceContainerHigh,
                         border = BorderStroke(
                             width = if (isSelected) 1.5.dp else 1.dp,
-                            color = if (isSelected) accent else smsDividerColor()
+                            color = if (isSelected) accent else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
                         ),
                         modifier = Modifier
                             .fillMaxWidth()
@@ -412,7 +309,7 @@ fun SimSelectorBottomSheet(
                         ) {
                             Surface(
                                 shape = RoundedCornerShape(12.dp),
-                                color = accent.copy(alpha = if (isDark) 0.24f else 0.18f),
+                                color = accent.copy(alpha = 0.18f),
                                 modifier = Modifier.size(40.dp)
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
@@ -478,8 +375,6 @@ fun ContactAsTextPickerSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = smsSheetContainerColor(),
-        contentColor = MaterialTheme.colorScheme.onSurface,
         modifier = Modifier.testTag("sms_contact_as_text_sheet")
     ) {
         Column(
@@ -515,7 +410,6 @@ fun ContactAsTextPickerSheet(
                 },
                 singleLine = true,
                 shape = RoundedCornerShape(24.dp),
-                colors = smsFieldColors(),
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("sms_contact_picker_search")
@@ -580,7 +474,7 @@ fun ContactAsTextPickerSheet(
                                 modifier = Modifier.size(20.dp)
                             )
                         }
-                        HorizontalDivider(color = smsDividerColor())
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
                     }
                 }
             }
@@ -611,8 +505,6 @@ fun NewMessageBottomSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = smsSheetContainerColor(),
-        contentColor = MaterialTheme.colorScheme.onSurface,
         modifier = Modifier.testTag("sms_new_message_sheet")
     ) {
         Column(
@@ -659,7 +551,6 @@ fun NewMessageBottomSheet(
                         }
                     ),
                     shape = RoundedCornerShape(24.dp),
-                    colors = smsFieldColors(),
                     modifier = Modifier
                         .weight(1f)
                         .testTag("sms_new_recipient_input")
@@ -717,7 +608,7 @@ fun NewMessageBottomSheet(
                             )
                         }
                     }
-                    HorizontalDivider(color = smsDividerColor())
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f))
                 }
             }
         }

@@ -4,7 +4,6 @@ import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -40,7 +39,6 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Sms
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -53,6 +51,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -112,7 +111,7 @@ fun MessagesListScreen(
     val trueNameCacheIndex by vm.trueNameCacheIndex.collectAsState()
     val trueNameSession by vm.trueNameSession.collectAsState()
     val refreshTrigger by SmsRepository.refreshTrigger.collectAsState()
-    val isDark = isSmsDarkTheme()
+    val isGlass = LocalGlassMode.current != GlassMode.None
 
     var isDefaultSms by remember { mutableStateOf(DefaultSmsHelper.isDefaultSmsApp(context)) }
     var hasReadSms by remember { mutableStateOf(DefaultSmsHelper.hasReadSmsPermission(context)) }
@@ -274,7 +273,6 @@ fun MessagesListScreen(
     if (showMarkAllReadConfirm) {
         AlertDialog(
             onDismissRequest = { showMarkAllReadConfirm = false },
-            containerColor = smsSheetContainerColor(),
             title = { Text("Mark all as read?") },
             text = { Text("Mark all unread SMS conversations as read.") },
             confirmButton = {
@@ -317,7 +315,12 @@ fun MessagesListScreen(
                     },
                     singleLine = true,
                     shape = RoundedCornerShape(28.dp),
-                    colors = smsFieldColors(),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedContainerColor = if (isGlass) MaterialTheme.colorScheme.surface.copy(alpha = 0.5f) else MaterialTheme.colorScheme.surfaceContainerHigh,
+                        unfocusedContainerColor = if (isGlass) MaterialTheme.colorScheme.surface.copy(alpha = 0.35f) else MaterialTheme.colorScheme.surfaceContainerHigh,
+                        focusedBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.55f),
+                        unfocusedBorderColor = Color.Transparent
+                    ),
                     modifier = Modifier
                         .weight(1f)
                         .testTag("messages_search_input")
@@ -352,8 +355,6 @@ fun MessagesListScreen(
                         selected = selectedFilter == filter,
                         onClick = { selectedFilter = filter },
                         label = { Text(label) },
-                        colors = smsFilterChipColors(),
-                        border = smsFilterChipBorder(selectedFilter == filter),
                         modifier = Modifier
                             .heightIn(min = 48.dp)
                             .testTag("messages_filter_${filter.name.lowercase()}")
@@ -366,11 +367,7 @@ fun MessagesListScreen(
                 Card(
                     shape = RoundedCornerShape(18.dp),
                     colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.94f)
-                    ),
-                    border = BorderStroke(
-                        1.dp,
-                        MaterialTheme.colorScheme.primary.copy(alpha = if (isDark) 0.45f else 0.25f)
+                        containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f)
                     ),
                     modifier = Modifier
                         .fillMaxWidth()
@@ -418,9 +415,6 @@ fun MessagesListScreen(
                                     onClick = {
                                         smsPermissionLauncher.launch(DefaultSmsHelper.SMS_RUNTIME_PERMISSIONS)
                                     },
-                                    colors = ButtonDefaults.textButtonColors(
-                                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer
-                                    ),
                                     modifier = Modifier.heightIn(min = 48.dp)
                                 ) {
                                     Text("Read Only")
@@ -477,7 +471,7 @@ fun MessagesListScreen(
                                 onDelete = { threadPendingDelete = conv }
                             )
                             HorizontalDivider(
-                                color = smsDividerColor(),
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f),
                                 modifier = Modifier.padding(start = 76.dp, end = 16.dp)
                             )
                         }
@@ -653,8 +647,7 @@ private fun ConversationRow(
 
         DropdownMenu(
             expanded = menuExpanded,
-            onDismissRequest = { menuExpanded = false },
-            containerColor = smsMenuContainerColor()
+            onDismissRequest = { menuExpanded = false }
         ) {
             if (conversation.otpCode != null) {
                 DropdownMenuItem(
@@ -741,18 +734,16 @@ private fun MessagesEmptyState(
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        val isDark = isSmsDarkTheme()
         Surface(
             shape = CircleShape,
-            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = if (isDark) 0.85f else 0.65f),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = if (isDark) 0.45f else 0.2f)),
+            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f),
             modifier = Modifier.size(72.dp)
         ) {
             Box(contentAlignment = Alignment.Center) {
                 Icon(
                     imageVector = Icons.Default.Sms,
                     contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                    tint = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.size(34.dp)
                 )
             }

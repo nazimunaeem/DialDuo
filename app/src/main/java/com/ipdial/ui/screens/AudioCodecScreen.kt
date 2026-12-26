@@ -218,8 +218,9 @@ fun AudioCodecScreen(
                             }
                         )
                     }
-                } else if (activeAccount != null) {
-                    val acct = activeAccount!!
+                } else {
+                    val acct = activeAccount
+                    if (acct != null) {
                     item {
                         CodecProfileSelector(
                             account = acct,
@@ -289,6 +290,7 @@ fun AudioCodecScreen(
                                 vm.saveAccount(togglePreferredCodec(acct, codec))
                             }
                         )
+                    }
                     }
                 }
             }

@@ -27,18 +27,28 @@ class HeadlessSmsSendService : Service() {
             if (number.isNotBlank() && message.isNotBlank()) {
                 val appCtx = applicationContext
                 scope.launch {
-                    SmsRepository.sendSms(
-                        context = appCtx,
-                        address = number,
-                        body = message,
-                        subscriptionId = SubscriptionManager.INVALID_SUBSCRIPTION_ID
-                    )
-                    stopSelf(startId)
+                    try {
+                        SmsRepository.sendSms(
+                            context = appCtx,
+                            address = number,
+                            body = message,
+                            subscriptionId = SubscriptionManager.INVALID_SUBSCRIPTION_ID
+                        )
+                    } catch (t: Throwable) {
+                        android.util.Log.w("HeadlessSmsSendService", "Failed to send respond-via-message SMS: ${t.message}")
+                    } finally {
+                        stopSelf(startId)
+                    }
                 }
                 return START_NOT_STICKY
             }
         }
         stopSelf(startId)
         return START_NOT_STICKY
+    }
+
+    override fun onDestroy() {
+        scope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
+        super.onDestroy()
     }
 }

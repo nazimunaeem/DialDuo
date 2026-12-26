@@ -91,6 +91,14 @@ class SipWakeLockManager(private val context: Context) {
     }
 
     @Synchronized
+    fun releaseRegistrationWakeLock() {
+        try {
+            regWakeLock?.let { if (it.isHeld) it.release() }
+        } catch (_: Exception) {}
+        regWakeLock = null
+    }
+
+    @Synchronized
     fun acquireWakeLockForIncoming() {
         try {
             val pm = context.applicationContext.getSystemService(Context.POWER_SERVICE) as PowerManager

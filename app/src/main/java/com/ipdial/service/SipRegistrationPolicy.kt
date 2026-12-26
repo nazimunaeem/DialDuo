@@ -2,6 +2,7 @@ package com.ipdial.service
 
 import com.ipdial.data.model.RegStatus
 import com.ipdial.data.model.SipAccount
+import com.ipdial.data.model.Transport
 
 /**
  * Pure, testable decision logic for SIP account registration status classification,
@@ -11,7 +12,15 @@ object SipRegistrationPolicy {
 
     const val REGISTERING_STUCK_TIMEOUT_MS = 45_000L
     const val NETWORK_CHANGE_DEBOUNCE_MS = 600L
+    const val OFFLINE_DEBOUNCE_MS = 1_200L
     const val RESUME_REFRESH_MIN_INTERVAL_MS = 15_000L
+
+    enum class NetworkKind {
+        OFFLINE,
+        WIFI,
+        CELLULAR,
+        OTHER
+    }
 
     data class AccountNatRewritePolicy(
         val contactRewriteUse: Int,
@@ -19,6 +28,11 @@ object SipRegistrationPolicy {
         val contactUseSrcPort: Int,
         val sipOutboundUse: Int,
         val udpKeepAliveIntervalSec: Int
+    )
+
+    data class RegistrationTimingPolicy(
+        val timeoutSec: Int,
+        val delayBeforeRefreshSec: Int
     )
 
     /**
@@ -34,17 +48,49 @@ object SipRegistrationPolicy {
      * causes PJSIP to copy that IPv6 Via back into subsequent IPv4 REGISTER/INVITE
      * requests while Contact and destination remain IPv4. Disabling viaRewriteUse on
      * NAT64/CLAT networks preserves address-family consistency while RFC 3581 `;rport`
-     * and 15s UDP keep-alives maintain symmetric NAT routing.
+     * and transport/network-tuned UDP keep-alives maintain symmetric NAT routing
+     * without constantly preventing cellular modems from entering idle/DRX.
      */
     fun resolveAccountNatRewritePolicy(
+        isNat64OrClatNetwork: Boolean = false,
+        transport: Transport = Transport.UDP,
+        networkKind: NetworkKind = NetworkKind.OTHER
+    ): AccountNatRewritePolicy {
+        val udpKaSec = when {
+            transport == Transport.TCP || transport == Transport.TLS -> 0
+            isNat64OrClatNetwork -> 25
+            networkKind == NetworkKind.WIFI -> 45
+            networkKind == NetworkKind.CELLULAR -> 30
+            else -> 30
+        }
+        return AccountNatRewritePolicy(
+            contactRewriteUse = 0,
+            viaRewriteUse = if (isNat64OrClatNetwork) 0 else 1,
+            contactUseSrcPort = 1,
+            sipOutboundUse = 0,
+            udpKeepAliveIntervalSec = udpKaSec
+        )
+    }
+
+    /**
+     * Selects battery-efficient SIP REGISTER expiry and pre-refresh margin based on
+     * transport (TCP/TLS holds long-lived sockets; UDP relies on NAT pinhole expiry)
+     * and network type (Wi-Fi routers typically retain bindings longer than carrier CGNAT).
+     */
+    fun resolveRegistrationTimingPolicy(
+        transport: Transport = Transport.UDP,
+        networkKind: NetworkKind = NetworkKind.OTHER,
         isNat64OrClatNetwork: Boolean = false
-    ): AccountNatRewritePolicy = AccountNatRewritePolicy(
-        contactRewriteUse = 0,
-        viaRewriteUse = if (isNat64OrClatNetwork) 0 else 1,
-        contactUseSrcPort = 1,
-        sipOutboundUse = 0,
-        udpKeepAliveIntervalSec = 15
-    )
+    ): RegistrationTimingPolicy = when {
+        transport == Transport.TCP || transport == Transport.TLS ->
+            RegistrationTimingPolicy(timeoutSec = 600, delayBeforeRefreshSec = 30)
+        isNat64OrClatNetwork || networkKind == NetworkKind.CELLULAR ->
+            RegistrationTimingPolicy(timeoutSec = 180, delayBeforeRefreshSec = 20)
+        networkKind == NetworkKind.WIFI ->
+            RegistrationTimingPolicy(timeoutSec = 300, delayBeforeRefreshSec = 25)
+        else ->
+            RegistrationTimingPolicy(timeoutSec = 240, delayBeforeRefreshSec = 20)
+    }
 
     fun shouldRefreshRegisteredOnResume(
         lastHealthyAtMs: Long?,
@@ -156,7 +202,10 @@ object SipRegistrationPolicy {
         attempt <= 1 -> 5_000L
         attempt == 2 -> 10_000L
         attempt == 3 -> 20_000L
-        else -> 30_000L
+        attempt == 4 -> 40_000L
+        attempt == 5 -> 80_000L
+        attempt == 6 -> 150_000L
+        else -> 300_000L
     }
 
     /**

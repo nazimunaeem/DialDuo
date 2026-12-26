@@ -232,15 +232,16 @@ object TeletalkTlsSupport {
 
             private fun enableTlsCompat(socket: Socket): Socket {
                 if (socket is SSLSocket) {
-                    val protocols = socket.supportedProtocols.filter {
-                        it.startsWith("TLS", ignoreCase = true)
+                    val modernProtocols = socket.supportedProtocols.filter {
+                        it.equals("TLSv1.3", ignoreCase = true) ||
+                            it.equals("TLSv1.2", ignoreCase = true)
                     }
-                    if (protocols.isNotEmpty()) {
-                        socket.enabledProtocols = protocols.toTypedArray()
+                    if (modernProtocols.isNotEmpty()) {
+                        socket.enabledProtocols = modernProtocols.toTypedArray()
                     }
-                    val ciphers = socket.supportedCipherSuites
-                    if (ciphers.isNotEmpty()) {
-                        socket.enabledCipherSuites = ciphers
+                    val safeCiphers = filterStrongCipherSuites(socket.supportedCipherSuites)
+                    if (safeCiphers.isNotEmpty()) {
+                        socket.enabledCipherSuites = safeCiphers
                     }
                 }
                 return socket
@@ -325,8 +326,61 @@ object TeletalkTlsSupport {
         return result.toTypedArray()
     }
 
+    internal fun filterStrongCipherSuites(supported: Array<String>): Array<String> {
+        val weakTokens = listOf("NULL", "EXPORT", "ANON", "RC4", "DES", "MD5", "ADH", "AECDH", "PSK", "SRP", "SSL_")
+        return supported.filter { suite ->
+            val upper = suite.uppercase()
+            weakTokens.none { upper.contains(it) }
+        }.toTypedArray()
+    }
+
+    internal fun readBytesUpTo(input: java.io.InputStream, maxBytes: Int): ByteArray? {
+        val buffer = ByteArray(4096)
+        val out = java.io.ByteArrayOutputStream()
+        var total = 0
+        while (true) {
+            val read = input.read(buffer)
+            if (read == -1) break
+            total += read
+            if (total > maxBytes) return null
+            out.write(buffer, 0, read)
+        }
+        return out.toByteArray()
+    }
+
+    private fun fetchAiaBytes(startUrl: String, maxBytes: Int = 64 * 1024, maxRedirects: Int = 2): ByteArray? {
+        var currentUrl = startUrl
+        repeat(maxRedirects + 1) {
+            val parsed = runCatching { URL(currentUrl) }.getOrNull() ?: return null
+            if (parsed.protocol != "https" && parsed.protocol != "http") return null
+            val conn = (parsed.openConnection() as? HttpURLConnection) ?: return null
+            conn.connectTimeout = 5_000
+            conn.readTimeout = 5_000
+            conn.instanceFollowRedirects = false
+            try {
+                val code = conn.responseCode
+                if (code in 300..399) {
+                    val location = conn.getHeaderField("Location")?.trim().orEmpty()
+                    if (location.isEmpty()) return null
+                    currentUrl = runCatching { URL(parsed, location).toString() }.getOrNull() ?: return null
+                    return@repeat
+                }
+                return if (code in 200..299) {
+                    val contentLength = conn.contentLengthLong
+                    if (contentLength > maxBytes) return null
+                    conn.inputStream.use { readBytesUpTo(it, maxBytes) }
+                } else {
+                    null
+                }
+            } finally {
+                conn.disconnect()
+            }
+        }
+        return null
+    }
+
     private fun fetchAiaIssuers(cert: X509Certificate): List<X509Certificate> {
-        val uris = extractAiaUrls(cert)
+        val uris = extractAiaUrls(cert).take(3)
         if (uris.isEmpty()) return emptyList()
         val found = ArrayList<X509Certificate>()
         val cf = CertificateFactory.getInstance("X.509")
@@ -337,23 +391,9 @@ object TeletalkTlsSupport {
                 continue
             }
             val loaded = runCatching {
-                val conn = (URL(uri).openConnection() as HttpURLConnection).apply {
-                    connectTimeout = 5_000
-                    readTimeout = 5_000
-                    instanceFollowRedirects = true
-                }
-                try {
-                    val code = conn.responseCode
-                    if (code in 200..299) {
-                        val bytes = conn.inputStream.use { it.readBytes() }
-                        cf.generateCertificates(ByteArrayInputStream(bytes))
-                            .filterIsInstance<X509Certificate>()
-                    } else {
-                        emptyList()
-                    }
-                } finally {
-                    conn.disconnect()
-                }
+                val bytes = fetchAiaBytes(uri) ?: return@runCatching emptyList()
+                cf.generateCertificates(ByteArrayInputStream(bytes))
+                    .filterIsInstance<X509Certificate>()
             }.getOrNull().orEmpty()
             if (loaded.isNotEmpty()) {
                 aiaCache[uri] = loaded

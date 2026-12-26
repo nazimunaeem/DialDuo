@@ -1395,9 +1395,9 @@ private fun ScheduleCallEditorSheet(
                     .testTag("scheduler_note_input")
             )
 
-            if (validationError != null) {
+            validationError?.let { errorText ->
                 Text(
-                    text = validationError!!,
+                    text = errorText,
                     color = MaterialTheme.colorScheme.error,
                     style = MaterialTheme.typography.bodySmall,
                     fontWeight = FontWeight.Medium
@@ -1579,8 +1579,8 @@ private fun ContactPickerDialog(
             )
         },
         text = {
-            if (multiNumberContact != null) {
-                val chosen = multiNumberContact!!
+            val chosen = multiNumberContact
+            if (chosen != null) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     chosen.numbers.forEach { num ->
                         Surface(

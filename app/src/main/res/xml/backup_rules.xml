@@ -7,4 +7,7 @@
     <exclude domain="file" path="datastore/ipdial_accounts.preferences_pb.tmp" />
     <!-- Call recordings are sensitive (recorded conversations) -->
     <exclude domain="file" path="recordings/" />
+    <!-- Exclude Keystore-encrypted CDR JWTs and TrueName API session credentials -->
+    <exclude domain="sharedpref" path="ipdial_cdr_prefs.xml" />
+    <exclude domain="sharedpref" path="true_name_login_data.xml" />
 </full-backup-content>

@@ -563,6 +563,7 @@ object SipEngine {
         val cm = (context ?: appContext)?.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
         val activeNet = network ?: try { cm?.activeNetwork } catch (_: Throwable) { null }
 
+        val activeNetHandle = try { activeNet?.networkHandle ?: 0L } catch (_: Throwable) { 0L }
         val hosts = enabled
             .flatMap { acc ->
                 val (domainHost, _) = SipRegistrationPolicy.sanitizeDomainAndPort(acc.domain, acc.port)
@@ -571,7 +572,11 @@ object SipEngine {
                 listOf(domainHost, proxyHost)
             }
             .map { it.trim().removePrefix("[").removeSuffix("]") }
-            .filter { it.isNotBlank() && !SipRegistrationPolicy.isIpAddressLiteral(it) }
+            .filter {
+                it.isNotBlank() &&
+                    !SipRegistrationPolicy.isIpAddressLiteral(it) &&
+                    SipDnsResolver.getHostAddressFamily(it, activeNetHandle) == null
+            }
             .distinct()
 
         val srvLookups = enabled
@@ -602,7 +607,7 @@ object SipEngine {
                                 } else {
                                     java.net.InetAddress.getAllByName(host)
                                 }
-                                SipDnsResolver.recordAddressFamilyResult(host, addrs)
+                                SipDnsResolver.recordAddressFamilyResult(host, addrs, activeNetHandle)
                             } catch (_: Throwable) {
                             }
                         }
@@ -1408,13 +1413,13 @@ object SipEngine {
                 else -> cleanDomain.removePrefix("[").removeSuffix("]")
             }
             val isTargetIpv6Literal = SipRegistrationPolicy.isIpv6Literal(effectiveTargetHost)
-            val isTargetIpv6Only = SipDnsResolver.isHostIpv6Only(effectiveTargetHost)
-            val isTargetDualStack = SipDnsResolver.isHostDualStack(effectiveTargetHost)
+            val isTargetIpv6Only = SipDnsResolver.isHostIpv6Only(effectiveTargetHost, activeNetHandle)
+            val isTargetDualStack = SipDnsResolver.isHostDualStack(effectiveTargetHost, activeNetHandle)
             val nat64FallbackIpv4 = if (cleanProxy.isBlank() &&
                 !isTargetIpv6Literal && !isTargetIpv6Only && !isTargetDualStack &&
                 effectiveNat64Prefix != null
             ) {
-                SipDnsResolver.getCachedIpv4Address(effectiveTargetHost)
+                SipDnsResolver.getCachedIpv4Address(effectiveTargetHost, activeNetHandle)
             } else {
                 null
             }
@@ -1485,7 +1490,15 @@ object SipEngine {
             val usingIpv6Transport = chosenTpId == transportManager.getTransportId(account.transport, ipv6 = true)
             val enableMediaIpv6 = SipRegistrationPolicy.shouldEnableMediaIpv6(usingIpv6Transport)
             var usedNat64Proxy = false
+            val networkKind = SipKeepAliveScheduler.detectNetworkKind(cm)
             val natPolicy = SipRegistrationPolicy.resolveAccountNatRewritePolicy(
+                isNat64OrClatNetwork = isNat64OrClatNetwork,
+                transport = account.transport,
+                networkKind = networkKind
+            )
+            val timingPolicy = SipRegistrationPolicy.resolveRegistrationTimingPolicy(
+                transport = account.transport,
+                networkKind = networkKind,
                 isNat64OrClatNetwork = isNat64OrClatNetwork
             )
             val acfg = AccountConfig().apply {
@@ -1503,11 +1516,11 @@ object SipEngine {
                     "sip:$uriDomain$transportSuffix"
                 }
 
-                regConfig.timeoutSec = 180
+                regConfig.timeoutSec = timingPolicy.timeoutSec.toLong()
                 regConfig.retryIntervalSec = 0
                 regConfig.firstRetryIntervalSec = 0
                 regConfig.randomRetryIntervalSec = 0
-                regConfig.delayBeforeRefreshSec = 15
+                regConfig.delayBeforeRefreshSec = timingPolicy.delayBeforeRefreshSec.toLong()
                 regConfig.unregWaitMsec = 500
 
                 val authUser = account.authUsername?.trim()?.ifBlank { cleanUsername } ?: cleanUsername
@@ -1625,6 +1638,7 @@ object SipEngine {
                 }
                 log(
                     "Account added successfully: ${account.id} (${account.username}, " +
+                        "net=$networkKind, tp=${account.transport}, regTimeout=${timingPolicy.timeoutSec}s, udpKa=${natPolicy.udpKeepAliveIntervalSec}s, " +
                         "ipv6=$preferIpv6, tpIpv6=$usingIpv6Transport, mediaIpv6=$enableMediaIpv6, " +
                         "nat64Clat=$isNat64OrClatNetwork, nat64Proxy=$usedNat64Proxy, " +
                         "forceNat64=$forceNat64Ipv6, " +
@@ -2368,14 +2382,17 @@ object SipEngine {
         }
     }
 
-    internal fun registerIncomingLeg(session: CallSession) {
+    internal fun registerIncomingLeg(session: CallSession): Boolean {
         synchronized(stateSyncLock) {
+            val mapped = callMap[session.callId]
+            if (mapped != null && mapped.hasScheduledNativeDelete()) return false
             sipLegs[session.callId] = session
             if (sipLegs.size == 1) {
                 focusedSipCallId = session.callId
                 sipConferenceMuted = false
             }
             syncSipState()
+            return true
         }
     }
 

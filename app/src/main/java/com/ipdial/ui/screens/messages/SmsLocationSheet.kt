@@ -251,8 +251,6 @@ fun LocationInsertSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = smsSheetContainerColor(),
-        contentColor = MaterialTheme.colorScheme.onSurface,
         modifier = Modifier.testTag("sms_location_sheet")
     ) {
         Column(
@@ -277,8 +275,8 @@ fun LocationInsertSheet(
             // Current GPS location card
             Surface(
                 shape = RoundedCornerShape(16.dp),
-                color = smsSheetCardColor(),
-                border = BorderStroke(1.dp, smsDividerColor()),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(
@@ -301,13 +299,14 @@ fun LocationInsertSheet(
                                 fontWeight = FontWeight.SemiBold
                             )
                             val loc = resolvedLocation
+                            val err = statusError
                             Text(
                                 text = when {
                                     isLocating -> "Fetching GPS / network location…"
                                     loc != null -> loc.addressLabel.ifBlank {
                                         String.format(Locale.US, "%.5f, %.5f (±%.0fm)", loc.latitude, loc.longitude, loc.accuracyMeters)
                                     }
-                                    statusError != null -> statusError!!
+                                    err != null -> err
                                     else -> "Uses your phone's location to build a map link."
                                 },
                                 style = MaterialTheme.typography.bodySmall,
@@ -362,7 +361,6 @@ fun LocationInsertSheet(
                                         Toast.makeText(context, "No map app found", Toast.LENGTH_SHORT).show()
                                     }
                                 },
-                                border = smsOutlinedButtonBorder(),
                                 modifier = Modifier
                                     .weight(1f)
                                     .heightIn(min = 48.dp)
@@ -395,7 +393,7 @@ fun LocationInsertSheet(
                 }
             }
 
-            HorizontalDivider(color = smsDividerColor())
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
 
             // Manual place / address link (zero permission required)
             Text(
@@ -410,7 +408,6 @@ fun LocationInsertSheet(
                 leadingIcon = { Icon(Icons.Default.LocationOn, contentDescription = null) },
                 singleLine = true,
                 shape = RoundedCornerShape(16.dp),
-                colors = smsFieldColors(),
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("sms_location_place_input")

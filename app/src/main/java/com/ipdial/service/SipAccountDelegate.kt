@@ -353,6 +353,20 @@ class SipAccountDelegate(
                         }
 
                         log("Incoming call from ${ci.remoteUri}, state=${ci.stateText}, callWaiting=$isCallWaiting", false)
+                        if (ci.state == pjsip_inv_state.PJSIP_INV_STATE_DISCONNECTED ||
+                            ci.state == pjsip_inv_state.PJSIP_INV_STATE_NULL
+                        ) {
+                            log("Dropping incoming call #$callId — already disconnected before session creation", false)
+                            cleanupIncomingCallOnThread(callId, call, "onIncomingCall:already_disconnected")
+                            return@runOnPjsipThread
+                        }
+
+                        val initialState = when (ci.state) {
+                            pjsip_inv_state.PJSIP_INV_STATE_EARLY -> CallState.EARLY
+                            pjsip_inv_state.PJSIP_INV_STATE_CONNECTING -> CallState.CONNECTING
+                            pjsip_inv_state.PJSIP_INV_STATE_CONFIRMED -> CallState.CONFIRMED
+                            else -> CallState.INCOMING
+                        }
 
                         // Clear any stale disconnect info from a previous call so this
                         // call's log entry doesn't inherit the old reason.
@@ -365,14 +379,28 @@ class SipAccountDelegate(
                             remoteUri = ci.remoteUri ?: "",
                             remoteDisplayName = ci.remoteContact ?: ci.remoteUri ?: "",
                             direction = CallDirection.INCOMING,
-                            state = CallState.INCOMING,
+                            state = initialState,
                             lineLabel = accountLabel
                         )
-                        SipEngine.registerIncomingLeg(session)
+                        if (callMap[callId] !== call || call.hasScheduledNativeDelete()) {
+                            log("Skipping incoming call #$callId — call lost ownership before registering leg", false)
+                            cleanupIncomingCallOnThread(callId, call, "onIncomingCall:lost_ownership")
+                            return@runOnPjsipThread
+                        }
+                        if (!SipEngine.registerIncomingLeg(session)) {
+                            log("Skipping incoming call #$callId — leg rejected or already deleted", false)
+                            cleanupIncomingCallOnThread(callId, call, "onIncomingCall:register_rejected")
+                            return@runOnPjsipThread
+                        }
                     } catch (e: Throwable) {
                         log("Failed to process incoming call info: ${e.message}", true)
                         cleanupIncomingCallOnThread(callId, call, "onIncomingCall:info_failed")
                         SipEngine.handleLegDisconnected(callId, 0, null, shouldRecordSessionNullGrace = false)
+                        return@runOnPjsipThread
+                    }
+
+                    if (callMap[callId] !== call || call.hasScheduledNativeDelete()) {
+                        log("Skipping incoming callback for #$callId — ended before UI notification", false)
                         return@runOnPjsipThread
                     }
 

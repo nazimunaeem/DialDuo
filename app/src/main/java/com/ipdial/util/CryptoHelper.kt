@@ -43,13 +43,22 @@ object CryptoHelper {
         if (stored.isEmpty()) return stored
         if (stored.startsWith(PREFIX)) {
             return try {
-                val key = getOrCreateKeystoreKey() ?: return stored
+                val key = getOrCreateKeystoreKey() ?: return ""
                 decryptWithKey(stored, key)
             } catch (_: Throwable) {
                 ""
             }
         }
         return decodeLegacyBase64(stored)
+    }
+
+    /**
+     * Decrypts values encrypted with [encrypt] (`enc:v1:...`) while returning legacy
+     * plaintext values untouched (without attempting Base64 decoding).
+     */
+    fun decryptIfEncrypted(stored: String): String {
+        if (stored.isEmpty() || !stored.startsWith(PREFIX)) return stored
+        return decrypt(stored)
     }
 
     internal fun encryptWithKey(plain: String, key: SecretKey): String {
