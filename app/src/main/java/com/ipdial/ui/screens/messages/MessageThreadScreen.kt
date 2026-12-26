@@ -52,16 +52,18 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SuggestionChip
+import androidx.compose.material3.SuggestionChipDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -101,6 +103,8 @@ import com.ipdial.ui.components.CallerNameWithTrueNameFlag
 import com.ipdial.ui.components.ConfirmDeleteDialog
 import com.ipdial.ui.components.ContactAvatar
 import com.ipdial.ui.components.TrueNameSpamBadge
+import com.ipdial.ui.theme.GlassMode
+import com.ipdial.ui.theme.LocalGlassMode
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -132,6 +136,8 @@ fun MessageThreadScreen(
     val threadScheduledSms = remember(allScheduledSms, address) {
         SmsScheduleHelper.filterForAddress(allScheduledSms, address)
     }
+    val glassMode = LocalGlassMode.current
+    val isDark = isSmsDarkTheme()
 
     var threadId by remember(initialThreadId, address) { mutableLongStateOf(initialThreadId) }
     var messages by remember { mutableStateOf<List<SmsMessage>>(emptyList()) }
@@ -441,10 +447,30 @@ fun MessageThreadScreen(
         )
     }
 
+    val topBarContainerColor = when (glassMode) {
+        GlassMode.Obsidian -> Color(0xE60E1726)
+        GlassMode.Quartz -> Color(0xE6F4F8FD)
+        GlassMode.None -> MaterialTheme.colorScheme.surface
+    }
+    val composerContainerColor = when (glassMode) {
+        GlassMode.Obsidian -> Color(0xEB101929)
+        GlassMode.Quartz -> Color(0xEBEDF3FB)
+        GlassMode.None -> MaterialTheme.colorScheme.surfaceContainer
+    }
+
     Scaffold(
+        containerColor = if (glassMode != GlassMode.None) Color.Transparent else MaterialTheme.colorScheme.background,
         topBar = {
-            TopAppBar(
-                navigationIcon = {
+            Column {
+                TopAppBar(
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = topBarContainerColor,
+                        scrolledContainerColor = topBarContainerColor,
+                        titleContentColor = MaterialTheme.colorScheme.onSurface,
+                        navigationIconContentColor = MaterialTheme.colorScheme.onSurface,
+                        actionIconContentColor = MaterialTheme.colorScheme.onSurface
+                    ),
+                    navigationIcon = {
                     IconButton(
                         onClick = onBack,
                         modifier = Modifier.testTag("sms_thread_back_button")
@@ -513,7 +539,8 @@ fun MessageThreadScreen(
                         }
                         DropdownMenu(
                             expanded = showOverflowMenu,
-                            onDismissRequest = { showOverflowMenu = false }
+                            onDismissRequest = { showOverflowMenu = false },
+                            containerColor = smsMenuContainerColor()
                         ) {
                             if (isEligibleForTrueName) {
                                 DropdownMenuItem(
@@ -573,6 +600,8 @@ fun MessageThreadScreen(
                     }
                 }
             )
+                HorizontalDivider(color = smsDividerColor())
+            }
         }
     ) { padding ->
         Column(
@@ -598,6 +627,7 @@ fun MessageThreadScreen(
                     },
                     singleLine = true,
                     shape = RoundedCornerShape(24.dp),
+                    colors = smsFieldColors(),
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp, vertical = 6.dp)
@@ -607,7 +637,7 @@ fun MessageThreadScreen(
             // TrueName spam warning banner when sender is flagged as spam
             if (isTrueNameSpam && cachedTrueName != null) {
                 Surface(
-                    color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.85f),
+                    color = MaterialTheme.colorScheme.errorContainer.copy(alpha = if (isDark) 0.94f else 0.90f),
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("sms_thread_spam_banner")
@@ -642,12 +672,13 @@ fun MessageThreadScreen(
                         }
                     }
                 }
+                HorizontalDivider(color = MaterialTheme.colorScheme.error.copy(alpha = if (isDark) 0.45f else 0.25f))
             }
 
             // Sticky quick OTP banner at top when the thread has a recent OTP
             if (latestOtpInThread != null) {
                 Surface(
-                    color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.6f),
+                    color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = if (isDark) 0.92f else 0.82f),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
@@ -680,6 +711,7 @@ fun MessageThreadScreen(
                         )
                     }
                 }
+                HorizontalDivider(color = MaterialTheme.colorScheme.tertiary.copy(alpha = if (isDark) 0.45f else 0.25f))
             }
 
             // Message list
@@ -729,7 +761,8 @@ fun MessageThreadScreen(
                                         ) {
                                             Surface(
                                                 shape = RoundedCornerShape(12.dp),
-                                                color = MaterialTheme.colorScheme.surfaceContainerHighest
+                                                color = smsSheetCardColor(),
+                                                border = BorderStroke(1.dp, smsDividerColor())
                                             ) {
                                                 Text(
                                                     text = formatSmsDateHeader(msg.timestampMs),
@@ -779,7 +812,11 @@ fun MessageThreadScreen(
                     threadScheduledSms.forEach { item ->
                         Surface(
                             shape = RoundedCornerShape(14.dp),
-                            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.72f),
+                            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = if (isDark) 0.92f else 0.85f),
+                            border = BorderStroke(
+                                1.dp,
+                                MaterialTheme.colorScheme.primary.copy(alpha = if (isDark) 0.45f else 0.25f)
+                            ),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag("sms_scheduled_item")
@@ -802,13 +839,13 @@ fun MessageThreadScreen(
                                         text = "Scheduled · ${SmsScheduleHelper.formatScheduledShort(item.scheduledAtMs)}",
                                         style = MaterialTheme.typography.labelSmall,
                                         fontWeight = FontWeight.SemiBold,
-                                        color = MaterialTheme.colorScheme.primary,
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
                                         maxLines = 1
                                     )
                                     Text(
                                         text = item.body,
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.88f),
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
@@ -828,7 +865,7 @@ fun MessageThreadScreen(
                                     Icon(
                                         imageVector = Icons.AutoMirrored.Filled.Send,
                                         contentDescription = "Send scheduled message now",
-                                        tint = MaterialTheme.colorScheme.primary,
+                                        tint = MaterialTheme.colorScheme.onSecondaryContainer,
                                         modifier = Modifier.size(18.dp)
                                     )
                                 }
@@ -865,6 +902,14 @@ fun MessageThreadScreen(
                         SuggestionChip(
                             onClick = { draftText = reply },
                             label = { Text(reply) },
+                            colors = SuggestionChipDefaults.suggestionChipColors(
+                                containerColor = smsSheetCardColor(),
+                                labelColor = MaterialTheme.colorScheme.onSurface
+                            ),
+                            border = BorderStroke(
+                                1.dp,
+                                MaterialTheme.colorScheme.outline.copy(alpha = if (isDark) 0.62f else 0.45f)
+                            ),
                             modifier = Modifier.heightIn(min = 48.dp)
                         )
                     }
@@ -873,10 +918,12 @@ fun MessageThreadScreen(
 
             // Composer Area: "+" insert button + text box (with SIM toggle inside) + send button
             Surface(
-                tonalElevation = 3.dp,
-                color = MaterialTheme.colorScheme.surfaceContainer,
+                tonalElevation = 0.dp,
+                color = composerContainerColor,
                 modifier = Modifier.fillMaxWidth()
             ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    HorizontalDivider(color = smsDividerColor())
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -908,6 +955,10 @@ fun MessageThreadScreen(
                             onClick = { showAttachMenu = true },
                             shape = CircleShape,
                             color = MaterialTheme.colorScheme.secondaryContainer,
+                            border = BorderStroke(
+                                1.dp,
+                                MaterialTheme.colorScheme.outline.copy(alpha = if (isDark) 0.48f else 0.20f)
+                            ),
                             modifier = Modifier
                                 .size(48.dp)
                                 .testTag("messages_attach_plus_button")
@@ -949,8 +1000,8 @@ fun MessageThreadScreen(
                                 ) {
                                     Surface(
                                         shape = RoundedCornerShape(12.dp),
-                                        color = simAccent.copy(alpha = 0.14f),
-                                        border = BorderStroke(1.dp, simAccent.copy(alpha = 0.45f))
+                                        color = simAccent.copy(alpha = if (isDark) 0.24f else 0.14f),
+                                        border = BorderStroke(1.dp, simAccent.copy(alpha = if (isDark) 0.72f else 0.45f))
                                     ) {
                                         Row(
                                             modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp),
@@ -977,11 +1028,7 @@ fun MessageThreadScreen(
                                 }
                             },
                             shape = RoundedCornerShape(24.dp),
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedContainerColor = MaterialTheme.colorScheme.surface,
-                                unfocusedContainerColor = MaterialTheme.colorScheme.surface,
-                                unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
-                            ),
+                            colors = smsFieldColors(),
                             modifier = Modifier
                                 .weight(1f)
                                 .testTag("messages_composer_input")
@@ -991,7 +1038,8 @@ fun MessageThreadScreen(
                             onClick = { sendCurrentDraft() },
                             enabled = draftText.isNotBlank() && !isSending,
                             shape = CircleShape,
-                            color = if (draftText.isNotBlank()) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
+                            color = if (draftText.isNotBlank()) MaterialTheme.colorScheme.primary else smsSheetCardColor(),
+                            border = if (draftText.isNotBlank()) null else BorderStroke(1.dp, smsDividerColor()),
                             modifier = Modifier
                                 .size(48.dp)
                                 .testTag("messages_send_button")
@@ -1018,6 +1066,7 @@ fun MessageThreadScreen(
                             }
                         }
                     }
+                }
                 }
             }
         }
@@ -1052,10 +1101,22 @@ private fun MessageBubble(
         bottomStart = if (isIncoming) 4.dp else 18.dp,
         bottomEnd = if (isIncoming) 18.dp else 4.dp
     )
+    val glassMode = LocalGlassMode.current
+    val isDark = isSmsDarkTheme()
     val bubbleColor = when {
         message.isFailed -> MaterialTheme.colorScheme.errorContainer
+        isIncoming && glassMode == GlassMode.Obsidian -> Color(0xEB1D293C)
         isIncoming -> MaterialTheme.colorScheme.surfaceContainerHigh
         else -> MaterialTheme.colorScheme.primaryContainer
+    }
+    val bubbleBorder = when {
+        message.isFailed -> BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.62f))
+        isIncoming -> BorderStroke(
+            1.dp,
+            if (isDark) MaterialTheme.colorScheme.outline.copy(alpha = 0.44f)
+            else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+        )
+        else -> BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = if (isDark) 0.42f else 0.18f))
     }
     val textColor = when {
         message.isFailed -> MaterialTheme.colorScheme.onErrorContainer
@@ -1071,6 +1132,7 @@ private fun MessageBubble(
             Surface(
                 shape = bubbleShape,
                 color = bubbleColor,
+                border = bubbleBorder,
                 modifier = Modifier
                     .widthIn(max = 310.dp)
                     .combinedClickable(
@@ -1101,7 +1163,8 @@ private fun MessageBubble(
 
             DropdownMenu(
                 expanded = menuExpanded,
-                onDismissRequest = { menuExpanded = false }
+                onDismissRequest = { menuExpanded = false },
+                containerColor = smsMenuContainerColor()
             ) {
                 DropdownMenuItem(
                     text = { Text("Copy text") },

@@ -251,6 +251,8 @@ fun LocationInsertSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
+        containerColor = smsSheetContainerColor(),
+        contentColor = MaterialTheme.colorScheme.onSurface,
         modifier = Modifier.testTag("sms_location_sheet")
     ) {
         Column(
@@ -275,8 +277,8 @@ fun LocationInsertSheet(
             // Current GPS location card
             Surface(
                 shape = RoundedCornerShape(16.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
+                color = smsSheetCardColor(),
+                border = BorderStroke(1.dp, smsDividerColor()),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(
@@ -360,6 +362,7 @@ fun LocationInsertSheet(
                                         Toast.makeText(context, "No map app found", Toast.LENGTH_SHORT).show()
                                     }
                                 },
+                                border = smsOutlinedButtonBorder(),
                                 modifier = Modifier
                                     .weight(1f)
                                     .heightIn(min = 48.dp)
@@ -392,7 +395,7 @@ fun LocationInsertSheet(
                 }
             }
 
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+            HorizontalDivider(color = smsDividerColor())
 
             // Manual place / address link (zero permission required)
             Text(
@@ -407,6 +410,7 @@ fun LocationInsertSheet(
                 leadingIcon = { Icon(Icons.Default.LocationOn, contentDescription = null) },
                 singleLine = true,
                 shape = RoundedCornerShape(16.dp),
+                colors = smsFieldColors(),
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("sms_location_place_input")

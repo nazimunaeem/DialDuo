@@ -105,22 +105,23 @@ fun SmsAttachMenuSheet(
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
+    val isDark = isSmsDarkTheme()
     val clipboardText = remember { readClipboardPlainText(context) }
 
     val tiles = listOf(
-        AttachTileSpec(SmsAttachOption.CONTACT, "Contact", Icons.Default.PersonAdd, Color(0xFF1565C0), "sms_attach_contact"),
-        AttachTileSpec(SmsAttachOption.LOCATION, "Location", Icons.Default.LocationOn, Color(0xFF00897B), "sms_attach_location"),
-        AttachTileSpec(SmsAttachOption.SCHEDULE, "Schedule", Icons.Default.ScheduleSend, Color(0xFF00796B), "sms_attach_schedule"),
-        AttachTileSpec(SmsAttachOption.DATE_TIME, "Date & Time", Icons.Default.Event, Color(0xFFEF6C00), "sms_attach_datetime"),
-        AttachTileSpec(SmsAttachOption.MEETING, "Meeting", Icons.Default.Schedule, Color(0xFF5E35B1), "sms_attach_meeting"),
-        AttachTileSpec(SmsAttachOption.RECENT_CALL, "Recent Call", Icons.Default.History, Color(0xFF0277BD), "sms_attach_recent"),
-        AttachTileSpec(SmsAttachOption.MY_NUMBER, "My Number", Icons.Default.SimCard, Color(0xFF2E7D32), "sms_attach_my_number"),
-        AttachTileSpec(SmsAttachOption.TEMPLATES, "Templates", Icons.Default.FormatQuote, Color(0xFFAD1457), "sms_attach_templates"),
+        AttachTileSpec(SmsAttachOption.CONTACT, "Contact", Icons.Default.PersonAdd, if (isDark) Color(0xFF60A5FA) else Color(0xFF1565C0), "sms_attach_contact"),
+        AttachTileSpec(SmsAttachOption.LOCATION, "Location", Icons.Default.LocationOn, if (isDark) Color(0xFF2DD4BF) else Color(0xFF00897B), "sms_attach_location"),
+        AttachTileSpec(SmsAttachOption.SCHEDULE, "Schedule", Icons.Default.ScheduleSend, if (isDark) Color(0xFF34D399) else Color(0xFF00796B), "sms_attach_schedule"),
+        AttachTileSpec(SmsAttachOption.DATE_TIME, "Date & Time", Icons.Default.Event, if (isDark) Color(0xFFFB923C) else Color(0xFFEF6C00), "sms_attach_datetime"),
+        AttachTileSpec(SmsAttachOption.MEETING, "Meeting", Icons.Default.Schedule, if (isDark) Color(0xFFC4B5FD) else Color(0xFF5E35B1), "sms_attach_meeting"),
+        AttachTileSpec(SmsAttachOption.RECENT_CALL, "Recent Call", Icons.Default.History, if (isDark) Color(0xFF38BDF8) else Color(0xFF0277BD), "sms_attach_recent"),
+        AttachTileSpec(SmsAttachOption.MY_NUMBER, "My Number", Icons.Default.SimCard, if (isDark) Color(0xFF4ADE80) else Color(0xFF2E7D32), "sms_attach_my_number"),
+        AttachTileSpec(SmsAttachOption.TEMPLATES, "Templates", Icons.Default.FormatQuote, if (isDark) Color(0xFFF472B6) else Color(0xFFAD1457), "sms_attach_templates"),
         AttachTileSpec(
             option = SmsAttachOption.CLIPBOARD,
             label = "Clipboard",
             icon = Icons.Default.ContentPaste,
-            tint = Color(0xFF455A64),
+            tint = if (isDark) Color(0xFFCBD5E1) else Color(0xFF455A64),
             tag = "sms_attach_clipboard",
             enabled = clipboardText.isNotEmpty(),
             subtitle = if (clipboardText.isNotEmpty()) clipboardText.take(18) else "Empty"
@@ -131,6 +132,8 @@ fun SmsAttachMenuSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
+        containerColor = smsSheetContainerColor(),
+        contentColor = MaterialTheme.colorScheme.onSurface,
         modifier = Modifier.testTag("sms_attach_menu_sheet")
     ) {
         Column(
@@ -153,7 +156,7 @@ fun SmsAttachMenuSheet(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     rowItems.forEach { tile ->
-                        val alpha = if (tile.enabled) 1f else 0.45f
+                        val alpha = if (tile.enabled) 1f else if (isDark) 0.52f else 0.45f
                         Column(
                             modifier = Modifier
                                 .weight(1f)
@@ -173,8 +176,8 @@ fun SmsAttachMenuSheet(
                         ) {
                             Surface(
                                 shape = CircleShape,
-                                color = tile.tint.copy(alpha = 0.14f * alpha),
-                                border = BorderStroke(1.dp, tile.tint.copy(alpha = 0.25f * alpha)),
+                                color = tile.tint.copy(alpha = (if (isDark) 0.20f else 0.14f) * alpha),
+                                border = BorderStroke(1.dp, tile.tint.copy(alpha = (if (isDark) 0.44f else 0.25f) * alpha)),
                                 modifier = Modifier.size(52.dp)
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
@@ -228,7 +231,12 @@ fun DateTimeInsertSheet(
     }
 
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = smsSheetContainerColor(),
+        contentColor = MaterialTheme.colorScheme.onSurface
+    ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -244,6 +252,8 @@ fun DateTimeInsertSheet(
                         selected = false,
                         onClick = { selectedMs = System.currentTimeMillis() },
                         label = { Text("Now") },
+                        colors = smsFilterChipColors(),
+                        border = smsFilterChipBorder(false),
                         modifier = Modifier.heightIn(min = 48.dp)
                     )
                 }
@@ -254,6 +264,8 @@ fun DateTimeInsertSheet(
                             selectedMs = Calendar.getInstance().apply { add(Calendar.DAY_OF_YEAR, 1) }.timeInMillis
                         },
                         label = { Text("Tomorrow") },
+                        colors = smsFilterChipColors(),
+                        border = smsFilterChipBorder(false),
                         modifier = Modifier.heightIn(min = 48.dp)
                     )
                 }
@@ -264,6 +276,8 @@ fun DateTimeInsertSheet(
                             selectedMs = Calendar.getInstance().apply { add(Calendar.DAY_OF_YEAR, 7) }.timeInMillis
                         },
                         label = { Text("Next week") },
+                        colors = smsFilterChipColors(),
+                        border = smsFilterChipBorder(false),
                         modifier = Modifier.heightIn(min = 48.dp)
                     )
                 }
@@ -286,6 +300,7 @@ fun DateTimeInsertSheet(
                             cal.get(Calendar.DAY_OF_MONTH)
                         ).show()
                     },
+                    border = smsOutlinedButtonBorder(),
                     modifier = Modifier.weight(1f).heightIn(min = 48.dp)
                 ) { Text("Pick Date") }
                 OutlinedButton(
@@ -304,6 +319,7 @@ fun DateTimeInsertSheet(
                             false
                         ).show()
                     },
+                    border = smsOutlinedButtonBorder(),
                     modifier = Modifier.weight(1f).heightIn(min = 48.dp)
                 ) { Text("Pick Time") }
             }
@@ -312,18 +328,23 @@ fun DateTimeInsertSheet(
                     selected = includeDate,
                     onClick = { if (includeTime || !includeDate) includeDate = !includeDate },
                     label = { Text("Include date") },
+                    colors = smsFilterChipColors(),
+                    border = smsFilterChipBorder(includeDate),
                     modifier = Modifier.heightIn(min = 48.dp)
                 )
                 FilterChip(
                     selected = includeTime,
                     onClick = { if (includeDate || !includeTime) includeTime = !includeTime },
                     label = { Text("Include time") },
+                    colors = smsFilterChipColors(),
+                    border = smsFilterChipBorder(includeTime),
                     modifier = Modifier.heightIn(min = 48.dp)
                 )
             }
             Surface(
                 shape = RoundedCornerShape(14.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                color = smsSheetCardColor(),
+                border = BorderStroke(1.dp, smsDividerColor()),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Text(
@@ -362,7 +383,12 @@ fun MeetingInsertSheet(
     val whenText = remember(whenMs) { SmsInsertFormatters.formatDateTime(whenMs, true, true) }
 
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = smsSheetContainerColor(),
+        contentColor = MaterialTheme.colorScheme.onSurface
+    ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -378,6 +404,7 @@ fun MeetingInsertSheet(
                 label = { Text("Title / Topic") },
                 singleLine = true,
                 shape = RoundedCornerShape(14.dp),
+                colors = smsFieldColors(),
                 modifier = Modifier.fillMaxWidth()
             )
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -397,6 +424,7 @@ fun MeetingInsertSheet(
                             cal.get(Calendar.DAY_OF_MONTH)
                         ).show()
                     },
+                    border = smsOutlinedButtonBorder(),
                     modifier = Modifier.weight(1f).heightIn(min = 48.dp)
                 ) { Text("Date") }
                 OutlinedButton(
@@ -414,6 +442,7 @@ fun MeetingInsertSheet(
                             false
                         ).show()
                     },
+                    border = smsOutlinedButtonBorder(),
                     modifier = Modifier.weight(1f).heightIn(min = 48.dp)
                 ) { Text("Time") }
             }
@@ -424,6 +453,7 @@ fun MeetingInsertSheet(
                 label = { Text("Location or link (optional)") },
                 singleLine = true,
                 shape = RoundedCornerShape(14.dp),
+                colors = smsFieldColors(),
                 modifier = Modifier.fillMaxWidth()
             )
             OutlinedTextField(
@@ -432,6 +462,7 @@ fun MeetingInsertSheet(
                 label = { Text("Note (optional)") },
                 singleLine = true,
                 shape = RoundedCornerShape(14.dp),
+                colors = smsFieldColors(),
                 modifier = Modifier.fillMaxWidth()
             )
             Button(
@@ -461,7 +492,12 @@ fun RecentCallAsTextPickerSheet(
         }.take(40)
     }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = smsSheetContainerColor(),
+        contentColor = MaterialTheme.colorScheme.onSurface
+    ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -517,7 +553,7 @@ fun RecentCallAsTextPickerSheet(
                                 )
                             }
                         }
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f))
+                        HorizontalDivider(color = smsDividerColor())
                     }
                 }
             }
@@ -546,7 +582,12 @@ fun MyNumberInsertSheet(
         mutableStateOf(defaultNum)
     }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = smsSheetContainerColor(),
+        contentColor = MaterialTheme.colorScheme.onSurface
+    ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -564,7 +605,8 @@ fun MyNumberInsertSheet(
                             onDismiss()
                         },
                         shape = RoundedCornerShape(14.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        color = smsSheetCardColor(),
+                        border = BorderStroke(1.dp, smsDividerColor()),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Row(
@@ -587,6 +629,7 @@ fun MyNumberInsertSheet(
                 label = { Text(if (simNumberCandidates.isEmpty()) "Enter your phone number" else "Or enter a different number") },
                 singleLine = true,
                 shape = RoundedCornerShape(14.dp),
+                colors = smsFieldColors(),
                 modifier = Modifier.fillMaxWidth()
             )
             Button(
@@ -615,7 +658,12 @@ fun SmsTemplatesSheet(
         else SmsInsertFormatters.defaultTemplates.filter { it.category == selectedCategory }
     }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = smsSheetContainerColor(),
+        contentColor = MaterialTheme.colorScheme.onSurface
+    ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -632,6 +680,8 @@ fun SmsTemplatesSheet(
                         selected = selectedCategory == category,
                         onClick = { selectedCategory = category },
                         label = { Text(category) },
+                        colors = smsFilterChipColors(),
+                        border = smsFilterChipBorder(selectedCategory == category),
                         modifier = Modifier.heightIn(min = 48.dp)
                     )
                 }
@@ -650,7 +700,7 @@ fun SmsTemplatesSheet(
                         Text(item.title, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
                         Text(item.text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f))
+                    HorizontalDivider(color = smsDividerColor())
                 }
             }
         }

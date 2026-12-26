@@ -2,6 +2,7 @@ package com.ipdial.ui.screens.messages
 
 import android.app.DatePickerDialog
 import android.app.TimePickerDialog
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -69,6 +70,8 @@ fun ScheduleMessageSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
+        containerColor = smsSheetContainerColor(),
+        contentColor = MaterialTheme.colorScheme.onSurface,
         modifier = Modifier.testTag("sms_schedule_sheet")
     ) {
         Column(
@@ -112,6 +115,7 @@ fun ScheduleMessageSheet(
                 minLines = 2,
                 maxLines = 4,
                 shape = RoundedCornerShape(16.dp),
+                colors = smsFieldColors(),
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("sms_schedule_message_input")
@@ -126,6 +130,8 @@ fun ScheduleMessageSheet(
                             validationError = null
                         },
                         label = { Text("In 30m") },
+                        colors = smsFilterChipColors(),
+                        border = smsFilterChipBorder(false),
                         modifier = Modifier.heightIn(min = 48.dp)
                     )
                 }
@@ -137,6 +143,8 @@ fun ScheduleMessageSheet(
                             validationError = null
                         },
                         label = { Text("In 1h") },
+                        colors = smsFilterChipColors(),
+                        border = smsFilterChipBorder(false),
                         modifier = Modifier.heightIn(min = 48.dp)
                     )
                 }
@@ -148,6 +156,8 @@ fun ScheduleMessageSheet(
                             validationError = null
                         },
                         label = { Text("Tonight 8 PM") },
+                        colors = smsFilterChipColors(),
+                        border = smsFilterChipBorder(false),
                         modifier = Modifier.heightIn(min = 48.dp)
                     )
                 }
@@ -159,6 +169,8 @@ fun ScheduleMessageSheet(
                             validationError = null
                         },
                         label = { Text("Tomorrow 9 AM") },
+                        colors = smsFilterChipColors(),
+                        border = smsFilterChipBorder(false),
                         modifier = Modifier.heightIn(min = 48.dp)
                     )
                 }
@@ -184,6 +196,7 @@ fun ScheduleMessageSheet(
                             datePicker.minDate = System.currentTimeMillis() - 60_000L
                         }.show()
                     },
+                    border = smsOutlinedButtonBorder(),
                     modifier = Modifier
                         .weight(1f)
                         .heightIn(min = 48.dp)
@@ -208,6 +221,7 @@ fun ScheduleMessageSheet(
                             false
                         ).show()
                     },
+                    border = smsOutlinedButtonBorder(),
                     modifier = Modifier
                         .weight(1f)
                         .heightIn(min = 48.dp)
@@ -218,7 +232,8 @@ fun ScheduleMessageSheet(
 
             Surface(
                 shape = RoundedCornerShape(14.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                color = smsSheetCardColor(),
+                border = BorderStroke(1.dp, smsDividerColor()),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Row(
