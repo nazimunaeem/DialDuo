@@ -18,60 +18,50 @@ import androidx.core.content.ContextCompat
 import com.ipdial.data.repository.AccountRepository
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.first
+import java.util.concurrent.atomic.AtomicInteger
 
 class SipRingtonePlayer(
     private val context: Context,
     private val audioManager: AudioManager,
     private val repo: AccountRepository,
-    private val onHardwareVolumeSilence: (() -> Unit)? = null
+    private val onExternalSilenceRequested: (() -> Unit)? = null
 ) {
     private val TAG = "SipService"
     private val appContext = context.applicationContext
+    private val stateLock = Any()
+    private val playGeneration = AtomicInteger(0)
 
     private var ringtone: Ringtone? = null
     private var mediaPlayer: android.media.MediaPlayer? = null
     @Volatile private var isPlayingRingtone = false
     @Volatile private var isVibrating = false
+    @Volatile private var initialRingerMode = AudioManager.RINGER_MODE_NORMAL
+    @Volatile private var volumeReceiverRegistered = false
     private var ringtoneJob: Job? = null
     private var ringtoneWakeLock: PowerManager.WakeLock? = null
     private var vibrator: Vibrator? = null
-    @Volatile private var volumeReceiverRegistered = false
-    @Volatile private var initialRingVolume = -1
-    @Volatile private var initialRingerMode = -1
 
-    private val volumeWatcherReceiver = object : BroadcastReceiver() {
+    private val volumeSilenceReceiver = object : BroadcastReceiver() {
         override fun onReceive(ctx: Context?, intent: Intent?) {
-            if (intent == null) return
-            val shouldSilence = when (intent.action) {
-                CallVolumePolicy.VOLUME_CHANGED_ACTION -> {
-                    val streamType = intent.getIntExtra(CallVolumePolicy.EXTRA_VOLUME_STREAM_TYPE, -1)
-                    val newIdx = intent.getIntExtra(CallVolumePolicy.EXTRA_VOLUME_STREAM_VALUE, -1)
-                    val oldIdx = intent.getIntExtra(CallVolumePolicy.EXTRA_PREV_VOLUME_STREAM_VALUE, -1)
-                    CallVolumePolicy.shouldSilenceFromVolumeChange(
-                        streamType = streamType,
-                        oldIndex = oldIdx,
-                        newIndex = newIdx,
-                        initialVolume = initialRingVolume,
-                        isRingerPlaying = isRingingOrVibrating,
-                        isInitialSticky = isInitialStickyBroadcast
-                    )
-                }
-                AudioManager.RINGER_MODE_CHANGED_ACTION -> {
-                    val newMode = intent.getIntExtra(AudioManager.EXTRA_RINGER_MODE, -1)
-                    CallVolumePolicy.shouldSilenceFromRingerModeChange(
-                        newMode = newMode,
-                        initialMode = initialRingerMode,
-                        isRingerPlaying = isRingingOrVibrating,
-                        isInitialSticky = isInitialStickyBroadcast
-                    )
-                }
-                else -> false
+            if (!isRingingOrVibrating) return
+            val action = intent?.action ?: return
+            val streamType = intent.getIntExtra(CallVolumePolicy.EXTRA_VOLUME_STREAM_TYPE, -1)
+            val newRingerMode = intent.getIntExtra(AudioManager.EXTRA_RINGER_MODE, -1)
+            if (!CallVolumePolicy.shouldSilenceOnSystemBroadcast(
+                    action = action,
+                    streamType = streamType,
+                    newRingerMode = newRingerMode,
+                    initialRingerMode = initialRingerMode
+                )
+            ) {
+                return
             }
-            if (shouldSilence) {
-                Log.d(TAG, "Hardware volume/ringer change detected (${intent.action}); silencing ringtone")
-                stopRingtone()
-                onHardwareVolumeSilence?.invoke()
+            Log.d(TAG, "Silencing ringtone/vibration from system broadcast: action=$action stream=$streamType mode=$newRingerMode")
+            val callback = onExternalSilenceRequested
+            if (callback != null) {
+                callback.invoke()
             }
+            stopRingtone()
         }
     }
 
@@ -99,22 +89,58 @@ class SipRingtonePlayer(
         }
     }
 
+    private fun isGenerationActive(gen: Int): Boolean =
+        isPlayingRingtone && playGeneration.get() == gen
+
+    private fun registerVolumeReceiver() {
+        if (volumeReceiverRegistered) return
+        try {
+            val filter = IntentFilter().apply {
+                addAction(CallVolumePolicy.ACTION_VOLUME_CHANGED)
+                addAction(AudioManager.RINGER_MODE_CHANGED_ACTION)
+            }
+            ContextCompat.registerReceiver(
+                appContext,
+                volumeSilenceReceiver,
+                filter,
+                ContextCompat.RECEIVER_NOT_EXPORTED
+            )
+            volumeReceiverRegistered = true
+        } catch (t: Throwable) {
+            Log.w(TAG, "Failed to register volume silence receiver: ${t.message}")
+        }
+    }
+
+    private fun unregisterVolumeReceiver() {
+        if (!volumeReceiverRegistered) return
+        try {
+            appContext.unregisterReceiver(volumeSilenceReceiver)
+        } catch (_: Throwable) {}
+        volumeReceiverRegistered = false
+    }
+
     fun playRingtone() {
-        if (isPlayingRingtone || ringtone?.isPlaying == true || mediaPlayer?.isPlaying == true) return
-        ringtoneJob?.cancel()
+        val gen: Int
+        val ringerMode: Int
+        synchronized(stateLock) {
+            if (isPlayingRingtone || ringtone?.isPlaying == true || mediaPlayer?.isPlaying == true) return
+            ringtoneJob?.cancel()
 
-        if (SipEngine.isDndActive()) {
-            Log.d(TAG, "DND active, skipping ringtone and vibration")
-            return
-        }
+            if (SipEngine.isDndActive()) {
+                Log.d(TAG, "DND active, skipping ringtone and vibration")
+                return
+            }
 
-        val ringerMode = try {
-            audioManager.ringerMode
-        } catch (_: Throwable) {
-            AudioManager.RINGER_MODE_NORMAL
+            ringerMode = try {
+                audioManager.ringerMode
+            } catch (_: Throwable) {
+                AudioManager.RINGER_MODE_NORMAL
+            }
+            initialRingerMode = ringerMode
+            isPlayingRingtone = true
+            gen = playGeneration.incrementAndGet()
+            registerVolumeReceiver()
         }
-        isPlayingRingtone = true
-        registerVolumeWatcher(ringerMode)
 
         try {
             if (ringtoneWakeLock == null) {
@@ -133,14 +159,16 @@ class SipRingtonePlayer(
                 val dndEnabled = runCatching { repo.dndEnabled.first() }.getOrDefault(false)
                 if (dndEnabled || SipEngine.isDndActive()) {
                     Log.d(TAG, "DND active (repo=$dndEnabled), aborting ringtone/vibration")
-                    withContext(Dispatchers.Main) { stopRingtone() }
+                    withContext(Dispatchers.Main) {
+                        if (playGeneration.get() == gen) stopRingtone()
+                    }
                     return@launch
                 }
                 val ringtoneUriStr = runCatching { repo.globalRingtone.first() }.getOrNull()
                 val vibrateEnabled = runCatching { repo.globalVibrate.first() }.getOrDefault(true)
 
                 withContext(Dispatchers.Main) {
-                    if (!isPlayingRingtone || ringtone?.isPlaying == true || mediaPlayer?.isPlaying == true) {
+                    if (!isGenerationActive(gen) || ringtone?.isPlaying == true || mediaPlayer?.isPlaying == true) {
                         return@withContext
                     }
 
@@ -157,7 +185,11 @@ class SipRingtonePlayer(
 
                         var mp: android.media.MediaPlayer? = null
                         try {
-                            mediaPlayer?.release()
+                            synchronized(stateLock) {
+                                if (!isGenerationActive(gen)) return@withContext
+                                mediaPlayer?.release()
+                                mediaPlayer = null
+                            }
                             mp = android.media.MediaPlayer()
                             mp.setDataSource(context, ringtoneUri)
                             mp.setAudioAttributes(
@@ -172,17 +204,16 @@ class SipRingtonePlayer(
                                 mp.prepare()
                             }
 
-                            val started = synchronized(this@SipRingtonePlayer) {
-                                if (!isPlayingRingtone) {
-                                    false
-                                } else {
+                            var started = false
+                            synchronized(stateLock) {
+                                if (isGenerationActive(gen)) {
                                     mp.start()
                                     mediaPlayer = mp
-                                    true
+                                    started = true
                                 }
                             }
                             if (!started) {
-                                mp.release()
+                                try { mp.release() } catch (_: Throwable) {}
                                 return@withContext
                             }
                         } catch (ce: CancellationException) {
@@ -191,6 +222,7 @@ class SipRingtonePlayer(
                         } catch (e: Throwable) {
                             Log.e(TAG, "MediaPlayer failed for ringtone, falling back to RingtoneManager", e)
                             try { mp?.release() } catch (_: Throwable) {}
+                            if (!isGenerationActive(gen)) return@withContext
                             try {
                                 var fallback = RingtoneManager.getRingtone(context, ringtoneUri)
                                 if (fallback == null) {
@@ -201,14 +233,13 @@ class SipRingtonePlayer(
                                         context, RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
                                     )
                                 }
-                                synchronized(this@SipRingtonePlayer) {
-                                    if (isPlayingRingtone) {
-                                        ringtone = fallback
-                                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                                            ringtone?.isLooping = true
-                                        }
-                                        ringtone?.play()
+                                synchronized(stateLock) {
+                                    if (!isGenerationActive(gen)) return@withContext
+                                    ringtone = fallback
+                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                                        ringtone?.isLooping = true
                                     }
+                                    ringtone?.play()
                                 }
                             } catch (rtErr: Throwable) {
                                 Log.e(TAG, "RingtoneManager fallback failed: ${rtErr.message}", rtErr)
@@ -221,29 +252,25 @@ class SipRingtonePlayer(
                             ringerMode == AudioManager.RINGER_MODE_VIBRATE ||
                                 (vibrateEnabled && ringerMode != AudioManager.RINGER_MODE_SILENT)
                             )
-                        val startVibration = synchronized(this@SipRingtonePlayer) {
-                            if (shouldVibrate && isPlayingRingtone) {
+                        if (shouldVibrate) {
+                            synchronized(stateLock) {
+                                if (!isGenerationActive(gen)) return@withContext
                                 isVibrating = true
-                                true
-                            } else {
-                                false
-                            }
-                        }
-                        if (startVibration) {
-                            val effect = VibrationEffect.createWaveform(longArrayOf(0, 800, 600), 0)
-                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                                vibrator?.vibrate(
-                                    effect,
-                                    VibrationAttributes.createForUsage(VibrationAttributes.USAGE_RINGTONE)
-                                )
-                            } else {
-                                @Suppress("DEPRECATION")
-                                val attrs = android.media.AudioAttributes.Builder()
-                                    .setUsage(android.media.AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
-                                    .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                                    .build()
-                                @Suppress("DEPRECATION")
-                                vibrator?.vibrate(effect, attrs)
+                                val effect = VibrationEffect.createWaveform(longArrayOf(0, 800, 600), 0)
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                    vibrator?.vibrate(
+                                        effect,
+                                        VibrationAttributes.createForUsage(VibrationAttributes.USAGE_RINGTONE)
+                                    )
+                                } else {
+                                    @Suppress("DEPRECATION")
+                                    val attrs = android.media.AudioAttributes.Builder()
+                                        .setUsage(android.media.AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
+                                        .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                                        .build()
+                                    @Suppress("DEPRECATION")
+                                    vibrator?.vibrate(effect, attrs)
+                                }
                             }
                         }
                     } catch (vibErr: Throwable) {
@@ -255,8 +282,13 @@ class SipRingtonePlayer(
                 throw ce
             } catch (e: Throwable) {
                 Log.e(TAG, "Failed to play ringtone", e)
-                isPlayingRingtone = false
-                isVibrating = false
+                synchronized(stateLock) {
+                    if (playGeneration.get() == gen) {
+                        isPlayingRingtone = false
+                        isVibrating = false
+                        unregisterVolumeReceiver()
+                    }
+                }
             }
         }
     }
@@ -282,62 +314,37 @@ class SipRingtonePlayer(
         return uri
     }
 
-    private fun registerVolumeWatcher(currentRingerMode: Int) {
-        if (volumeReceiverRegistered) return
-        initialRingerMode = currentRingerMode
-        initialRingVolume = runCatching {
-            audioManager.getStreamVolume(AudioManager.STREAM_RING)
-        }.getOrDefault(-1)
-        val filter = IntentFilter().apply {
-            addAction(CallVolumePolicy.VOLUME_CHANGED_ACTION)
-            addAction(AudioManager.RINGER_MODE_CHANGED_ACTION)
-        }
-        try {
-            ContextCompat.registerReceiver(
-                appContext,
-                volumeWatcherReceiver,
-                filter,
-                ContextCompat.RECEIVER_EXPORTED
-            )
-            volumeReceiverRegistered = true
-        } catch (t: Throwable) {
-            Log.w(TAG, "Failed to register ringer volume watcher: ${t.message}")
-        }
-    }
-
-    private fun unregisterVolumeWatcher() {
-        if (!volumeReceiverRegistered) return
-        volumeReceiverRegistered = false
-        initialRingVolume = -1
-        initialRingerMode = -1
-        try {
-            appContext.unregisterReceiver(volumeWatcherReceiver)
-        } catch (_: Throwable) {}
-    }
-
-    @Synchronized
     fun stopRingtone() {
-        ringtoneJob?.cancel()
-        ringtoneJob = null
-        isPlayingRingtone = false
-        isVibrating = false
-        unregisterVolumeWatcher()
+        val mpToRelease: android.media.MediaPlayer?
+        val rtToStop: Ringtone?
+        synchronized(stateLock) {
+            playGeneration.incrementAndGet()
+            ringtoneJob?.cancel()
+            ringtoneJob = null
+            isPlayingRingtone = false
+            isVibrating = false
+            unregisterVolumeReceiver()
+            rtToStop = ringtone
+            ringtone = null
+            mpToRelease = mediaPlayer
+            mediaPlayer = null
+            try {
+                vibrator?.cancel()
+            } catch (t: Throwable) {
+                Log.w(TAG, "Vibrator cancel failed: ${t.message}")
+            }
+        }
         try {
             ringtoneWakeLock?.let { if (it.isHeld) it.release() }
         } catch (_: Throwable) {}
         try {
-            ringtone?.stop()
-        } catch (_: Throwable) {}
-        ringtone = null
-        try {
-            mediaPlayer?.stop()
+            rtToStop?.stop()
         } catch (_: Throwable) {}
         try {
-            mediaPlayer?.release()
+            mpToRelease?.stop()
         } catch (_: Throwable) {}
-        mediaPlayer = null
         try {
-            vibrator?.cancel()
+            mpToRelease?.release()
         } catch (_: Throwable) {}
     }
 }

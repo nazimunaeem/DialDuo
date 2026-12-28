@@ -372,7 +372,8 @@ class MainActivity : ComponentActivity() {
             )
             val ringerPlaying = com.ipdial.service.SipService.isRingerPlaying() ||
                 com.ipdial.service.sim.SimCallManager.isRingerPlaying() ||
-                com.ipdial.service.MockIncomingCallManager.isRingerPlaying()
+                com.ipdial.service.MockIncomingCallManager.isRingerPlaying() ||
+                com.ipdial.data.scheduler.ScheduledCallAlertService.isRingerPlaying()
             val shouldSilence = CallVolumePolicy.shouldSilenceRingerOnVolumeKey(
                 primarySession = primary,
                 candidateSessions = candidates,
@@ -386,6 +387,7 @@ class MainActivity : ComponentActivity() {
                             com.ipdial.service.SipService.silenceRinger(this)
                             com.ipdial.service.sim.SimCallManager.silenceRinger(this)
                             com.ipdial.service.MockIncomingCallManager.silenceRinger()
+                            com.ipdial.data.scheduler.ScheduledCallAlertService.silenceRinger()
                         }
                         return true
                     }

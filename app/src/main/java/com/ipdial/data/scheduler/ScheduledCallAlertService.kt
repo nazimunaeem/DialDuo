@@ -38,8 +38,20 @@ class ScheduledCallAlertService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        activeInstance = this
         val audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
-        ringtonePlayer = SipRingtonePlayer(this, audioManager, AccountRepository(this))
+        ringtonePlayer = SipRingtonePlayer(
+            context = this,
+            audioManager = audioManager,
+            repo = AccountRepository(this),
+            onExternalSilenceRequested = { silenceRingerInternal() }
+        )
+    }
+
+    private fun silenceRingerInternal() {
+        autoSilenceJob?.cancel()
+        autoSilenceJob = null
+        ringtonePlayer?.stopRingtone()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -146,6 +158,9 @@ class ScheduledCallAlertService : Service() {
     }
 
     override fun onDestroy() {
+        if (activeInstance === this) {
+            activeInstance = null
+        }
         autoSilenceJob?.cancel()
         ringtonePlayer?.stopRingtone()
         super.onDestroy()
@@ -153,6 +168,7 @@ class ScheduledCallAlertService : Service() {
 
     private fun ensureChannel() {
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        try { nm.deleteNotificationChannel("ipdial_scheduled_calls") } catch (_: Throwable) {}
         if (nm.getNotificationChannel(CHANNEL_ID) == null) {
             val channel = NotificationChannel(
                 CHANNEL_ID,
@@ -160,7 +176,8 @@ class ScheduledCallAlertService : Service() {
                 NotificationManager.IMPORTANCE_HIGH
             ).apply {
                 description = "Alerts with ring & vibration when a scheduled call is due"
-                enableVibration(true)
+                setSound(null, null)
+                enableVibration(false)
                 lockscreenVisibility = Notification.VISIBILITY_PUBLIC
             }
             nm.createNotificationChannel(channel)
@@ -169,13 +186,22 @@ class ScheduledCallAlertService : Service() {
 
     companion object {
         private const val TAG = "ScheduledCallService"
-        const val CHANNEL_ID = "ipdial_scheduled_calls"
+        const val CHANNEL_ID = "ipdial_scheduled_calls_v2"
         const val NOTIF_ID_SCHEDULED_CALL = 1042
         private const val ACTION_STOP_ALERT = "com.ipdial.ACTION_STOP_SCHEDULED_ALERT"
         private const val EXTRA_MOCK_CALL_ID = "mock_call_id"
 
         @Volatile
         private var stopRequested: Boolean = false
+
+        @Volatile
+        private var activeInstance: ScheduledCallAlertService? = null
+
+        fun isRingerPlaying(): Boolean = activeInstance?.ringtonePlayer?.isRingingOrVibrating == true
+
+        fun silenceRinger() {
+            activeInstance?.silenceRingerInternal()
+        }
 
         fun start(context: Context, call: ScheduledCall) {
             stopRequested = false

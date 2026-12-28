@@ -36,7 +36,7 @@ import com.ipdial.data.teletalk.TeletalkLineUiState
 const val NOTIF_CHANNEL_SIP = "sip_service_v1"
 // Bump the channel ID so devices that created the previous non-vibrating
 // channel receive the updated call-alert behavior (channel settings are immutable).
-const val NOTIF_CHANNEL_CALL = "incoming_call_v5"
+const val NOTIF_CHANNEL_CALL = "incoming_call_v6"
 const val NOTIF_CHANNEL_CALL_SILENT = "incoming_call_silent_v1"
 const val NOTIF_CHANNEL_ONGOING_CALL = "ongoing_call_panel_v1"
 const val NOTIF_CHANNEL_MISSED = "missed_calls_v1"
@@ -79,14 +79,14 @@ fun createNotificationChannels(context: Context, force: Boolean = false) {
         }
     )
 
+    try { nm.deleteNotificationChannel("incoming_call_v5") } catch (_: Throwable) {}
     nm.createNotificationChannel(
         NotificationChannel(NOTIF_CHANNEL_CALL, "Incoming Calls", NotificationManager.IMPORTANCE_HIGH).apply {
             description = "Incoming VoIP call alerts"
             lockscreenVisibility = Notification.VISIBILITY_PUBLIC
             setShowBadge(true)
             setSound(null, null)
-            enableVibration(true)
-            vibrationPattern = longArrayOf(0L, 800L, 600L, 800L, 600L)
+            enableVibration(false)
         }
     )
 

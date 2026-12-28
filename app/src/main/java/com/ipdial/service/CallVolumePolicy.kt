@@ -15,6 +15,16 @@ import com.ipdial.data.model.CallState
  */
 object CallVolumePolicy {
 
+    const val ACTION_VOLUME_CHANGED = "android.media.VOLUME_CHANGED_ACTION"
+    const val EXTRA_VOLUME_STREAM_TYPE = "android.media.EXTRA_VOLUME_STREAM_TYPE"
+
+    private val SILENCE_TRIGGER_STREAMS = setOf(
+        AudioManager.STREAM_RING,
+        AudioManager.STREAM_NOTIFICATION,
+        AudioManager.STREAM_VOICE_CALL,
+        AudioManager.STREAM_MUSIC
+    )
+
     fun isCallSessionLive(session: CallSession?): Boolean =
         session != null && session.state != CallState.DISCONNECTED && session.state != CallState.IDLE
 
@@ -37,6 +47,24 @@ object CallVolumePolicy {
         if (isRingerPlaying) return true
         val hasConfirmed = candidateSessions.any { it != null && it.state == CallState.CONFIRMED }
         return !hasConfirmed && candidateSessions.any { isIncomingRinging(it) }
+    }
+
+    /**
+     * Returns true when a system volume or ringer-mode broadcast received while the
+     * ringer is actively playing/vibrating indicates the user pressed a hardware volume button.
+     */
+    fun shouldSilenceOnSystemBroadcast(
+        action: String?,
+        streamType: Int = -1,
+        newRingerMode: Int = -1,
+        initialRingerMode: Int = -1
+    ): Boolean {
+        return when (action) {
+            ACTION_VOLUME_CHANGED -> streamType in SILENCE_TRIGGER_STREAMS
+            AudioManager.RINGER_MODE_CHANGED_ACTION ->
+                newRingerMode >= 0 && newRingerMode != initialRingerMode
+            else -> false
+        }
     }
 
     fun resolveVolumeControlStream(

@@ -239,7 +239,7 @@ object MockIncomingCallManager {
                 context = appContext,
                 audioManager = appContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager,
                 repo = AccountRepository(appContext),
-                onHardwareVolumeSilence = { silenceRinger() }
+                onExternalSilenceRequested = { silenceRinger() }
             ).also { ringtonePlayer = it }
         }
     }

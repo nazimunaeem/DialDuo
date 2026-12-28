@@ -113,90 +113,49 @@ class CallVolumePolicyTest {
     }
 
     @Test
-    fun systemVolumeAndRingerModeChangesSilenceActiveRingerOnly() {
+    fun systemVolumeAndRingerModeBroadcastsSilenceActiveRinger() {
         assertTrue(
-            CallVolumePolicy.shouldSilenceFromVolumeChange(
-                streamType = AudioManager.STREAM_RING,
-                oldIndex = 5,
-                newIndex = 4,
-                initialVolume = 5,
-                isRingerPlaying = true,
-                isInitialSticky = false
-            )
-        )
-        assertFalse(
-            CallVolumePolicy.shouldSilenceFromVolumeChange(
-                streamType = AudioManager.STREAM_RING,
-                oldIndex = 5,
-                newIndex = 5,
-                initialVolume = 5,
-                isRingerPlaying = true,
-                isInitialSticky = false
-            )
-        )
-        assertFalse(
-            CallVolumePolicy.shouldSilenceFromVolumeChange(
-                streamType = AudioManager.STREAM_MUSIC,
-                oldIndex = 5,
-                newIndex = 4,
-                initialVolume = 5,
-                isRingerPlaying = true,
-                isInitialSticky = false
-            )
-        )
-        assertFalse(
-            CallVolumePolicy.shouldSilenceFromVolumeChange(
-                streamType = AudioManager.STREAM_RING,
-                oldIndex = 5,
-                newIndex = 4,
-                initialVolume = 5,
-                isRingerPlaying = false,
-                isInitialSticky = false
-            )
-        )
-        assertFalse(
-            CallVolumePolicy.shouldSilenceFromVolumeChange(
-                streamType = AudioManager.STREAM_RING,
-                oldIndex = 5,
-                newIndex = 4,
-                initialVolume = 5,
-                isRingerPlaying = true,
-                isInitialSticky = true
+            CallVolumePolicy.shouldSilenceOnSystemBroadcast(
+                action = CallVolumePolicy.ACTION_VOLUME_CHANGED,
+                streamType = AudioManager.STREAM_RING
             )
         )
         assertTrue(
-            CallVolumePolicy.shouldSilenceFromVolumeChange(
-                streamType = AudioManager.STREAM_RING,
-                oldIndex = -1,
-                newIndex = 3,
-                initialVolume = 5,
-                isRingerPlaying = true,
-                isInitialSticky = false
+            CallVolumePolicy.shouldSilenceOnSystemBroadcast(
+                action = CallVolumePolicy.ACTION_VOLUME_CHANGED,
+                streamType = AudioManager.STREAM_MUSIC
             )
         )
-
         assertTrue(
-            CallVolumePolicy.shouldSilenceFromRingerModeChange(
-                newMode = AudioManager.RINGER_MODE_VIBRATE,
-                initialMode = AudioManager.RINGER_MODE_NORMAL,
-                isRingerPlaying = true,
-                isInitialSticky = false
+            CallVolumePolicy.shouldSilenceOnSystemBroadcast(
+                action = CallVolumePolicy.ACTION_VOLUME_CHANGED,
+                streamType = AudioManager.STREAM_VOICE_CALL
             )
         )
         assertFalse(
-            CallVolumePolicy.shouldSilenceFromRingerModeChange(
-                newMode = AudioManager.RINGER_MODE_VIBRATE,
-                initialMode = AudioManager.RINGER_MODE_NORMAL,
-                isRingerPlaying = true,
-                isInitialSticky = true
+            CallVolumePolicy.shouldSilenceOnSystemBroadcast(
+                action = CallVolumePolicy.ACTION_VOLUME_CHANGED,
+                streamType = AudioManager.STREAM_SYSTEM
+            )
+        )
+        assertTrue(
+            CallVolumePolicy.shouldSilenceOnSystemBroadcast(
+                action = AudioManager.RINGER_MODE_CHANGED_ACTION,
+                newRingerMode = AudioManager.RINGER_MODE_VIBRATE,
+                initialRingerMode = AudioManager.RINGER_MODE_NORMAL
             )
         )
         assertFalse(
-            CallVolumePolicy.shouldSilenceFromRingerModeChange(
-                newMode = AudioManager.RINGER_MODE_NORMAL,
-                initialMode = AudioManager.RINGER_MODE_NORMAL,
-                isRingerPlaying = true,
-                isInitialSticky = false
+            CallVolumePolicy.shouldSilenceOnSystemBroadcast(
+                action = AudioManager.RINGER_MODE_CHANGED_ACTION,
+                newRingerMode = AudioManager.RINGER_MODE_NORMAL,
+                initialRingerMode = AudioManager.RINGER_MODE_NORMAL
+            )
+        )
+        assertFalse(
+            CallVolumePolicy.shouldSilenceOnSystemBroadcast(
+                action = "android.intent.action.OTHER",
+                streamType = AudioManager.STREAM_RING
             )
         )
     }

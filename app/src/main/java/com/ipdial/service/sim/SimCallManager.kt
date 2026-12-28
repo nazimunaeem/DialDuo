@@ -233,9 +233,12 @@ object SimCallManager {
             val am = ctx.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
             if (am != null) {
                 val repo = AccountRepository(ctx)
-                ringtonePlayer = SipRingtonePlayer(ctx, am, repo) {
-                    silenceRinger(ctx)
-                }
+                ringtonePlayer = SipRingtonePlayer(
+                    context = ctx,
+                    audioManager = am,
+                    repo = repo,
+                    onExternalSilenceRequested = { silenceRinger(ctx) }
+                )
             }
         }
     }
@@ -478,13 +481,6 @@ object SimCallManager {
                 if (activeCallStartTime == 0L) {
                     activeCallStartTime = tracked.confirmedAtMs
                 }
-                val activeNum = extractNumber(call)
-                if (activeNum.isNotBlank()) {
-                    val appCtx = ctx.applicationContext
-                    scope.launch(Dispatchers.IO) {
-                        com.ipdial.service.dismissMissedCallNotificationsForNumber(appCtx, activeNum)
-                    }
-                }
                 if (!tracked.vibrated && !isConferenceCall(call)) {
                     tracked.vibrated = true
                     triggerConnectVibrationIfEnabled(ctx)
@@ -496,13 +492,6 @@ object SimCallManager {
             Call.STATE_DIALING,
             Call.STATE_CONNECTING -> {
                 _pendingAccountSelection.value = null
-                val dialNum = extractNumber(call)
-                if (dialNum.isNotBlank()) {
-                    val appCtx = ctx.applicationContext
-                    scope.launch(Dispatchers.IO) {
-                        com.ipdial.service.dismissMissedCallNotificationsForNumber(appCtx, dialNum)
-                    }
-                }
             }
             Call.STATE_DISCONNECTED,
             Call.STATE_DISCONNECTING -> {
@@ -1512,7 +1501,7 @@ object SimCallManager {
             .forEach { silencedCallIds.add(it.callId) }
         ringtonePlayer?.stopRingtone()
         val ctx = context?.applicationContext ?: appContext ?: return
-        if (DefaultDialerHelper.isDefaultDialer(ctx)) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && DefaultDialerHelper.isDefaultDialer(ctx)) {
             try {
                 val tm = ctx.getSystemService(Context.TELECOM_SERVICE) as? TelecomManager
                 @Suppress("DEPRECATION")
