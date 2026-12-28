@@ -62,7 +62,8 @@ class SmsDeliverReceiver : BroadcastReceiver() {
             context = context,
             threadId = threadId,
             senderAddress = sender,
-            body = body
+            body = body,
+            timestampMs = timestampMs
         )
 
         if (!SmsNotificationHelper.needsBackgroundTrueNameLookup(context, sender)) {
@@ -87,7 +88,8 @@ class SmsDeliverReceiver : BroadcastReceiver() {
                             senderAddress = sender,
                             body = body,
                             contactNameOverride = contactCheck.name,
-                            silentUpdate = true
+                            silentUpdate = true,
+                            timestampMs = timestampMs
                         )
                         SmsRepository.notifyChanged()
                         return@withTimeoutOrNull
@@ -102,7 +104,8 @@ class SmsDeliverReceiver : BroadcastReceiver() {
                             senderAddress = sender,
                             body = body,
                             trueNameEntryOverride = entry,
-                            silentUpdate = true
+                            silentUpdate = true,
+                            timestampMs = timestampMs
                         )
                         SmsRepository.notifyChanged()
                     }

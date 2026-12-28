@@ -6,12 +6,20 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Typeface
 import android.os.Build
 import android.util.Log
 import androidx.core.app.NotificationCompat
+import androidx.core.app.Person
 import androidx.core.content.ContextCompat
+import androidx.core.graphics.drawable.IconCompat
 import com.ipdial.MainActivity
 import com.ipdial.R
+import com.ipdial.data.sms.SmsNotificationStyle
 import com.ipdial.data.sms.SmsOtpExtractor
 import com.ipdial.data.sms.SmsTrueNameHelper
 import com.ipdial.data.truename.TrueNameEntry
@@ -27,7 +35,53 @@ object SmsNotificationHelper {
     const val EXTRA_THREAD_ID = "extra_sms_thread_id"
     const val EXTRA_ADDRESS = "extra_sms_address"
     const val EXTRA_DISPLAY_NAME = "extra_sms_display_name"
+    private const val EXTRA_IS_SMS_NOTIF = "extra_is_sms_notif"
     private const val NOTIF_ID_SMS_BASE = 30000
+    private const val SMS_NOTIF_GROUP = "com.ipdial.SMS_MESSAGES"
+
+    fun notificationIdForAddress(senderAddress: String): Int =
+        NOTIF_ID_SMS_BASE + (senderAddress.hashCode() and 0x7FFF)
+
+    fun cancelSmsNotification(context: Context, threadId: Long = -1L, address: String = "") {
+        try {
+            val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+            if (address.isNotBlank()) {
+                nm.cancel(notificationIdForAddress(address))
+            }
+            nm.activeNotifications.forEach { sbn ->
+                val notif = sbn.notification ?: return@forEach
+                val isSmsNotif = notif.channelId == NOTIF_CHANNEL_SMS ||
+                    notif.extras?.getBoolean(EXTRA_IS_SMS_NOTIF, false) == true
+                if (!isSmsNotif) return@forEach
+                val storedThreadId = notif.extras?.getLong(EXTRA_THREAD_ID, -1L) ?: -1L
+                val storedAddress = notif.extras?.getString(EXTRA_ADDRESS).orEmpty()
+                val matchesThread = threadId >= 0L && storedThreadId == threadId
+                val matchesAddress = address.isNotBlank() && storedAddress.isNotBlank() &&
+                    com.ipdial.data.sms.SmsAddressMatcher.matches(storedAddress, address)
+                if (matchesThread || matchesAddress) {
+                    nm.cancel(sbn.tag, sbn.id)
+                }
+            }
+        } catch (t: Throwable) {
+            Log.w("SmsNotificationHelper", "Failed to cancel SMS notification: ${t.message}")
+        }
+    }
+
+    fun cancelAllSmsNotifications(context: Context) {
+        try {
+            val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+            nm.activeNotifications.forEach { sbn ->
+                val notif = sbn.notification ?: return@forEach
+                val isSmsNotif = notif.channelId == NOTIF_CHANNEL_SMS ||
+                    notif.extras?.getBoolean(EXTRA_IS_SMS_NOTIF, false) == true
+                if (isSmsNotif) {
+                    nm.cancel(sbn.tag, sbn.id)
+                }
+            }
+        } catch (t: Throwable) {
+            Log.w("SmsNotificationHelper", "Failed to cancel all SMS notifications: ${t.message}")
+        }
+    }
 
     fun needsBackgroundTrueNameLookup(context: Context, senderAddress: String): Boolean {
         if (!SmsTrueNameHelper.isEligibleSender(senderAddress)) return false
@@ -48,7 +102,8 @@ object SmsNotificationHelper {
         body: String,
         trueNameEntryOverride: TrueNameEntry? = null,
         contactNameOverride: String? = null,
-        silentUpdate: Boolean = false
+        silentUpdate: Boolean = false,
+        timestampMs: Long = System.currentTimeMillis()
     ) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
@@ -75,15 +130,16 @@ object SmsNotificationHelper {
             val validTrueName = effectiveTrueName?.takeIf {
                 it.callerName.isNotBlank() && !CallerNameResolver.isPhoneLikeLabel(it.callerName, senderAddress)
             }
-            val isTrueName = !isContact && validTrueName != null
-            val isSpam = isTrueName &&
-                SmsTrueNameHelper.isSpamEntry(validTrueName.isSpam, validTrueName.spamScore)
-            val spamScore = if (isTrueName) validTrueName.spamScore else 0
+            val activeTrueName = if (!isContact) validTrueName else null
+            val isTrueName = activeTrueName != null
+            val isSpam = activeTrueName != null &&
+                SmsTrueNameHelper.isSpamEntry(activeTrueName.isSpam, activeTrueName.spamScore)
+            val spamScore = activeTrueName?.spamScore ?: 0
 
             val resolvedName = when {
                 overrideContact != null -> overrideContact
                 cachedResolved.source == CallerNameSource.CONTACT && cachedResolved.hasResolvedName -> cachedResolved.name
-                isTrueName -> validTrueName.callerName
+                activeTrueName != null -> activeTrueName.callerName
                 else -> senderAddress.ifBlank { "New Message" }
             }
             val title = SmsTrueNameHelper.formatNotificationTitle(
@@ -92,13 +148,29 @@ object SmsNotificationHelper {
                 isSpam = isSpam,
                 spamScore = spamScore
             )
-            val subText = SmsTrueNameHelper.formatNotificationSubText(
+            val trueNameSubText = SmsTrueNameHelper.formatNotificationSubText(
                 isTrueName = isTrueName,
                 isSpam = isSpam,
                 spamScore = spamScore
             )
             val otpCode = SmsOtpExtractor.extractOtp(body)
-            val notifId = NOTIF_ID_SMS_BASE + (senderAddress.hashCode() and 0x7FFF)
+            val subText = SmsNotificationStyle.resolveSubText(
+                trueNameSubText = trueNameSubText,
+                hasOtp = otpCode != null
+            )
+            val accentColor = SmsNotificationStyle.resolveAccentColor(
+                isSpam = isSpam,
+                hasOtp = otpCode != null
+            )
+            val avatarLabel = SmsNotificationStyle.resolveAvatarLabel(
+                displayName = resolvedName,
+                isSpam = isSpam
+            )
+            val avatarBitmap = createSenderAvatarBitmap(
+                label = avatarLabel,
+                backgroundColor = accentColor
+            )
+            val notifId = notificationIdForAddress(senderAddress)
 
             val openIntent = Intent(context, MainActivity::class.java).apply {
                 action = ACTION_OPEN_SMS_THREAD
@@ -116,22 +188,23 @@ object SmsNotificationHelper {
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
 
-            val bigTextStyle = NotificationCompat.BigTextStyle().bigText(body)
-            if (isTrueName && subText != null) {
-                val summary = if (senderAddress.isNotBlank() && resolvedName != senderAddress) {
-                    "$subText · $senderAddress"
-                } else {
-                    subText
-                }
-                bigTextStyle.setSummaryText(summary)
+            val extras = android.os.Bundle().apply {
+                putBoolean(EXTRA_IS_SMS_NOTIF, true)
+                putLong(EXTRA_THREAD_ID, threadId)
+                putString(EXTRA_ADDRESS, senderAddress)
             }
 
             val builder = NotificationCompat.Builder(context, NOTIF_CHANNEL_SMS)
-                .setSmallIcon(R.drawable.ic_notif_call)
+                .setSmallIcon(R.drawable.ic_notif_sms)
+                .setColor(accentColor)
+                .setLargeIcon(avatarBitmap)
                 .setContentTitle(title)
                 .setContentText(body)
-                .setStyle(bigTextStyle)
                 .setContentIntent(openPi)
+                .setExtras(extras)
+                .setWhen(timestampMs)
+                .setShowWhen(true)
+                .setGroup(SMS_NOTIF_GROUP)
                 .setAutoCancel(true)
                 .setOnlyAlertOnce(silentUpdate)
                 .setSilent(silentUpdate)
@@ -142,8 +215,31 @@ object SmsNotificationHelper {
             if (subText != null) {
                 builder.setSubText(subText)
             }
-            if (isSpam) {
-                builder.setColor(0xFFDC2626.toInt())
+
+            try {
+                val mePerson = Person.Builder().setName("You").build()
+                val senderPerson = Person.Builder()
+                    .setName(title)
+                    .setKey(senderAddress.ifBlank { title })
+                    .setIcon(IconCompat.createWithBitmap(avatarBitmap))
+                    .build()
+                val messagingStyle = NotificationCompat.MessagingStyle(mePerson)
+                    .addMessage(body, timestampMs, senderPerson)
+                if (isTrueName && senderAddress.isNotBlank() && resolvedName != senderAddress) {
+                    messagingStyle.setConversationTitle("$title · $senderAddress")
+                }
+                builder.setStyle(messagingStyle)
+            } catch (_: Throwable) {
+                val bigTextStyle = NotificationCompat.BigTextStyle().bigText(body)
+                if (subText != null) {
+                    val summary = if (isTrueName && senderAddress.isNotBlank() && resolvedName != senderAddress) {
+                        "$subText · $senderAddress"
+                    } else {
+                        subText
+                    }
+                    bigTextStyle.setSummaryText(summary)
+                }
+                builder.setStyle(bigTextStyle)
             }
 
             if (otpCode != null) {
@@ -181,4 +277,36 @@ object SmsNotificationHelper {
             Log.w("SmsNotificationHelper", "Failed to show SMS notification: ${t.message}")
         }
     }
+
+    private fun createSenderAvatarBitmap(label: String, backgroundColor: Int): Bitmap {
+        val sizePx = 128
+        val bitmap = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+        val center = sizePx / 2f
+
+        val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = backgroundColor
+            style = Paint.Style.FILL
+        }
+        canvas.drawCircle(center, center, center, bgPaint)
+
+        val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(60, 255, 255, 255)
+            style = Paint.Style.STROKE
+            strokeWidth = 6f
+        }
+        canvas.drawCircle(center, center, center - 4f, ringPaint)
+
+        val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            textAlign = Paint.Align.CENTER
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            textSize = if (label.length >= 2) 48f else 56f
+        }
+        val baseline = center - (textPaint.descent() + textPaint.ascent()) / 2f
+        canvas.drawText(label, center, baseline, textPaint)
+
+        return bitmap
+    }
 }
+

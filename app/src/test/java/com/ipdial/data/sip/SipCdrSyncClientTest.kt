@@ -260,4 +260,51 @@ class SipCdrSyncClientTest {
         assertTrue(url.contains("per_page=100"))
         assertTrue(url.startsWith("https://billing.webvoice.net/api/cdr?"))
     }
+
+    @Test
+    fun filterUnseenMissedCalls_collapsesDuplicateBurstLegsForSameCaller() {
+        val baseMs = Instant.parse("2026-12-27T10:00:00Z").toEpochMilli()
+        val burstRecords = (0 until 6).map { idx ->
+            SipCdrRecord(
+                callUuid = "leg-$idx",
+                callerNumber = if (idx % 2 == 0) "+8801729752392" else "01729752392",
+                calleeNumber = "09649375465",
+                status = "no_answer",
+                sipStatusCode = 487,
+                hangupCause = "trunk_cancel",
+                startTimeIso = "2026-12-27T10:00:0${idx}Z",
+                timestampMs = baseMs + (idx * 2_000L), // 6 retry legs within 10s
+                durationSeconds = 0L,
+                clientName = "test",
+                gatewayName = "gw-$idx",
+                direction = "inbound"
+            )
+        } + SipCdrRecord(
+            callUuid = "later-call",
+            callerNumber = "01729752392",
+            calleeNumber = "09649375465",
+            status = "no_answer",
+            sipStatusCode = 487,
+            hangupCause = "trunk_cancel",
+            startTimeIso = "2026-12-27T10:02:00Z",
+            timestampMs = baseMs + 120_000L, // distinct missed call 2 minutes later
+            durationSeconds = 0L,
+            clientName = "test",
+            gatewayName = "gw-later",
+            direction = "inbound"
+        )
+
+        val unseen = SipCdrSyncClient.filterUnseenMissedCalls(
+            records = burstRecords,
+            accountId = "acc1",
+            lineLabel = "AmarIP",
+            accountUsername = "09649375465",
+            existingLogs = emptyList(),
+            notifiedUuids = emptySet(),
+            lookbackSinceMs = baseMs - 60_000L
+        )
+        assertEquals(2, unseen.size)
+        assertEquals("later-call", unseen[0].callUuid)
+        assertEquals("leg-5", unseen[1].callUuid)
+    }
 }

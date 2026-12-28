@@ -48,6 +48,10 @@ private const val LEGACY_NOTIF_ID_SIM_MINIMIZED_BANNER = 1004
 const val NOTIF_ID_ONGOING_CALL = 1005
 private const val NOTIF_ID_OFFLINE_MISSED_BASE = 20000
 
+const val EXTRA_MISSED_CALLER_NUMBER = "extra_missed_caller_number"
+const val EXTRA_FROM_MISSED_CALL_NOTIF = "extra_from_missed_call_notif"
+private const val EXTRA_IS_MISSED_CALL_NOTIF = "extra_is_missed_call_notif"
+
 const val ACTION_ANSWER = "com.ipdial.ANSWER"
 const val ACTION_DECLINE = "com.ipdial.DECLINE"
 const val ACTION_HANGUP = "com.ipdial.HANGUP"
@@ -784,10 +788,53 @@ private fun buildMissedCallTapIntent(
         if (dialNumber.isNotBlank()) {
             action = Intent.ACTION_DIAL
             data = android.net.Uri.fromParts("tel", dialNumber, null)
+            putExtra(EXTRA_MISSED_CALLER_NUMBER, dialNumber)
         }
+        putExtra(EXTRA_FROM_MISSED_CALL_NOTIF, true)
         flags = Intent.FLAG_ACTIVITY_NEW_TASK or
             Intent.FLAG_ACTIVITY_CLEAR_TOP or
             Intent.FLAG_ACTIVITY_SINGLE_TOP
+    }
+}
+
+/**
+ * Dismisses any active app missed-call notifications matching [remoteUriOrNumber],
+ * marks matching rows read in the system CallLog, and clears Android Telecom's
+ * Call Management missed-call notification if no unread missed calls remain.
+ */
+fun dismissMissedCallNotificationsForNumber(context: Context, remoteUriOrNumber: String) {
+    val targetNumber = resolveMissedCallDialNumber(remoteUriOrNumber, remoteUriOrNumber)
+        .ifBlank { remoteUriOrNumber.trim() }
+    if (targetNumber.isBlank()) return
+    try {
+        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+        nm?.activeNotifications?.forEach { sbn ->
+            val notif = sbn.notification ?: return@forEach
+            val isMissedNotif = notif.channelId == NOTIF_CHANNEL_MISSED ||
+                notif.extras?.getBoolean(EXTRA_IS_MISSED_CALL_NOTIF, false) == true
+            if (!isMissedNotif) return@forEach
+            val storedCaller = notif.extras?.getString(EXTRA_MISSED_CALLER_NUMBER).orEmpty()
+            if (storedCaller.isNotBlank() &&
+                com.ipdial.data.sip.SipCdrSyncClient.numbersMatch(storedCaller, targetNumber)
+            ) {
+                nm.cancel(sbn.tag, sbn.id)
+            }
+        }
+    } catch (t: Throwable) {
+        Log.w("SipService", "Failed to cancel missed call notification: ${t.message}")
+    }
+
+    try {
+        com.ipdial.data.repository.SystemCallLogRepository.markMissedCallsReadForNumber(
+            context = context,
+            rawNumber = targetNumber
+        )
+        if (com.ipdial.data.repository.SystemCallLogRepository.countUnreadMissedCalls(context) == 0) {
+            val tm = context.getSystemService(Context.TELECOM_SERVICE) as? android.telecom.TelecomManager
+            runCatching { tm?.cancelMissedCallsNotification() }
+        }
+    } catch (t: Throwable) {
+        Log.w("SipService", "Failed to clear system missed call state: ${t.message}")
     }
 }
 
@@ -813,11 +860,17 @@ fun showMissedCallNotification(
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
+        val extras = android.os.Bundle().apply {
+            putBoolean(EXTRA_IS_MISSED_CALL_NOTIF, true)
+            putString(EXTRA_MISSED_CALLER_NUMBER, dialNumber.ifBlank { remoteUri })
+        }
+
         val builder = NotificationCompat.Builder(context, NOTIF_CHANNEL_MISSED)
             .setContentTitle("Missed call")
             .setContentText(displayName)
             .setSmallIcon(R.drawable.ic_notif_call)
             .setContentIntent(tapPi)
+            .setExtras(extras)
             .setAutoCancel(true)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setCategory(NotificationCompat.CATEGORY_MISSED_CALL)
@@ -868,11 +921,17 @@ fun showOfflineMissedCallNotification(
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
+        val extras = android.os.Bundle().apply {
+            putBoolean(EXTRA_IS_MISSED_CALL_NOTIF, true)
+            putString(EXTRA_MISSED_CALLER_NUMBER, callerNumber)
+        }
+
         val builder = NotificationCompat.Builder(context, NOTIF_CHANNEL_MISSED)
             .setContentTitle(title)
             .setContentText(body)
             .setSmallIcon(R.drawable.ic_notif_call)
             .setContentIntent(tapPi)
+            .setExtras(extras)
             .setWhen(timestampMs)
             .setShowWhen(true)
             .setAutoCancel(true)

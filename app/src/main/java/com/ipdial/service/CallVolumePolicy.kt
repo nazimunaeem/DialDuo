@@ -57,4 +57,36 @@ object CallVolumePolicy {
         }
         return AudioManager.STREAM_VOICE_CALL
     }
+
+    const val VOLUME_CHANGED_ACTION = "android.media.VOLUME_CHANGED_ACTION"
+    const val EXTRA_VOLUME_STREAM_TYPE = "android.media.EXTRA_VOLUME_STREAM_TYPE"
+    const val EXTRA_VOLUME_STREAM_VALUE = "android.media.EXTRA_VOLUME_STREAM_VALUE"
+    const val EXTRA_PREV_VOLUME_STREAM_VALUE = "android.media.EXTRA_PREV_VOLUME_STREAM_VALUE"
+
+    fun shouldSilenceFromVolumeChange(
+        streamType: Int,
+        oldIndex: Int,
+        newIndex: Int,
+        initialVolume: Int,
+        isRingerPlaying: Boolean,
+        isInitialSticky: Boolean
+    ): Boolean {
+        if (isInitialSticky || !isRingerPlaying) return false
+        if (streamType != AudioManager.STREAM_RING) return false
+        if (oldIndex >= 0 && newIndex >= 0) {
+            return oldIndex != newIndex
+        }
+        return initialVolume >= 0 && newIndex >= 0 && newIndex != initialVolume
+    }
+
+    fun shouldSilenceFromRingerModeChange(
+        newMode: Int,
+        initialMode: Int,
+        isRingerPlaying: Boolean,
+        isInitialSticky: Boolean
+    ): Boolean {
+        if (isInitialSticky || !isRingerPlaying) return false
+        if (newMode < 0 || initialMode < 0) return false
+        return newMode != initialMode
+    }
 }

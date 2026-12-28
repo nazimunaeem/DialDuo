@@ -86,7 +86,9 @@ object OfflineMissedCallSyncManager {
             if (accounts.isEmpty()) return 0
 
             val callLogRepo = CallLogRepository.getInstance(appContext)
-            val existingLogs = callLogRepo.entries.first()
+            val appLogs = callLogRepo.entries.first()
+            val deviceLogs = runCatching { SystemCallLogRepository.read(appContext) }.getOrDefault(emptyList())
+            val existingLogs = appLogs + deviceLogs
             val prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             val seenUuids = loadSeenUuids(prefs).toMutableSet()
 

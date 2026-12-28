@@ -517,7 +517,9 @@ class SipService : Service() {
         contactsRepo = com.ipdial.data.repository.ContactsRepository(applicationContext)
 
         wakeLockManager = SipWakeLockManager(this)
-        ringtonePlayer = SipRingtonePlayer(this, audioManager, repo)
+        ringtonePlayer = SipRingtonePlayer(this, audioManager, repo) {
+            silenceRingerImmediate()
+        }
         audioRouter = SipAudioRouter(this, audioManager)
         SipEngine.audioRouter = audioRouter
         incomingCallHandler = SipIncomingCallHandler(this, scope, repo, contactsRepo, wakeLockManager)
@@ -638,6 +640,7 @@ class SipService : Service() {
                 )
                 scope.launch(Dispatchers.IO) {
                     try {
+                        dismissMissedCallNotificationsForNumber(applicationContext, session.remoteUri)
                         com.ipdial.data.repository.CallLogRepository.getInstance(applicationContext).insert(entry)
                     } catch (e: Throwable) {
                         Log.w("SipService", "Failed to persist outgoing call log: ${e.message}")
@@ -1280,6 +1283,7 @@ class SipService : Service() {
                 Log.d("SipService", "ACTION_SILENCE_RINGER: silencing ringtone and vibration")
                 silenceRingerImmediate()
                 com.ipdial.service.sim.SimCallManager.silenceRinger(this)
+                MockIncomingCallManager.silenceRinger()
             }
             ACTION_SET_AUDIO_DEVICE -> {
                 val mode = intent.getStringExtra("mode") ?: AudioDeviceMode.EARPIECE.name
@@ -2406,6 +2410,11 @@ class SipService : Service() {
                             CallState.CONFIRMED -> {
                                 syncForegroundNotificationAndType(session)
                                 cancelSipIncomingNotification(this@SipService)
+                                if (stateChanged) {
+                                    scope.launch(Dispatchers.IO) {
+                                        dismissMissedCallNotificationsForNumber(applicationContext, session.remoteUri)
+                                    }
+                                }
                                 try {
                                     if (audioManager.mode != AudioManager.MODE_IN_COMMUNICATION) {
                                         audioManager.mode = AudioManager.MODE_IN_COMMUNICATION

@@ -282,6 +282,7 @@ fun MessagesListScreen(
                         conversations.filter { it.unreadCount > 0 }.forEach {
                             SmsRepository.markThreadRead(context, it.threadId, true)
                         }
+                        com.ipdial.service.sms.SmsNotificationHelper.cancelAllSmsNotifications(context)
                     }
                 }) { Text("Mark All") }
             },
@@ -463,6 +464,13 @@ fun MessagesListScreen(
                                     val markRead = conv.unreadCount > 0
                                     scope.launch(Dispatchers.IO) {
                                         SmsRepository.markThreadRead(context, conv.threadId, markRead)
+                                        if (markRead) {
+                                            com.ipdial.service.sms.SmsNotificationHelper.cancelSmsNotification(
+                                                context = context,
+                                                threadId = conv.threadId,
+                                                address = conv.address
+                                            )
+                                        }
                                     }
                                 },
                                 onCopyNumber = {

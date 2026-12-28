@@ -674,13 +674,25 @@ class MainActivity : ComponentActivity() {
                 }
             } else if (i.action == Intent.ACTION_DIAL) {
                 val data = i.data
-                if (data != null && (data.scheme == "tel" || data.scheme == "voicemail")) {
-                    val number = data.schemeSpecificPart
-                    if (!number.isNullOrBlank()) {
-                        vm.setDialString(androidx.compose.ui.text.input.TextFieldValue(
-                            text = number,
-                            selection = androidx.compose.ui.text.TextRange(number.length)
-                        ))
+                val dialNumber = if (data != null && (data.scheme == "tel" || data.scheme == "voicemail")) {
+                    data.schemeSpecificPart.orEmpty()
+                } else {
+                    ""
+                }
+                if (dialNumber.isNotBlank()) {
+                    vm.setDialString(androidx.compose.ui.text.input.TextFieldValue(
+                        text = dialNumber,
+                        selection = androidx.compose.ui.text.TextRange(dialNumber.length)
+                    ))
+                }
+                if (i.getBooleanExtra(com.ipdial.service.EXTRA_FROM_MISSED_CALL_NOTIF, false)) {
+                    val missedNum = i.getStringExtra(com.ipdial.service.EXTRA_MISSED_CALLER_NUMBER)
+                        ?.takeIf { it.isNotBlank() } ?: dialNumber
+                    if (missedNum.isNotBlank()) {
+                        val appCtx = applicationContext
+                        lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                            com.ipdial.service.dismissMissedCallNotificationsForNumber(appCtx, missedNum)
+                        }
                     }
                 }
                 requestTabNavigation(NavDest.Keypad.route)
@@ -766,6 +778,11 @@ class MainActivity : ComponentActivity() {
                 val threadId = i.getLongExtra(com.ipdial.service.sms.SmsNotificationHelper.EXTRA_THREAD_ID, -1L)
                 val addr = i.getStringExtra(com.ipdial.service.sms.SmsNotificationHelper.EXTRA_ADDRESS).orEmpty()
                 val name = i.getStringExtra(com.ipdial.service.sms.SmsNotificationHelper.EXTRA_DISPLAY_NAME).orEmpty()
+                com.ipdial.service.sms.SmsNotificationHelper.cancelSmsNotification(
+                    context = this,
+                    threadId = threadId,
+                    address = addr
+                )
                 if (addr.isNotBlank()) {
                     requestTabNavigation(NavDest.MessageThread.route(threadId, addr, name))
                 } else {

@@ -303,3 +303,53 @@ object SmsTrueNameHelper {
     }
 }
 
+/**
+ * Pure JVM-testable styling metadata so SMS notifications look visually distinct
+ * from voice/missed-call notifications (teal for messages, blue for OTP, red for spam).
+ */
+object SmsNotificationStyle {
+    const val COLOR_DEFAULT_SMS = 0xFF00897B.toInt()
+    const val COLOR_OTP_SMS = 0xFF1D4ED8.toInt()
+    const val COLOR_SPAM_SMS = 0xFFDC2626.toInt()
+
+    fun resolveAccentColor(isSpam: Boolean, hasOtp: Boolean): Int = when {
+        isSpam -> COLOR_SPAM_SMS
+        hasOtp -> COLOR_OTP_SMS
+        else -> COLOR_DEFAULT_SMS
+    }
+
+    fun resolveSubText(
+        trueNameSubText: String?,
+        hasOtp: Boolean
+    ): String? = when {
+        trueNameSubText != null && hasOtp -> "OTP · $trueNameSubText"
+        trueNameSubText != null -> trueNameSubText
+        hasOtp -> "Verification code"
+        else -> null
+    }
+
+    fun resolveAvatarLabel(
+        displayName: String,
+        isSpam: Boolean
+    ): String {
+        if (isSpam) return "!"
+        val clean = displayName.trim()
+        if (clean.isEmpty()) return "M"
+        val words = clean.split(Regex("""\s+""")).filter { it.isNotEmpty() }
+        val letters = words.mapNotNull { word -> word.firstOrNull { it.isLetter() } }
+        return when {
+            letters.size >= 2 -> "${letters[0]}${letters[1]}".uppercase()
+            letters.size == 1 -> {
+                val firstWordLetters = words.firstOrNull()?.filter { it.isLetter() }.orEmpty()
+                if (firstWordLetters.length >= 2) firstWordLetters.take(2).uppercase()
+                else letters[0].uppercase()
+            }
+            else -> {
+                val digits = clean.filter { it.isDigit() }
+                if (digits.length >= 2) digits.takeLast(2)
+                else digits.ifEmpty { "M" }
+            }
+        }
+    }
+}
+

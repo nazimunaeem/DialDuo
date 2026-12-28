@@ -123,6 +123,20 @@ internal fun simBadgeAccent(slotIndex: Int?): Color = when (slotIndex) {
     else -> Color(0xFF5E35B1)
 }
 
+internal fun nextSimLine(simLines: List<SimLine>, current: SimLine?): SimLine? {
+    if (simLines.isEmpty()) return null
+    if (simLines.size == 1) return simLines.first()
+    val currentIndex = simLines.indexOfFirst { it.id == current?.id }
+    val nextIndex = if (currentIndex < 0) 0 else (currentIndex + 1) % simLines.size
+    return simLines[nextIndex]
+}
+
+internal fun simCompactToggleLabel(sim: SimLine?): String = when {
+    sim == null -> "SIM"
+    sim.slotIndex != null -> "${sim.slotIndex + 1}"
+    else -> sim.label.trim().take(2).uppercase().ifBlank { "SIM" }
+}
+
 @Composable
 internal fun smsSheetContainerColor(): Color = MaterialTheme.colorScheme.surfaceContainerLow
 

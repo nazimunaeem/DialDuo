@@ -171,4 +171,31 @@ class SmsHelpersTest {
         )
         assertNull(SmsInsertFormatters.extractPhoneNumberCandidate("SIM 1 · Carrier"))
     }
+
+    @Test
+    fun notificationStyle_resolvesDistinctColorsSubTextAndAvatarLabels() {
+        assertEquals(
+            SmsNotificationStyle.COLOR_DEFAULT_SMS,
+            SmsNotificationStyle.resolveAccentColor(isSpam = false, hasOtp = false)
+        )
+        assertEquals(
+            SmsNotificationStyle.COLOR_OTP_SMS,
+            SmsNotificationStyle.resolveAccentColor(isSpam = false, hasOtp = true)
+        )
+        assertEquals(
+            SmsNotificationStyle.COLOR_SPAM_SMS,
+            SmsNotificationStyle.resolveAccentColor(isSpam = true, hasOtp = true)
+        )
+
+        assertNull(SmsNotificationStyle.resolveSubText(trueNameSubText = null, hasOtp = false))
+        assertEquals("Verification code", SmsNotificationStyle.resolveSubText(trueNameSubText = null, hasOtp = true))
+        assertEquals("TrueName", SmsNotificationStyle.resolveSubText(trueNameSubText = "TrueName", hasOtp = false))
+        assertEquals("OTP · TrueName", SmsNotificationStyle.resolveSubText(trueNameSubText = "TrueName", hasOtp = true))
+
+        assertEquals("!", SmsNotificationStyle.resolveAvatarLabel("Spam Caller", isSpam = true))
+        assertEquals("AR", SmsNotificationStyle.resolveAvatarLabel("Alice Rahman", isSpam = false))
+        assertEquals("BK", SmsNotificationStyle.resolveAvatarLabel("bKash", isSpam = false))
+        assertEquals("78", SmsNotificationStyle.resolveAvatarLabel("+8801712345678", isSpam = false))
+        assertEquals("M", SmsNotificationStyle.resolveAvatarLabel("   ", isSpam = false))
+    }
 }

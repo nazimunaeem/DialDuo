@@ -24,13 +24,15 @@ object DefaultSmsHelper {
     )
 
     fun isDefaultSmsApp(context: Context): Boolean {
-        val defaultPkg = runCatching { Telephony.Sms.getDefaultSmsPackage(context) }.getOrNull()
-        val isTelephonyDefault = defaultPkg == context.packageName
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             val roleManager = context.getSystemService(RoleManager::class.java)
-            roleManager?.isRoleHeld(RoleManager.ROLE_SMS) == true || isTelephonyDefault
+            if (roleManager != null && roleManager.isRoleAvailable(RoleManager.ROLE_SMS)) {
+                roleManager.isRoleHeld(RoleManager.ROLE_SMS)
+            } else {
+                runCatching { Telephony.Sms.getDefaultSmsPackage(context) }.getOrNull() == context.packageName
+            }
         } else {
-            isTelephonyDefault
+            runCatching { Telephony.Sms.getDefaultSmsPackage(context) }.getOrNull() == context.packageName
         }
     }
 

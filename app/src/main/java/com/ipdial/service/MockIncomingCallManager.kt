@@ -238,7 +238,8 @@ object MockIncomingCallManager {
             ringtonePlayer ?: SipRingtonePlayer(
                 context = appContext,
                 audioManager = appContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager,
-                repo = AccountRepository(appContext)
+                repo = AccountRepository(appContext),
+                onHardwareVolumeSilence = { silenceRinger() }
             ).also { ringtonePlayer = it }
         }
     }

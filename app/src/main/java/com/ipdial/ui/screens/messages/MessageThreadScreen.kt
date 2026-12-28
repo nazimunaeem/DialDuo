@@ -4,7 +4,12 @@ import android.content.Intent
 import android.net.Uri
 import android.telephony.SmsManager
 import android.widget.Toast
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
@@ -62,6 +67,7 @@ import androidx.compose.material3.SuggestionChip
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -74,9 +80,14 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
@@ -108,7 +119,7 @@ import java.util.Locale
 
 private val quickReplies = listOf("Ok", "On my way", "Call you later", "Thanks!")
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun MessageThreadScreen(
     vm: SipViewModel,
@@ -118,6 +129,7 @@ fun MessageThreadScreen(
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
+    val haptics = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
     val contacts by vm.contacts.collectAsState()
     val callLog by vm.callLog.collectAsState()
@@ -245,6 +257,11 @@ fun MessageThreadScreen(
         if (threadId < 0L && address.isNotBlank()) {
             threadId = SmsRepository.findThreadIdForAddress(context, address)
         }
+        com.ipdial.service.sms.SmsNotificationHelper.cancelSmsNotification(
+            context = context,
+            threadId = threadId,
+            address = address
+        )
         if (threadId >= 0L) {
             val loaded = SmsRepository.loadMessages(context, threadId)
             messages = loaded
@@ -751,7 +768,7 @@ fun MessageThreadScreen(
                 }
             }
 
-            // Composer Area with dedicated SIM selector pill + "+" insert button (Contact, Location, etc.)
+            // Composer Area with inline SIM toggle inside the text field + "+" insert button
             Surface(
                 tonalElevation = 3.dp,
                 color = MaterialTheme.colorScheme.surfaceContainer,
@@ -761,56 +778,16 @@ fun MessageThreadScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 10.dp, vertical = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    // Top utility strip: Dedicated SIM selector pill (SIM only, never SIP) + segment counter
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        val accent = simBadgeAccent(selectedSim?.slotIndex)
-                        val simText = selectedSim?.let { sim ->
-                            val slot = sim.slotIndex?.let { "SIM ${it + 1}" } ?: "SIM"
-                            if (sim.label.equals(slot, ignoreCase = true)) slot else "$slot · ${sim.label}"
-                        } ?: "Select SIM"
-                        Surface(
-                            onClick = {
-                                vm.refreshSimAccounts()
-                                showSimPicker = true
-                            },
-                            shape = RoundedCornerShape(16.dp),
-                            color = accent.copy(alpha = 0.14f),
-                            border = BorderStroke(1.dp, accent.copy(alpha = 0.45f)),
+                    // Show compact segment/char counter only while typing
+                    AnimatedVisibility(visible = segmentInfo.charCount > 0) {
+                        Row(
                             modifier = Modifier
-                                .heightIn(min = 48.dp)
-                                .testTag("messages_sim_selector_button")
+                                .fillMaxWidth()
+                                .padding(horizontal = 6.dp),
+                            horizontalArrangement = Arrangement.End
                         ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.SimCard,
-                                    contentDescription = "Choose SIM card",
-                                    tint = accent,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Text(
-                                    text = simText,
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = accent,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-
-                        Spacer(Modifier.weight(1f))
-
-                        if (segmentInfo.charCount > 0) {
                             Text(
                                 text = "${segmentInfo.remainingInSegment}/${segmentInfo.segments}${if (segmentInfo.isUnicode) " U" else ""}",
                                 style = MaterialTheme.typography.labelSmall,
@@ -843,10 +820,103 @@ fun MessageThreadScreen(
                             }
                         }
 
+                        val targetSimAccent = simBadgeAccent(selectedSim?.slotIndex)
+                        val simAccent by animateColorAsState(
+                            targetValue = targetSimAccent,
+                            label = "sim_toggle_accent"
+                        )
+                        val simCompactLabel = remember(selectedSim) { simCompactToggleLabel(selectedSim) }
+                        val simFullDescription = selectedSim?.let { sim ->
+                            val slot = sim.slotIndex?.let { "SIM ${it + 1}" } ?: sim.label
+                            if (simLines.size >= 2) "$slot (${sim.label}). Tap to switch SIM."
+                            else "$slot (${sim.label})."
+                        } ?: "Select SIM"
+
                         OutlinedTextField(
                             value = draftText,
                             onValueChange = { draftText = it },
-                            placeholder = { Text("Text message") },
+                            placeholder = {
+                                Text(
+                                    text = "Text message",
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            },
+                            trailingIcon = {
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .padding(end = 4.dp)
+                                        .minimumInteractiveComponentSize()
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .combinedClickable(
+                                            onClick = {
+                                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                when {
+                                                    simLines.isEmpty() -> {
+                                                        vm.refreshSimAccounts()
+                                                        showSimPicker = true
+                                                    }
+                                                    simLines.size == 1 -> {
+                                                        vm.refreshSimAccounts()
+                                                        val only = simLines.first()
+                                                        selectedSim = only
+                                                        Toast.makeText(
+                                                            context,
+                                                            "Only ${only.slotIndex?.let { "SIM ${it + 1}" } ?: only.label} available",
+                                                            Toast.LENGTH_SHORT
+                                                        ).show()
+                                                    }
+                                                    else -> {
+                                                        val next = nextSimLine(simLines, selectedSim)
+                                                        selectedSim = next
+                                                    }
+                                                }
+                                            },
+                                            onLongClick = {
+                                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                vm.refreshSimAccounts()
+                                                showSimPicker = true
+                                            }
+                                        )
+                                        .semantics {
+                                            contentDescription = simFullDescription
+                                        }
+                                        .testTag("messages_sim_selector_button")
+                                ) {
+                                    Surface(
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = simAccent.copy(alpha = 0.14f),
+                                        border = BorderStroke(1.dp, simAccent.copy(alpha = 0.45f))
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.SimCard,
+                                                contentDescription = null,
+                                                tint = simAccent,
+                                                modifier = Modifier.size(14.dp)
+                                            )
+                                            AnimatedContent(
+                                                targetState = simCompactLabel,
+                                                transitionSpec = { fadeIn() togetherWith fadeOut() },
+                                                label = "sim_toggle_label"
+                                            ) { label ->
+                                                Text(
+                                                    text = label,
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = simAccent,
+                                                    maxLines = 1
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            },
                             maxLines = 5,
                             keyboardOptions = KeyboardOptions(
                                 capitalization = KeyboardCapitalization.Sentences

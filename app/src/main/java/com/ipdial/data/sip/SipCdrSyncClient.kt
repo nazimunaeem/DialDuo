@@ -110,6 +110,7 @@ object SipCdrSyncClient {
     )
 
     private const val DUPLICATE_WINDOW_MS = 90_000L
+    private const val SAME_CALL_COLLAPSE_WINDOW_MS = 15_000L
     private const val DEFAULT_CONNECT_TIMEOUT_MS = 10_000
     private const val DEFAULT_READ_TIMEOUT_MS = 12_000
     const val DEFAULT_PER_PAGE = 100
@@ -345,7 +346,7 @@ object SipCdrSyncClient {
         notifiedUuids: Set<String>,
         lookbackSinceMs: Long
     ): List<MissedOfflineCall> {
-        return records
+        val filtered = records
             .asSequence()
             .filter { it.timestampMs >= lookbackSinceMs }
             .filter { it.callUuid !in notifiedUuids }
@@ -358,18 +359,31 @@ object SipCdrSyncClient {
                 }
             }
             .sortedByDescending { it.timestampMs }
-            .map { record ->
-                MissedOfflineCall(
-                    callUuid = record.callUuid,
-                    accountId = accountId,
-                    lineLabel = lineLabel,
-                    callerNumber = record.callerNumber,
-                    timestampMs = record.timestampMs,
-                    sipStatusCode = record.sipStatusCode,
-                    hangupCause = record.hangupCause
-                )
-            }
             .toList()
+
+        // Collapse multiple failover/trunk-retry CDR legs for the same incoming call into one.
+        val collapsed = ArrayList<SipCdrRecord>(filtered.size)
+        for (record in filtered) {
+            val isDuplicateLeg = collapsed.any { kept ->
+                numbersMatch(kept.callerNumber, record.callerNumber) &&
+                    abs(kept.timestampMs - record.timestampMs) <= SAME_CALL_COLLAPSE_WINDOW_MS
+            }
+            if (!isDuplicateLeg) {
+                collapsed.add(record)
+            }
+        }
+
+        return collapsed.map { record ->
+            MissedOfflineCall(
+                callUuid = record.callUuid,
+                accountId = accountId,
+                lineLabel = lineLabel,
+                callerNumber = record.callerNumber,
+                timestampMs = record.timestampMs,
+                sipStatusCode = record.sipStatusCode,
+                hangupCause = record.hangupCause
+            )
+        }
     }
 
     fun loginForJwt(baseUrl: String, username: String, password: String): CdrLoginResult {

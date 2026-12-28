@@ -111,4 +111,93 @@ class CallVolumePolicyTest {
             )
         )
     }
+
+    @Test
+    fun systemVolumeAndRingerModeChangesSilenceActiveRingerOnly() {
+        assertTrue(
+            CallVolumePolicy.shouldSilenceFromVolumeChange(
+                streamType = AudioManager.STREAM_RING,
+                oldIndex = 5,
+                newIndex = 4,
+                initialVolume = 5,
+                isRingerPlaying = true,
+                isInitialSticky = false
+            )
+        )
+        assertFalse(
+            CallVolumePolicy.shouldSilenceFromVolumeChange(
+                streamType = AudioManager.STREAM_RING,
+                oldIndex = 5,
+                newIndex = 5,
+                initialVolume = 5,
+                isRingerPlaying = true,
+                isInitialSticky = false
+            )
+        )
+        assertFalse(
+            CallVolumePolicy.shouldSilenceFromVolumeChange(
+                streamType = AudioManager.STREAM_MUSIC,
+                oldIndex = 5,
+                newIndex = 4,
+                initialVolume = 5,
+                isRingerPlaying = true,
+                isInitialSticky = false
+            )
+        )
+        assertFalse(
+            CallVolumePolicy.shouldSilenceFromVolumeChange(
+                streamType = AudioManager.STREAM_RING,
+                oldIndex = 5,
+                newIndex = 4,
+                initialVolume = 5,
+                isRingerPlaying = false,
+                isInitialSticky = false
+            )
+        )
+        assertFalse(
+            CallVolumePolicy.shouldSilenceFromVolumeChange(
+                streamType = AudioManager.STREAM_RING,
+                oldIndex = 5,
+                newIndex = 4,
+                initialVolume = 5,
+                isRingerPlaying = true,
+                isInitialSticky = true
+            )
+        )
+        assertTrue(
+            CallVolumePolicy.shouldSilenceFromVolumeChange(
+                streamType = AudioManager.STREAM_RING,
+                oldIndex = -1,
+                newIndex = 3,
+                initialVolume = 5,
+                isRingerPlaying = true,
+                isInitialSticky = false
+            )
+        )
+
+        assertTrue(
+            CallVolumePolicy.shouldSilenceFromRingerModeChange(
+                newMode = AudioManager.RINGER_MODE_VIBRATE,
+                initialMode = AudioManager.RINGER_MODE_NORMAL,
+                isRingerPlaying = true,
+                isInitialSticky = false
+            )
+        )
+        assertFalse(
+            CallVolumePolicy.shouldSilenceFromRingerModeChange(
+                newMode = AudioManager.RINGER_MODE_VIBRATE,
+                initialMode = AudioManager.RINGER_MODE_NORMAL,
+                isRingerPlaying = true,
+                isInitialSticky = true
+            )
+        )
+        assertFalse(
+            CallVolumePolicy.shouldSilenceFromRingerModeChange(
+                newMode = AudioManager.RINGER_MODE_NORMAL,
+                initialMode = AudioManager.RINGER_MODE_NORMAL,
+                isRingerPlaying = true,
+                isInitialSticky = false
+            )
+        )
+    }
 }

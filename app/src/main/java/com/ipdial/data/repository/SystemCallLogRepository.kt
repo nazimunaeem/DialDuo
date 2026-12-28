@@ -153,6 +153,9 @@ object SystemCallLogRepository {
         if (!canWrite(context)) return false
         val cleanNumber = rawNumber.trim()
         if (cleanNumber.isBlank()) return false
+        if (hasDuplicateMissedCall(context, cleanNumber, timestampMs)) {
+            return false
+        }
         return try {
             val values = android.content.ContentValues().apply {
                 put(CallLog.Calls.NUMBER, cleanNumber)
@@ -173,6 +176,106 @@ object SystemCallLogRepository {
         } catch (e: Throwable) {
             Log.w(TAG, "Failed to insert missed call log: ${e.message}")
             false
+        }
+    }
+
+    private fun hasDuplicateMissedCall(
+        context: Context,
+        rawNumber: String,
+        timestampMs: Long,
+        windowMs: Long = 90_000L
+    ): Boolean {
+        if (!canRead(context)) return false
+        val minTs = timestampMs - windowMs
+        val maxTs = timestampMs + windowMs
+        return try {
+            context.contentResolver.query(
+                CallLog.Calls.CONTENT_URI,
+                arrayOf(CallLog.Calls.NUMBER),
+                "${CallLog.Calls.TYPE} = ? AND ${CallLog.Calls.DATE} BETWEEN ? AND ?",
+                arrayOf(
+                    CallLog.Calls.MISSED_TYPE.toString(),
+                    minTs.toString(),
+                    maxTs.toString()
+                ),
+                null
+            )?.use { cursor ->
+                val numberIdx = cursor.getColumnIndex(CallLog.Calls.NUMBER)
+                if (numberIdx < 0) return false
+                while (cursor.moveToNext()) {
+                    val existing = cursor.getString(numberIdx).orEmpty()
+                    if (com.ipdial.data.sip.SipCdrSyncClient.numbersMatch(existing, rawNumber)) {
+                        return true
+                    }
+                }
+                false
+            } ?: false
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    /**
+     * Marks unread/new missed-call rows matching [rawNumber] as read so Android's
+     * Telecom Call Management notification count stays accurate after a call is attended.
+     */
+    fun markMissedCallsReadForNumber(context: Context, rawNumber: String): Int {
+        if (!canRead(context) || !canWrite(context)) return 0
+        val clean = rawNumber.trim()
+        if (clean.isBlank()) return 0
+        val resolver = context.contentResolver
+        return try {
+            val idsToUpdate = ArrayList<Long>()
+            resolver.query(
+                CallLog.Calls.CONTENT_URI,
+                arrayOf(CallLog.Calls._ID, CallLog.Calls.NUMBER),
+                "${CallLog.Calls.TYPE} = ? AND (${CallLog.Calls.NEW} = 1 OR ${CallLog.Calls.IS_READ} = 0)",
+                arrayOf(CallLog.Calls.MISSED_TYPE.toString()),
+                null
+            )?.use { cursor ->
+                val idIdx = cursor.getColumnIndex(CallLog.Calls._ID)
+                val numberIdx = cursor.getColumnIndex(CallLog.Calls.NUMBER)
+                if (idIdx < 0 || numberIdx < 0) return 0
+                while (cursor.moveToNext()) {
+                    val rowNum = cursor.getString(numberIdx).orEmpty()
+                    if (com.ipdial.data.sip.SipCdrSyncClient.numbersMatch(rowNum, clean)) {
+                        idsToUpdate.add(cursor.getLong(idIdx))
+                    }
+                }
+            }
+            if (idsToUpdate.isEmpty()) return 0
+            val values = android.content.ContentValues().apply {
+                put(CallLog.Calls.NEW, 0)
+                put(CallLog.Calls.IS_READ, 1)
+            }
+            var updated = 0
+            idsToUpdate.chunked(400).forEach { chunk ->
+                val where = "${CallLog.Calls._ID} IN (${chunk.joinToString(",")})"
+                updated += resolver.update(CallLog.Calls.CONTENT_URI, values, where, null)
+                    .coerceAtLeast(0)
+            }
+            updated
+        } catch (e: SecurityException) {
+            Log.w(TAG, "No permission to mark missed calls read: ${e.message}")
+            0
+        } catch (e: Throwable) {
+            Log.w(TAG, "Failed to mark missed calls read: ${e.message}")
+            0
+        }
+    }
+
+    fun countUnreadMissedCalls(context: Context): Int {
+        if (!canRead(context)) return 0
+        return try {
+            context.contentResolver.query(
+                CallLog.Calls.CONTENT_URI,
+                arrayOf(CallLog.Calls._ID),
+                "${CallLog.Calls.TYPE} = ? AND (${CallLog.Calls.NEW} = 1 OR ${CallLog.Calls.IS_READ} = 0)",
+                arrayOf(CallLog.Calls.MISSED_TYPE.toString()),
+                null
+            )?.use { it.count } ?: 0
+        } catch (_: Throwable) {
+            0
         }
     }
 

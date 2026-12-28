@@ -404,7 +404,11 @@ object SmsRepository {
     }
 
     fun markThreadRead(context: Context, threadId: Long, read: Boolean = true): Boolean {
-        if (threadId < 0L || !DefaultSmsHelper.isDefaultSmsApp(context)) return false
+        if (threadId < 0L) return false
+        if (read) {
+            com.ipdial.service.sms.SmsNotificationHelper.cancelSmsNotification(context, threadId = threadId)
+        }
+        if (!DefaultSmsHelper.isDefaultSmsApp(context)) return false
         return runCatching {
             val values = ContentValues().apply {
                 put(Telephony.Sms.READ, if (read) 1 else 0)
